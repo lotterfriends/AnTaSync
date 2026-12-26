@@ -226,9 +226,201 @@ void main() {
     a.write('dir/file', 'x');
     await a.sync();
     final report = await b.sync();
-    expect(report.issues.single.kind, IssueKind.fileError);
+    expect(report.issues.single, (kind: IssueKind.link, path: 'dir', detail: ''));
     expect(outside.listSync(), isEmpty);
   });
+
+  test('a link in place of a file or folder is reported, and deletes nothing elsewhere', () async {
+    final (a, b) = await pair();
+    a.write('dir/one', '1');
+    a.write('dir/two', '2');
+    a.write('file', '3');
+    a.write('other', '4');
+    await a.sync();
+    await b.sync();
+    final folder = Directory(p.join(a.vault.config.folder, 'dir'));
+    final moved = folder.renameSync(p.join(a.home.path, 'moved'));
+    Link(folder.path).createSync(moved.path);
+    a.delete('file');
+    Link(a.file('file').path).createSync(p.join(a.home.path, 'nowhere'));
+
+    final report = await a.sync();
+    expect(
+      {for (final issue in report.issues) (issue.kind, issue.path)},
+      {(IssueKind.link, 'dir'), (IssueKind.link, 'file')},
+    );
+    expect(report.issues, hasLength(2));
+    await b.sync();
+    expect(b.contents, {'dir/one': '1', 'dir/two': '2', 'file': '3', 'other': '4'});
+
+    // Deleted elsewhere, there is nothing left to tell. What is behind the link stays.
+    Directory(p.join(b.vault.config.folder, 'dir')).deleteSync(recursive: true);
+    b.write('file', 'changed');
+    await b.sync();
+    expect((await a.sync()).issues.single.path, 'file');
+    expect(moved.listSync(), hasLength(2));
+
+    Link(a.file('file').path).deleteSync();
+    a.write('file', '5');
+    expect((await a.sync()).issues, isEmpty);
+    await b.sync();
+    expect(a.contents.values, unorderedEquals(['5', 'changed', '4']));
+    expect(b.contents, a.contents);
+  });
+
+  group('where case makes no difference,', () {
+    Future<(TestDevice, TestDevice)> pairCaseless() async {
+      final (a, _) = await pair();
+      return (a, await a.pair('Tablet', parent: TestDevice.caseless));
+    }
+
+    test('a new spelling of a name reaches the other devices', () async {
+      final (a, b) = await pairCaseless();
+      for (var i = 0; i < 12; i++) {
+        b.write('Folder/$i', '$i');
+      }
+      b.write('photo.jpg', 'x');
+      await b.sync();
+      await a.sync();
+      b.rename('photo.jpg', 'Photo.jpg');
+      b.rename('Folder', 'folder');
+      final report = await b.sync();
+      expect(report.issues, isEmpty);
+      await a.sync();
+      expect(b.contents.keys, containsAll(['Photo.jpg', 'folder/0']));
+      expect(b.contents, hasLength(13));
+      expect(a.contents, b.contents);
+    });
+
+    test('a new spelling from another device is taken over, and not undone', () async {
+      final (a, b) = await pairCaseless();
+      a.write('Folder/Sub/one', '1');
+      a.write('Folder/Sub/two', '2');
+      a.write('Folder/Sub/empty', '');
+      a.write('photo.jpg', 'x');
+      await a.sync();
+      await b.sync();
+      a.rename('photo.jpg', 'Photo.jpg');
+      a.rename('Folder/Sub', 'Folder/sub');
+      a.rename('Folder', 'folder');
+      await a.sync();
+      expect((await b.sync()).issues, isEmpty);
+      final idle = await b.sync();
+      expect([idle.uploaded, idle.downloaded, idle.deleted], [0, 0, 0]);
+      expect(b.contents, {'folder/sub/one': '1', 'folder/sub/two': '2', 'folder/sub/empty': '', 'Photo.jpg': 'x'});
+      await a.sync();
+      expect(a.contents, b.contents);
+    });
+
+    test('changes in a folder with a new spelling are neither lost nor taken for conflicts', () async {
+      final (a, b) = await pairCaseless();
+      for (final name in ['same', 'changed there', 'changed here', 'deleted', 'renamed', 'empty']) {
+        a.write('Folder/$name', name == 'empty' ? '' : name);
+      }
+      await a.sync();
+      await b.sync();
+      a.write('Folder/changed there', 'new there');
+      a.delete('Folder/deleted');
+      a.rename('Folder/renamed', 'Folder/Renamed');
+      a.rename('Folder', 'folder');
+      await a.sync();
+      b.write('Folder/changed here', 'new here');
+      b.write('Folder/new', 'new');
+      final report = await b.sync();
+      expect(report.issues, isEmpty);
+      expect(report.conflicts, isEmpty);
+      await a.sync();
+      expect(b.contents, {
+        'folder/same': 'same',
+        'folder/changed there': 'new there',
+        'folder/changed here': 'new here',
+        'folder/Renamed': 'renamed',
+        'folder/empty': '',
+        'folder/new': 'new',
+      });
+      expect(a.contents, b.contents);
+    });
+
+    test('an empty folder does not undo the spelling of another device', () async {
+      final (a, b) = await pairCaseless();
+      Directory(b.file('Camera').path).createSync();
+      a.write('camera/x', 'x');
+      await a.sync();
+      await b.sync();
+      await b.sync();
+      await a.sync();
+      expect(b.contents, {'camera/x': 'x'});
+      expect(a.contents, b.contents);
+    });
+
+    test('a file keeps its old name while the new one has no place', () async {
+      final (a, b) = await pairCaseless();
+      if (TestDevice.caseless!.path == Directory.systemTemp.path) {
+        return markTestSkipped('Needs a second file system that respects case.');
+      }
+      a.write('Folder/moved', '1');
+      a.write('Folder/stays', '2');
+      await a.sync();
+      await b.sync();
+      Directory(a.file('folder').path).createSync();
+      a.rename('Folder/moved', 'folder/moved');
+      await a.sync();
+      expect((await b.sync()).issues.single, (kind: IssueKind.caseCollision, path: 'folder/moved', detail: ''));
+      expect(b.contents, {'Folder/moved': '1', 'Folder/stays': '2'});
+      await a.sync();
+      expect(a.contents, {'folder/moved': '1', 'Folder/stays': '2'});
+
+      a.rename('Folder/stays', 'folder/stays');
+      await a.sync();
+      expect((await b.sync()).issues, isEmpty);
+      expect(b.contents, {'folder/moved': '1', 'folder/stays': '2'});
+    });
+
+    test('a link with another spelling in place of a file deletes nothing elsewhere', () async {
+      final (a, b) = await pairCaseless();
+      b.write('photo.jpg', 'x');
+      b.write('z', 'z');
+      await b.sync();
+      await a.sync();
+      b.delete('photo.jpg');
+      try {
+        Link(b.file('Photo.jpg').path).createSync(b.file('z').path);
+      } on FileSystemException {
+        return markTestSkipped('No links here.');
+      }
+      expect((await b.sync()).issues.single.kind, IssueKind.link);
+      await a.sync();
+      expect(a.contents, {'photo.jpg': 'x', 'z': 'z'});
+    });
+
+    test('a changed file with a new spelling is not lost', () async {
+      final (a, b) = await pairCaseless();
+      b.write('photo.jpg', 'x');
+      b.write('z', 'z');
+      await b.sync();
+      await a.sync();
+      b.delete('photo.jpg');
+      b.write('Photo.jpg', 'edited');
+      await b.sync();
+      await a.sync();
+      expect(a.contents, {'Photo.jpg': 'edited', 'z': 'z'});
+    });
+  }, skip: TestDevice.caseless == null ? 'Needs a file system that ignores case, see TestDevice.caseless.' : false);
+
+  test('names that differ only in case are reported where they cannot exist side by side', () async {
+    final (a, _) = await pair();
+    a.write('Folder/one', '1');
+    a.write('folder/two', '2');
+    if (a.contents.length != 2 || !a.contents.containsKey('folder/two')) return;
+    await a.sync();
+    final b = await a.pair('Tablet', parent: TestDevice.caseless);
+    final report = await b.sync();
+    expect(report.issues.single.kind, IssueKind.caseCollision);
+    await b.sync();
+    expect(b.contents, hasLength(1));
+    await a.sync();
+    expect(a.contents, {'Folder/one': '1', 'folder/two': '2'});
+  }, skip: TestDevice.caseless == null ? 'Needs a file system that ignores case, see TestDevice.caseless.' : false);
 
   test('older versions and deleted files can be restored', () async {
     final (a, b) = await pair();

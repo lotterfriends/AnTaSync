@@ -121,6 +121,16 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare a folder that ignores case, as on Android
+        run: |
+          truncate -s 64M "$RUNNER_TEMP/caseless.img"
+          mkfs.ext4 -q -O casefold "$RUNNER_TEMP/caseless.img"
+          sudo mkdir /mnt/caseless
+          sudo mount -o loop "$RUNNER_TEMP/caseless.img" /mnt/caseless
+          sudo mkdir /mnt/caseless/test
+          sudo chattr +F /mnt/caseless/test
+          sudo chown "$USER" /mnt/caseless/test
+          echo CASELESS_DIR=/mnt/caseless/test >> "$GITHUB_ENV"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26

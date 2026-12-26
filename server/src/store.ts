@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { mkdir, open, rename, rm, unlink, type FileHandle } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { openDatabase, type Database, type Queries } from './database.ts';
 import { createSchema } from './schema.ts';
 
@@ -47,6 +47,25 @@ const placeholders = (count: number, one = '?'): string => Array(count).fill(one
 
 function* batches<T>(items: T[]): Generator<T[]> {
   for (let i = 0; i < items.length; i += BATCH) yield items.slice(i, i + BATCH);
+}
+
+const NO_DIR_SYNC = new Set(['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM', 'EACCES', 'EBADF', 'EISDIR']);
+
+/** Makes sure that the entries of a folder survive a power failure, as far as the system and the disk allow it. */
+async function syncDir(path: string): Promise<void> {
+  // Windows cannot do this for folders.
+  if (process.platform === 'win32') return;
+  try {
+    const dir = await open(path);
+    try {
+      await dir.sync();
+    } finally {
+      await dir.close();
+    }
+  } catch (error) {
+    // Nor can some network drives, each with an error of its own.
+    if (!NO_DIR_SYNC.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
+  }
 }
 
 const digest = (token: string): Buffer => createHash('sha256').update(token).digest();
@@ -457,19 +476,25 @@ export class Store {
       } finally {
         await file.close();
       }
-      await mkdir(join(target, '..'), { recursive: true, mode: 0o700 });
+      const dir = dirname(target);
+      await mkdir(dir, { recursive: true, mode: 0o700 });
       await this.#lockChunk(vaultId, chunkId, async () => {
         await rename(tmp, target);
-        const now = Date.now();
-        const known = await this.#db.run(
-          'UPDATE chunks SET size = ?, touched_at = ? WHERE vault_id = ? AND id = ?',
-          data.length,
-          now,
-          vaultId,
-          chunkId,
-        );
-        if (known > 0) return;
+        let known: boolean | undefined;
         try {
+          // Without this, a power failure could lose the file although its content is on the disk. The folders above may
+          // be new as well.
+          for (const changed of [dir, dirname(dir), this.#chunkDir]) await syncDir(changed);
+          const now = Date.now();
+          const updated = await this.#db.run(
+            'UPDATE chunks SET size = ?, touched_at = ? WHERE vault_id = ? AND id = ?',
+            data.length,
+            now,
+            vaultId,
+            chunkId,
+          );
+          known = updated > 0;
+          if (known) return;
           await this.#db.run(
             'INSERT INTO chunks (vault_id, id, size, touched_at) VALUES (?, ?, ?, ?)',
             vaultId,
@@ -479,7 +504,8 @@ export class Store {
           );
         } catch (error) {
           // For example because the vault was just deleted. No file may stay behind without a row.
-          await unlink(target).catch(() => {});
+          known ??= await this.hasChunk(vaultId, chunkId).catch(() => true);
+          if (!known) await unlink(target).catch(() => {});
           throw error;
         }
       });
