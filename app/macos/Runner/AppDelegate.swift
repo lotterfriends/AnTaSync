@@ -7,7 +7,7 @@ class AppDelegate: FlutterAppDelegate, NSWindowDelegate {
   private var activity: NSObjectProtocol?
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
-    super.applicationDidFinishLaunching(notification)
+    // No call to super, which does not implement this.
     // Otherwise macOS slows the app down as soon as no window is visible.
     activity = ProcessInfo.processInfo.beginActivity(
       options: .userInitiatedAllowingIdleSystemSleep, reason: "Syncing files")
