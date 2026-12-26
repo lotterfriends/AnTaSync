@@ -120,6 +120,9 @@ section.fields { gap: 12px; justify-items: start; }
 #otp-setup svg { width: 200px; background: #fff; border-radius: 8px; }
 
 @media (max-width: 760px) {
+  header { flex-wrap: wrap; gap: 0 16px; padding-block: 10px; }
+  #menu { gap: 8px; }
+  #menu button { padding-inline: 12px; white-space: nowrap; }
   thead { display: none; }
   table, tbody, td { display: block; }
   tr { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 20px; padding-block: 18px; border-top: 1px solid var(--rule); }
