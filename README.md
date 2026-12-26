@@ -87,7 +87,8 @@ punctuation, no spaces), restart the server, and open `/admin` on it, for exampl
 - invite people by email. Everyone gets a link and a code of their own, which stands in for the setup token, works once, and
   for 14 days. Whoever uses it is approved at once, with the name, email and storage limit you chose.
 - enter the mail server that sends the invitations, and the codes for the page for users. The server checks the login before it
-  saves the settings, and shows what the mail server says if something is wrong. You can also send a test email.
+  saves the settings, and shows what the mail server says if something is wrong. You can also send a test email. The settings
+  are **not encrypted** in the database, including the password, so better use a mailbox only for this.
 - approve new users who used the setup token. Once the password is set, a new vault cannot sync until you let it in. The app shows its user the
   beginning of the vault id, so that you can tell who is who. Vaults that already exist stay approved.
 - lock a user, by taking the approval back. The data stays on the server.
@@ -101,8 +102,7 @@ Under “Sign-in options” you can protect the page further:
 - **One-time codes** from an authenticator app are then needed in addition to the password. After five wrong codes, codes are
   refused for 15 minutes. If you lose the app, sign in with a passkey, or set another password.
 
-Another `ANTASYNC_ADMIN_PASSWORD` ends all sessions, turns the codes off and removes the passkeys. The settings for email are
-encrypted with the password, so they are lost as well. Set all of this up again afterwards.
+Another `ANTASYNC_ADMIN_PASSWORD` ends all sessions, turns the codes off and removes the passkeys. Set them up again afterwards.
 Do this as well if someone else may have been on the page.
 
 Name, email and notes are only for you. The apps do not get them, and unlike the files they are **not encrypted** on the server.

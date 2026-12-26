@@ -99,8 +99,8 @@ export async function createSchema(db: Database): Promise<void> {
     id ${id} PRIMARY KEY, code_hash ${id} NOT NULL UNIQUE, email ${words} NOT NULL, name ${words} NOT NULL, quota ${int},
     created_at ${int} NOT NULL, expires_at ${int} NOT NULL
   ) ${table}`);
-  // Encrypted settings, which may be longer than a value in `info`. See seal.ts.
-  await db.run(`CREATE TABLE IF NOT EXISTS sealed (name ${id} PRIMARY KEY, value ${text} NOT NULL) ${table}`);
+  // What the operator entered on the admin page, as JSON. It may be longer than a value in `info`.
+  await db.run(`CREATE TABLE IF NOT EXISTS settings (name ${id} PRIMARY KEY, value ${words} NOT NULL) ${table}`);
   if (!stored) await db.run("INSERT INTO info (name, value) VALUES ('schema', ?)", String(SCHEMA_VERSION));
   else if (before < SCHEMA_VERSION) {
     await db.run("UPDATE info SET value = ? WHERE name = 'schema'", String(SCHEMA_VERSION));

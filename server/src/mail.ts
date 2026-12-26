@@ -1,4 +1,3 @@
-import { adminKey, seal, unseal } from './seal.ts';
 import type { Store } from './store.ts';
 
 /** What the operator enters on the admin page. */
@@ -16,8 +15,6 @@ export interface MailServer {
 /** Where the settings come from, and all of them but the password. */
 export interface MailState extends Partial<Omit<MailServer, 'password'>> {
   source: 'page' | 'environment' | null;
-  /** The settings from the page cannot be read any more, because the password of the operator is another one. */
-  lost: boolean;
 }
 
 /** What other parts of the server need to send a message. */
@@ -79,21 +76,17 @@ async function connect({ host, port, security, user, password }: MailServer) {
 /** Sends messages with the settings from the admin page, or else with those from the environment. */
 export class Mail implements Mailer {
   readonly #store: Store;
-  readonly #key: Buffer | undefined;
   readonly #environment: MailServer | undefined;
 
-  constructor(store: Store, adminPassword: string | undefined, environment?: MailServer) {
+  constructor(store: Store, environment?: MailServer) {
     this.#store = store;
-    this.#key = adminPassword === undefined ? undefined : adminKey(adminPassword, 'mail');
     this.#environment = environment;
   }
 
-  /** From the page. Undefined if there are none, null if they cannot be read. */
-  async #saved(): Promise<MailServer | null | undefined> {
-    const sealed = this.#key && (await this.#store.sealed(SETTINGS));
-    if (!this.#key || sealed === undefined) return undefined;
-    const text = unseal(this.#key, sealed);
-    return text === undefined ? null : (JSON.parse(text) as MailServer);
+  /** From the page. */
+  async #saved(): Promise<MailServer | undefined> {
+    const text = await this.#store.longSetting(SETTINGS);
+    return text === undefined ? undefined : (JSON.parse(text) as MailServer);
   }
 
   async #current(): Promise<MailServer | undefined> {
@@ -107,15 +100,13 @@ export class Mail implements Mailer {
   async state(): Promise<MailState> {
     const saved = await this.#saved();
     const current = saved ?? this.#environment;
-    const lost = saved === null;
-    if (!current) return { source: null, lost };
+    if (!current) return { source: null };
     const { password, ...rest } = current;
-    return { source: saved ? 'page' : 'environment', lost, ...rest };
+    return { source: saved ? 'page' : 'environment', ...rest };
   }
 
   /** Signs in to the mail server first, and only keeps settings that work. Without a password, the known one stays. */
   async change(server: Omit<MailServer, 'password'> & { password: string | undefined }): Promise<void> {
-    if (!this.#key) throw new Error('This needs the password of the operator.');
     const known = await this.#current();
     // Only for the same server: otherwise a stranger at the open page could send the password to a server of theirs.
     const same = known?.host === server.host && known.port === server.port && known.user === server.user;
@@ -127,12 +118,12 @@ export class Mail implements Mailer {
     } finally {
       transport.close();
     }
-    await this.#store.changeSealed(SETTINGS, seal(this.#key, JSON.stringify(settings)));
+    await this.#store.changeLongSetting(SETTINGS, JSON.stringify(settings));
   }
 
   /** Forgets the settings from the page. */
   async reset(): Promise<void> {
-    await this.#store.changeSealed(SETTINGS, undefined);
+    await this.#store.changeLongSetting(SETTINGS, undefined);
   }
 
   async send(to: string, subject: string, text: string): Promise<void> {
