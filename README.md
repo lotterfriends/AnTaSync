@@ -143,3 +143,7 @@ repository.
   See [docs/SECURITY.md](docs/SECURITY.md).
 
 The protocol is described in [docs/PROTOCOL.md](docs/PROTOCOL.md).
+
+## License
+
+[MIT](LICENSE)

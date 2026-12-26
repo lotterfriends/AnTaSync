@@ -2,6 +2,7 @@
   "name": "antasync-server",
   "version": "0.1.0",
   "description": "Zero-knowledge sync server for AnTaSync",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "engines": {
