@@ -13,7 +13,7 @@ import 'manifest.dart';
 import 'state.dart';
 
 /// Why a file, or the whole sync, needs attention.
-enum IssueKind { unreadable, badName, caseCollision, fileError, damaged }
+enum IssueKind { unreadable, badName, caseCollision, link, fileError, damaged }
 
 typedef SyncIssue = ({IssueKind kind, String path, String detail});
 
@@ -215,7 +215,7 @@ class SyncEngine {
   /// Compares folder, last common state and server, and acts on every difference.
   /// False if something changed underneath and another pass is needed.
   Future<bool> _pass(SyncReport report, bool allowMassDeletion) async {
-    final scan = await _folder.scan();
+    final scan = await _folder.scan(ignoreCase: _caseInsensitive);
     if (!_folder.exists) throw FolderMissingException();
     final bases = _state.bases();
     final remotes = _state.remotes();
@@ -226,9 +226,18 @@ class SyncEngine {
       report.issues.add((kind: IssueKind.badName, path: path, detail: ''));
     }
 
+    // How a file is spelled now, where the case makes no difference.
+    final spelling = {
+      if (_caseInsensitive)
+        for (final path in scan.files.keys) scan.key(path): path,
+    };
     final gone = [
       for (final path in bases.keys)
-        if (!scan.files.containsKey(path) && !scan.isUnreadable(path) && !(remotes[path]?.manifest.deleted ?? false))
+        if (!scan.files.containsKey(path) &&
+            !spelling.containsKey(scan.key(path)) &&
+            !scan.isUnreadable(path) &&
+            scan.linkAt(path) == null &&
+            !(remotes[path]?.manifest.deleted ?? false))
           path,
     ];
     final suspicious = scan.files.isEmpty ? gone.length > 1 : gone.length >= 10 && gone.length * 2 >= bases.length;
@@ -245,8 +254,18 @@ class SyncEngine {
       report.issues.add((kind: IssueKind.damaged, path: path, detail: ''));
     }
 
+    final links = <String>{};
     for (final path in all) {
       if (scan.isUnreadable(path) || unreadable.paths.contains(path)) continue;
+      if (scan.linkAt(path) case final link?) {
+        // The file is kept on the server: a link in its place does not mean that it was deleted.
+        if (remotes[path]?.manifest.deleted ?? true) {
+          _state.removeBase(path);
+        } else if (links.add(link)) {
+          report.issues.add((kind: IssueKind.link, path: link, detail: ''));
+        }
+        continue;
+      }
       final local = scan.files[path];
       final base = bases[path];
       final remote = remotes[path];
@@ -259,7 +278,11 @@ class SyncEngine {
         } else if (base != null && isNew) {
           _state.removeBase(path);
         } else if (base != null) {
-          remoteDeletes.add((path: path, run: () => _deleteRemote(path, base, report)));
+          final renamed = spelling[scan.key(path)];
+          remoteDeletes.add((
+            path: path,
+            run: () => _deleteRemote(path, base, report, renamed == null ? null : scan.files[renamed]),
+          ));
         }
       } else if (base != null && local.matches(base)) {
         if (!isNew) continue;
@@ -281,11 +304,15 @@ class SyncEngine {
       report.issues.add((kind: IssueKind.badName, path: d.path, detail: ''));
       return true;
     });
-    final collisions = _caseInsensitive ? _collisions(downloads, localDeletes, scan, remotes) : const <String>{};
+    if (_caseInsensitive && await _respellFolders(downloads, localDeletes, scan, bases, remotes, report)) return false;
+    final collisions = _caseInsensitive ? _collisions(downloads, localDeletes, scan) : const <String>{};
     for (final path in collisions) {
       report.issues.add((kind: IssueKind.caseCollision, path: path, detail: ''));
     }
     downloads.removeWhere((d) => collisions.contains(d.path));
+    // A file that cannot arrive under its new name stays under the old one.
+    final kept = {for (final path in collisions) scan.key(path)};
+    localDeletes.removeWhere((d) => kept.contains(scan.key(d.path)));
     _applyMoves(downloads, localDeletes, report);
 
     // Deletions first, so that a file can take the place of a folder and the other way round.
@@ -296,7 +323,8 @@ class SyncEngine {
     ];
     final total = phases.fold(0, (sum, phase) => sum + phase.length);
     var done = 0;
-    var settled = true;
+    // What was in the way may be deleted now.
+    var settled = collisions.isEmpty || localDeletes.isEmpty;
     for (final phase in phases) {
       final ok = await _runAll(phase, report, (path) => onProgress?.call((done: ++done, total: total, path: path)));
       settled = settled && ok;
@@ -307,21 +335,118 @@ class SyncEngine {
   Base _base(int rev, FileInfo info, String content) =>
       (rev: rev, size: info.size, modifiedUs: info.modifiedUs, changedUs: info.changedUs, content: content);
 
-  /// Downloads that would overwrite a file whose name differs only in case.
-  Set<String> _collisions(
+  /// Where the case makes no difference, `Folder` has to become `folder` before files can arrive in `folder`. Otherwise
+  /// they would seem to be renamed here, and the other devices would get the old spelling back. A folder keeps its
+  /// spelling as long as the server has files under it. True if a folder was changed, and everything has to be looked at
+  /// again.
+  Future<bool> _respellFolders(
     List<_Download> downloads,
     List<_LocalDelete> deletes,
     ScanResult scan,
+    Map<String, Base> bases,
     Map<String, Remote> remotes,
-  ) {
+    SyncReport report,
+  ) async {
+    final live = <String, Remote>{};
+    final liveFolders = <String>{};
+    for (final MapEntry(key: path, value: remote) in remotes.entries) {
+      if (remote.manifest.deleted) continue;
+      live.putIfAbsent(scan.key(path), () => remote);
+      liveFolders.addAll(withParents(path).skip(1));
+    }
+    // The old spelling of a folder, and the new one. Those further out come first.
+    final folders = <String, String>{};
+    for (final download in downloads) {
+      for (final wanted in withParents(download.path).skip(1).toList().reversed) {
+        final current = scan.folders[scan.key(wanted)];
+        if (current == null || current == wanted) continue;
+        if (liveFolders.contains(current)) break;
+        folders.putIfAbsent(current, () => wanted);
+      }
+    }
+    if (folders.isEmpty) return false;
+    bool isAffected(String path) => withParents(path).skip(1).any(folders.containsKey);
+
+    // What was really deleted has to go first, because afterwards it would look like a new file.
+    for (final d in deletes) {
+      if (!isAffected(d.path) || live.containsKey(scan.key(d.path))) continue;
+      try {
+        await _deleteLocal(d, report);
+      } on FileChangedException {
+        return true;
+      } on FileSystemException {
+        return false;
+      }
+    }
+
+    var changed = false;
+    for (final MapEntry(key: from, value: to) in folders.entries) {
+      // The folders above already have their new spelling, or keep the old one: both names lead there.
+      if (!FileSystemEntity.isDirectorySync(_folder.absolute(from))) continue;
+      try {
+        _folder.respell(from, to);
+        changed = true;
+      } on FileSystemException {
+        // The files are reported as collisions.
+        return changed;
+      }
+    }
+    if (!changed) return deletes.any((d) => isAffected(d.path));
+
+    // The files are the same as before. Without this, they would be new ones, and conflict with those on the server.
+    for (final MapEntry(key: path, value: base) in bases.entries) {
+      if (!isAffected(path)) continue;
+      final remote = live[scan.key(path)];
+      if (remote == null) continue;
+      final wanted = remote.manifest.path;
+      if (p.posix.basename(path) != p.posix.basename(wanted) && scan.files.containsKey(path)) {
+        try {
+          _folder.respell('${p.posix.dirname(wanted)}/${p.posix.basename(path)}', wanted);
+        } on FileSystemException {
+          continue;
+        }
+      }
+      final info = _folder.stat(wanted);
+      if (info == null) continue;
+      // Respelling a file may change the time of its last change.
+      final untouched = scan.files[path]?.matches(base) ?? false;
+      final rev = remote.manifest.content == base.content ? remote.rev : 0;
+      _state.transaction(() {
+        _state.removeBase(path);
+        _state.setBase(
+          wanted,
+          untouched
+              ? _base(rev, info, base.content)
+              : (
+                  rev: rev,
+                  size: base.size,
+                  modifiedUs: base.modifiedUs,
+                  changedUs: base.changedUs,
+                  content: base.content,
+                ),
+        );
+      });
+    }
+    return true;
+  }
+
+  /// Downloads that would overwrite a file whose name differs only in case, or end up in a folder spelled differently.
+  Set<String> _collisions(List<_Download> downloads, List<_LocalDelete> deletes, ScanResult scan) {
+    final taken = {...scan.folders};
     final deleted = {for (final d in deletes) d.path};
-    final taken = <String, String>{
-      for (final path in scan.files.keys)
-        if (!deleted.contains(path)) path.toLowerCase(): path,
-    };
+    for (final path in scan.files.keys) {
+      if (!deleted.contains(path)) taken[scan.key(path)] = path;
+    }
     final result = <String>{};
     for (final d in downloads) {
-      if (taken.putIfAbsent(d.path.toLowerCase(), () => d.path) != d.path) result.add(d.path);
+      final parts = withParents(d.path).toList();
+      if (parts.any((part) => (taken[scan.key(part)] ?? part) != part)) {
+        result.add(d.path);
+      } else {
+        for (final part in parts) {
+          taken[scan.key(part)] = part;
+        }
+      }
     }
     return result;
   }
@@ -411,8 +536,9 @@ class SyncEngine {
     report.deleted++;
   }
 
-  Future<void> _deleteRemote(String path, Base base, SyncReport report) async {
-    if (_folder.stat(path) != null) throw FileChangedException();
+  /// [renamed] is the file that is found under the same name, because it is only spelled differently now.
+  Future<void> _deleteRemote(String path, Base base, SyncReport report, FileInfo? renamed) async {
+    if (_folder.stat(path) != renamed) throw FileChangedException();
     if (_folder.isInaccessible(path)) throw FileSystemException('Cannot be read', path);
     await _commit(
       Manifest.deletion(path: path, modifiedMs: DateTime.now().millisecondsSinceEpoch, device: _device),

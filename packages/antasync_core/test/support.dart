@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:antasync_core/antasync_core.dart';
+import 'package:antasync_core/src/files.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -50,8 +51,19 @@ class TestDevice {
   final ConfigStore store;
   final Directory home;
 
-  static Future<TestDevice> _setUp(String name, Future<Vault> Function(ConfigStore, String folder) open) async {
-    final home = Directory.systemTemp.createTempSync('antasync-$name-');
+  /// A folder where `a` and `A` are the same file, as on Android, or null if there is none. On Linux it has to be
+  /// named by `$CASELESS_DIR`, for example on an exFAT drive. The CI prepares one, see `ci.yml`.
+  static final Directory? caseless = [
+    if (Platform.environment['CASELESS_DIR'] case final path?) Directory(path),
+    Directory.systemTemp,
+  ].where((dir) => LocalFolder(dir.path).detectCaseInsensitive()).firstOrNull;
+
+  static Future<TestDevice> _setUp(
+    String name,
+    Future<Vault> Function(ConfigStore, String folder) open, {
+    Directory? parent,
+  }) async {
+    final home = (parent ?? Directory.systemTemp).createTempSync('antasync-$name-');
     addTearDown(() => home.deleteSync(recursive: true));
     final store = ConfigStore(p.join(home.path, 'config'));
     final vault = await open(store, p.join(home.path, 'files'));
@@ -65,9 +77,13 @@ class TestDevice {
         Vault.create(store, server: server.url, setupToken: setupToken, deviceName: name, folder: folder),
   );
 
-  Future<TestDevice> pair(String name) async {
+  Future<TestDevice> pair(String name, {Directory? parent}) async {
     final code = PairingCode.decode((await vault.createPairingCode()).code.encode());
-    return _setUp(name, (store, folder) => Vault.join(store, code: code, deviceName: name, folder: folder));
+    return _setUp(
+      name,
+      (store, folder) => Vault.join(store, code: code, deviceName: name, folder: folder),
+      parent: parent,
+    );
   }
 
   Future<SyncReport> sync({bool allowMassDeletion = false}) async {
@@ -91,6 +107,18 @@ class TestDevice {
       return file(path).readAsStringSync();
     } on FileSystemException {
       return null;
+    }
+  }
+
+  /// Renames a file or folder, also if only the case changes. Linux needs two steps for that.
+  void rename(String from, String to) {
+    final between = p.join(home.path, 'between');
+    if (FileSystemEntity.isDirectorySync(file(from).path)) {
+      Directory(file(from).path).renameSync(between);
+      Directory(between).renameSync(file(to).path);
+    } else {
+      file(from).renameSync(between);
+      File(between).renameSync(file(to).path);
     }
   }
 
