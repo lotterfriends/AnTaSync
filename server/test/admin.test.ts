@@ -251,7 +251,7 @@ test('a passkey signs in on its own page, and each answer only once', async () =
   assert.equal(await use(good), 401);
 
   // Another password voids it, so that nobody keeps a way in.
-  const other = createServer(createApp(store, SETUP, undefined, 'another-password-here').handler);
+  const other = createServer(createApp(store, SETUP, { adminPassword: 'another-password-here' }).handler);
   await new Promise<void>((done) => other.listen(0, '127.0.0.1', done));
   const url = `http://127.0.0.1:${(other.address() as AddressInfo).port}/v1/admin`;
   assert.equal(((await (await fetch(`${url}/session`)).json()) as { passkeys: boolean }).passkeys, false);

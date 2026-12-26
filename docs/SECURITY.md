@@ -38,7 +38,7 @@ An operator can turn on a page where users sign in with their email address, and
   not enter the key there is not affected.
 - Whoever can read the email of a user can sign in, see storage and devices, remove devices, and delete the vault. Reading
   files also takes the recovery key.
-- Codes have 8 digits, work once, for 15 minutes, and for 5 tries. The page only shows pictures and plain text itself.
+- Codes have 8 digits, and work once, for 15 minutes, for 5 tries, and only in the browser that asked for them. The page only shows pictures and plain text itself.
   Everything else is offered as a download, because it could run scripts on the page.
 
 ## Deleting your data

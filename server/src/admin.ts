@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { EMAIL, MAX_EMAIL } from './email.ts';
 import { bad, bearer, checkSameOrigin, HttpError, readJson, sameSecret, sendJson, SessionCookie, VAULT_ID } from './http.ts';
 import { matchOtp, newOtpSecret, OTP_SECRET } from './otp.ts';
 import { isNewPasskey, isSignedBy, readClientData, type Passkey } from './passkey.ts';
@@ -16,8 +17,6 @@ const MAX_WRONG_CODES = 5;
 const WRONG_CODES_MS = 15 * 60 * 1000;
 const PASSKEY_ID = /^[0-9a-f]{64}$/;
 const BINARY = /^[A-Za-z0-9_-]{1,8192}$/;
-export const EMAIL = /^[^\s@<>,;]+@[^\s@<>,;]+$/;
-export const MAX_EMAIL = 254;
 const MAX_NAME = 200;
 const MAX_ADDRESS = 1000;
 /** Everything that is not text, except for line breaks. */

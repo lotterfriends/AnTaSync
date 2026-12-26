@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { clientOf } from '../src/account.ts';
 import { createApp } from '../src/app.ts';
+import { normalizeEmail } from '../src/email.ts';
 import { loadSite } from '../src/site.ts';
 import { Store } from '../src/store.ts';
 
@@ -18,11 +20,15 @@ let store: Store;
 let server: Server;
 let base: string;
 const mails: { to: string; text: string }[] = [];
+let mailWorks = true;
 
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'antasync-account-'));
   store = await Store.open(dir);
-  const sendMail = async (to: string, _subject: string, text: string): Promise<void> => void mails.push({ to, text });
+  const sendMail = async (to: string, _subject: string, text: string): Promise<void> => {
+    if (!mailWorks) throw new Error('The mail server is down, as this test wants it');
+    mails.push({ to, text });
+  };
   const site = loadSite(dir, { homepage: true, admin: false, account: true });
   server = createServer(createApp(store, 'setup-token-for-the-tests', { site, sendMail }).handler);
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
@@ -36,8 +42,9 @@ after(async () => {
   rmSync(dir, { recursive: true });
 });
 
-const call = (method: string, path: string, body?: object, cookie = ''): Promise<Response> =>
-  fetch(`${base}/v1/account${path}`, { method, headers: { cookie }, ...(body && { body: JSON.stringify(body) }) });
+/** Every request comes from another client, unless it says so. */
+const call = (method: string, path: string, body?: object, cookie = '', client = hex()): Promise<Response> =>
+  fetch(`${base}/v1/account${path}`, { method, headers: { cookie, 'x-forwarded-for': client }, ...(body && { body: JSON.stringify(body) }) });
 
 async function newUser(): Promise<{ email: string; vaultId: string; deviceId: string; token: string }> {
   const [email, vaultId, deviceId] = [`${hex()}@example.org`, hex(), hex()];
@@ -55,38 +62,41 @@ async function waitForMail(email: string): Promise<string> {
   throw new Error('No mail');
 }
 
+async function ask(email: string, client?: string): Promise<string> {
+  const res = await call('POST', '/code', { email }, '', client);
+  assert.equal(res.status, 200);
+  return ((await res.json()) as { request: string }).request;
+}
+
 async function signIn(email: string): Promise<string> {
-  assert.equal((await call('POST', '/code', { email })).status, 204);
-  const res = await call('POST', '/session', { email, code: await waitForMail(email) });
+  const request = await ask(email);
+  const res = await call('POST', '/session', { email, request, code: await waitForMail(email) });
   assert.equal(res.status, 204);
   return res.headers.get('set-cookie')!.split(';')[0]!;
 }
 
 test('a user signs in with a code from an email', async () => {
   const user = await newUser();
-  assert.equal((await call('POST', '/code', { email: ` ${user.email.toUpperCase()} ` })).status, 204);
+  const request = await ask(` ${user.email.toUpperCase()} `);
   const code = await waitForMail(user.email);
   const wrong = code === '00000000' ? '11111111' : '00000000';
-  assert.equal((await call('POST', '/session', { email: user.email, code: wrong })).status, 401);
-  const res = await call('POST', '/session', { email: user.email, code });
+  assert.equal((await call('POST', '/session', { email: user.email, request, code: wrong })).status, 401);
+  const res = await call('POST', '/session', { email: user.email, request, code });
   assert.match(res.headers.get('set-cookie')!, /^antasync-account=.*; Path=\/v1\/account; Max-Age=86400; HttpOnly; SameSite=Strict$/);
   const cookie = res.headers.get('set-cookie')!.split(';')[0]!;
-  assert.equal((await call('POST', '/session', { email: user.email, code })).status, 401, 'works only once');
+  assert.equal((await call('POST', '/session', { email: user.email, request, code })).status, 401, 'works only once');
   assert.deepEqual(await (await call('GET', '/session', undefined, cookie)).json(), { email: user.email });
   assert.ok((await store.vaultsOf(user.email))[0]!.emailConfirmed);
 
   const { vaults } = (await (await call('GET', '/vaults', undefined, cookie)).json()) as { vaults: any[] };
   assert.deepEqual(vaults.map((v) => [v.vaultId, v.name, v.devices.length]), [[user.vaultId, 'Test', 1]]);
-  // A second request within a minute sends nothing.
-  await call('POST', '/code', { email: user.email });
-  await new Promise((done) => setTimeout(done, 50));
-  assert.equal(mails.filter(({ to }) => to === user.email).length, 1);
 });
 
 test('an unknown address gets the same answer, but no mail', async () => {
   const email = `${hex()}@example.org`;
-  assert.equal((await call('POST', '/code', { email })).status, 204);
-  assert.equal((await call('POST', '/session', { email, code: '12345678' })).status, 401);
+  const request = await ask(email);
+  assert.equal((await call('POST', '/session', { email, request, code: '12345678' })).status, 401);
+  assert.equal((await call('POST', '/session', { email, code: '12345678' })).status, 400);
   assert.equal((await call('POST', '/code', { email: 'x' })).status, 400);
   await new Promise((done) => setTimeout(done, 50));
   assert.ok(!mails.some(({ to }) => to === email));
@@ -166,4 +176,45 @@ test('the browser decrypts what docs/PROTOCOL.md describes', async () => {
   await assert.rejects(keys.openChunk(id(), fromBase64url(v.chunk.sealed)));
   assert.equal(await keys.openDeviceName(v.deviceName.deviceId, v.deviceName.sealed), v.deviceName.name);
   assert.equal(await keys.openDeviceName(hex(), v.deviceName.sealed), undefined);
+});
+
+test('nobody else can use up the codes of a user', async () => {
+  const { email } = await newUser();
+  const attacker = hex();
+  for (let i = 0; i < 5; i++) {
+    const request = await ask(email, attacker);
+    for (let n = 0; n < 5; n++) await call('POST', '/session', { email, request, code: '00000000' });
+  }
+  assert.equal((await call('POST', '/code', { email }, '', attacker)).status, 429);
+  while (mails.filter(({ to }) => to === email).length < 5) await new Promise((done) => setTimeout(done, 10));
+  mails.length = 0;
+  await signIn(email);
+});
+
+test('a code that could not be sent does not count', async () => {
+  const { email } = await newUser();
+  mailWorks = false;
+  for (let i = 0; i < 16; i++) await ask(email);
+  await new Promise((done) => setTimeout(done, 100));
+  mailWorks = true;
+  await signIn(email);
+});
+
+test('all spellings of an address are the same', async () => {
+  assert.equal(normalizeEmail('Info@Müller.de'), 'info@xn--mller-kva.de');
+  assert.equal(normalizeEmail('info@xn--mller-kva.de'), 'info@xn--mller-kva.de');
+  assert.equal(normalizeEmail('a@localhost'), 'a@localhost');
+});
+
+test('the client is only taken from a proxy nearby', () => {
+  const from = (remoteAddress: string | undefined, forwarded?: string) =>
+    clientOf({ socket: { remoteAddress }, headers: { 'x-forwarded-for': forwarded } } as unknown as IncomingMessage);
+  assert.equal(from('203.0.113.5', '198.51.100.1'), '203.0.113.5');
+  assert.equal(from('::ffff:127.0.0.1', '198.51.100.1, 203.0.113.5'), '203.0.113.5');
+  assert.equal(from('172.18.0.2', '203.0.113.5'), '203.0.113.5');
+  assert.equal(from('172.32.0.2', '203.0.113.5'), '172.32.0.2');
+  assert.equal(from(undefined, '203.0.113.5'), '203.0.113.5');
+  assert.equal(from('127.0.0.1'), '127.0.0.1');
+  assert.equal(from('2001:db8:1:2:3:4:5:6'), '2001:db8:1:2');
+  assert.equal(from('2001:db8::1'), '2001:db8:0:0');
 });

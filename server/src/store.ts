@@ -3,12 +3,14 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync }
 import { mkdir, open, rename, rm, unlink, type FileHandle } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { openDatabase, type Database, type Queries } from './database.ts';
+import { normalizeEmail } from './email.ts';
 import type { Passkey } from './passkey.ts';
 import { createSchema } from './schema.ts';
 
 /** Highest number of changes in one page, and the metadata bytes after which a page ends. */
 const PAGE_ROWS = 500;
 const PAGE_BYTES = 4 * 1024 * 1024;
+const HOUR = 60 * 60 * 1000;
 /** Ids handled by one statement. */
 const BATCH = 500;
 
@@ -250,12 +252,14 @@ export class Store {
     return (await this.#db.all('SELECT id FROM vaults ORDER BY created_at')).map((r) => String(r['id']));
   }
 
-  async describeVaults(): Promise<VaultInfo[]> {
+  /** All vaults, or only those with these ids. */
+  async describeVaults(ids?: string[]): Promise<VaultInfo[]> {
     const rows = await this.#db.all(
       `SELECT v.id, v.approved, v.name, v.email, v.email_confirmed, v.address, v.quota, v.created_at,
          (SELECT COUNT(*) FROM devices d WHERE d.vault_id = v.id) AS devices,
          (SELECT MAX(d.last_seen) FROM devices d WHERE d.vault_id = v.id) AS last_seen
-       FROM vaults v ORDER BY v.created_at, v.id`,
+       FROM vaults v ${ids ? `WHERE v.id IN (${placeholders(ids.length)})` : ''} ORDER BY v.created_at, v.id`,
+      ...(ids ?? []),
     );
     const vaults: VaultInfo[] = [];
     for (const row of rows) {
@@ -486,43 +490,52 @@ export class Store {
 
   // --- Users who sign in by email -------------------------------------------------------------
 
-  /** The vaults that the operator noted down this address for. Upper and lower case do not matter. */
+  /** The vaults that the operator noted down this address for. `email` has to be normalized. */
   async vaultsOf(email: string): Promise<VaultInfo[]> {
     // Not compared in SQL: for some databases, `ö` and `o` are the same letter.
-    return (await this.describeVaults()).filter((vault) => vault.email !== '' && vault.email.toLowerCase() === email);
+    const rows = await this.#db.all("SELECT id, email FROM vaults WHERE email IS NOT NULL AND email <> ''");
+    const ids = rows.filter((row) => normalizeEmail(String(row['email'])) === email).map((row) => String(row['id']));
+    return ids.length === 0 ? [] : this.describeVaults(ids);
   }
 
-  /** Remembers a new code, in place of the one before. False if the address already got too many. */
-  saveEmailCode(email: string, code: string, limits: { pauseMs: number; count: number; perMs: number }): Promise<boolean> {
-    const id = digest(email).toString('hex');
+  /** Remembers a code for the browser that made the `request`. False if the address got `maxPerHour` codes already. */
+  saveEmailCode(request: string, email: string, code: string, maxPerHour: number): Promise<boolean> {
+    const emailHash = digest(email).toString('hex');
     const now = Date.now();
     return this.#db.transaction(async (tx) => {
-      const [row] = await tx.all(`SELECT * FROM email_codes WHERE id = ?${this.#forUpdate}`, id);
-      const since = Number(row?.['count_since'] ?? 0);
-      const recent = since > now - limits.perMs;
-      const count = recent ? Number(row!['sent_count']) : 0;
-      if (count >= limits.count || Number(row?.['sent_at'] ?? 0) > now - limits.pauseMs) return false;
-      await tx.run('DELETE FROM email_codes WHERE id = ?', id);
+      const sent = await tx.all('SELECT id FROM email_codes WHERE email_hash = ? AND sent_at > ?', emailHash, now - HOUR);
+      if (sent.length >= maxPerHour) return false;
       await tx.run(
-        'INSERT INTO email_codes (id, code_hash, tries, sent_at, sent_count, count_since) VALUES (?, ?, 0, ?, ?, ?)',
-        id,
-        digest(`${email}\n${code}`).toString('hex'),
+        'INSERT INTO email_codes (id, email_hash, code_hash, tries, sent_at) VALUES (?, ?, ?, 0, ?)',
+        digest(request).toString('hex'),
+        emailHash,
+        digest(`${request}\n${code}`).toString('hex'),
         now,
-        count + 1,
-        recent ? since : now,
       );
       return true;
     });
   }
 
+  /** For a code that could not be sent. */
+  async forgetEmailCode(request: string): Promise<void> {
+    await this.#db.run('DELETE FROM email_codes WHERE id = ?', digest(request).toString('hex'));
+  }
+
   /** Uses up the code and confirms the address. False if the code is wrong, too old, or was tried too often. */
-  async redeemEmailCode(email: string, code: string, limits: { maxTries: number; validMs: number }): Promise<boolean> {
-    const id = digest(email).toString('hex');
+  async redeemEmailCode(
+    request: string,
+    email: string,
+    code: string,
+    limits: { maxTries: number; validMs: number },
+  ): Promise<boolean> {
+    const id = digest(request).toString('hex');
+    const emailHash = digest(email).toString('hex');
     const now = Date.now();
     // Counted before looking, so that trying many at once does not help.
     const counted = await this.#db.run(
-      'UPDATE email_codes SET tries = tries + 1 WHERE id = ? AND tries < ? AND sent_at > ?',
+      'UPDATE email_codes SET tries = tries + 1 WHERE id = ? AND email_hash = ? AND tries < ? AND sent_at > ?',
       id,
+      emailHash,
       limits.maxTries,
       now - limits.validMs,
     );
@@ -531,7 +544,7 @@ export class Store {
     const used = await this.#db.run(
       "UPDATE email_codes SET code_hash = '' WHERE id = ? AND code_hash = ?",
       id,
-      digest(`${email}\n${code}`).toString('hex'),
+      digest(`${request}\n${code}`).toString('hex'),
     );
     if (used === 0) return false;
     for (const { vaultId, emailConfirmed } of await this.vaultsOf(email)) {
@@ -980,7 +993,7 @@ export class Store {
   async cleanup(retentionMs: number, chunkGraceMs: number): Promise<{ versions: number; chunks: number }> {
     const now = Date.now();
     await this.#db.run('DELETE FROM invites WHERE expires_at <= ?', now);
-    await this.#db.run('DELETE FROM email_codes WHERE count_since <= ?', now - 24 * 60 * 60 * 1000);
+    await this.#db.run('DELETE FROM email_codes WHERE sent_at <= ?', now - HOUR);
     const versions = await this.#db.run('DELETE FROM versions WHERE superseded_at <= ?', now - retentionMs);
 
     let chunks = 0;

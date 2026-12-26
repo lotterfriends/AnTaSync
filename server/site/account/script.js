@@ -13,6 +13,14 @@ const PICTURES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif:
 const TEXTS = new Set(['txt', 'md', 'csv', 'log', 'json', 'xml', 'yaml', 'yml', 'ini', 'conf', 'toml']);
 const MAX_PREVIEW = 20e6;
 
+/** The code that was asked for. Kept in the tab, because a phone may drop the page while the user looks at the email. */
+const pending = {
+  get: () => JSON.parse(sessionStorage.getItem('pending') ?? 'null'),
+  set: (value) => sessionStorage.setItem('pending', JSON.stringify(value)),
+  clear: () => sessionStorage.removeItem('pending'),
+};
+const CODE_MS = 15 * 60 * 1000;
+
 let vaults = [];
 let vault;
 /** Only here for as long as the page is open. */
@@ -23,7 +31,8 @@ let folder = '';
 class Failure extends Error {}
 
 const MESSAGES = {
-  'wrong-code': 'The code is wrong, too old, or was tried too often. You can ask for a new one after a minute.',
+  'wrong-code': 'The code is wrong, too old, or was tried too often. Go back to ask for a new one.',
+  'too-many-requests': 'You asked for too many codes. Please wait an hour.',
   'not-approved': 'The operator of this server has to approve you first.',
 };
 
@@ -98,27 +107,38 @@ function showLogin() {
   ask.elements.email.focus();
 }
 
+function showEnter(email) {
+  $('strong', enter).textContent = email;
+  enter.reset();
+  $('.error', enter).textContent = '';
+  ask.hidden = true;
+  enter.hidden = false;
+  enter.elements.code.focus();
+}
+
 ask.addEventListener('submit', (event) => {
   event.preventDefault();
   attempt(ask, async () => {
     const email = ask.elements.email.value.trim();
-    await send('POST', '/code', { email });
-    $('strong', enter).textContent = email;
-    enter.reset();
-    $('.error', enter).textContent = '';
-    ask.hidden = true;
-    enter.hidden = false;
-    enter.elements.code.focus();
+    const { request } = await (await send('POST', '/code', { email })).json();
+    pending.set({ email, request, until: Date.now() + CODE_MS });
+    showEnter(email);
   });
 });
 
-enter.elements.back.addEventListener('click', showLogin);
+enter.elements.back.addEventListener('click', () => {
+  pending.clear();
+  showLogin();
+});
 
 enter.addEventListener('submit', (event) => {
   event.preventDefault();
   attempt(enter, async () => {
     const code = enter.elements.code.value.replace(/\s/g, '');
-    await send('POST', '/session', { email: ask.elements.email.value, code });
+    const { email, request } = pending.get() ?? {};
+    if (!request) throw new Failure(MESSAGES['wrong-code']);
+    await send('POST', '/session', { email, request, code });
+    pending.clear();
     await start();
   });
 });
@@ -216,18 +236,17 @@ unlock.addEventListener('submit', (event) => {
 });
 
 async function listFiles(derived) {
-  const found = [];
-  let damaged = 0;
+  /** The latest version by file. A file that changes meanwhile comes again on a later page. */
+  const found = new Map();
   for (let since = 0, more = true; more; ) {
     const page = await get(`/vaults/${derived.vaultId}/changes?since=${since}`);
     const opened = await Promise.allSettled(page.changes.map((change) => derived.openVersion(change)));
-    for (const { value } of opened) {
-      if (!value) damaged++;
-      else if (!value.deleted) found.push(value);
-    }
+    opened.forEach(({ value }, i) => found.set(page.changes[i].fileId, value));
     ({ cursor: since, more } = page);
   }
-  files = found;
+  const latest = [...found.values()];
+  files = latest.filter((file) => file && !file.deleted);
+  const damaged = latest.filter((file) => !file).length;
   $('#damaged').textContent = damaged ? `${damaged} files are damaged or were altered on the server, and are not shown.` : '';
 }
 
@@ -331,7 +350,12 @@ preview.addEventListener('close', () => $('#content').replaceChildren());
 async function start() {
   try {
     const { email } = await get('/session');
-    if (!email) return showLogin();
+    if (!email) {
+      showLogin();
+      const waiting = pending.get();
+      if (waiting?.until > Date.now()) showEnter(waiting.email);
+      return;
+    }
     $('#email').textContent = email;
     await load();
     $('#login').hidden = true;
