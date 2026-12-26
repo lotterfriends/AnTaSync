@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { createApp } from '../src/app.ts';
 import { loadSite, type Site } from '../src/site.ts';
@@ -9,6 +12,7 @@ import type { Store } from '../src/store.ts';
 // None of these requests gets as far as the store.
 const noStore = {} as Store;
 const servers: Server[] = [];
+const legalDir = mkdtempSync(join(tmpdir(), 'antasync-legal-'));
 let withSite: string;
 let withoutSite: string;
 
@@ -20,7 +24,7 @@ async function start(site?: Site): Promise<string> {
 }
 
 before(async () => {
-  withSite = await start(loadSite());
+  withSite = await start(loadSite(legalDir));
   withoutSite = await start();
 });
 
@@ -29,6 +33,7 @@ after(() => {
     server.closeAllConnections();
     server.close();
   }
+  rmSync(legalDir, { recursive: true });
 });
 
 test('the homepage is delivered at /, next to the protocol', async () => {
@@ -74,4 +79,16 @@ test('the homepage can be switched off', async () => {
   assert.equal((await fetch(withoutSite)).status, 404);
   assert.equal((await fetch(`${withoutSite}/style.css`)).status, 404);
   assert.equal((await fetch(`${withoutSite}/v1/health`)).status, 200);
+});
+
+test('the legal pages of the operator are linked if they exist', async () => {
+  assert.doesNotMatch(await (await fetch(withSite)).text(), /imprint|privacy\.html/);
+  assert.equal((await fetch(`${withSite}/imprint.html`)).status, 404);
+
+  writeFileSync(join(legalDir, 'imprint.html'), 'Operator');
+  const base = await start(loadSite(legalDir));
+  const home = await (await fetch(base)).text();
+  assert.match(home, /<a href="\/imprint\.html">/);
+  assert.doesNotMatch(home, /privacy\.html/);
+  assert.equal(await (await fetch(`${base}/imprint.html`)).text(), 'Operator');
 });

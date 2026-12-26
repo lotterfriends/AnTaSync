@@ -57,6 +57,9 @@ The server also delivers the homepage of the project from [`server/site`](server
 https://antasync.de. The sync protocol is always below `/v1`. If your server should not show a page to visitors, set
 `ANTASYNC_HOMEPAGE=off`.
 
+If you have to name yourself as the operator, put your own pages into the folder `legal` in the data folder, as
+`imprint.html` and `privacy.html`. The homepage then links to them. They are read when the server starts.
+
 For a backup, stop the server and copy the data folder, together with a dump of the database if you use PostgreSQL or
 MySQL. Both have to be from the same time.
 

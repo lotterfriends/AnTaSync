@@ -58,7 +58,7 @@ function serve(store: Store): void {
   const homepage = env['ANTASYNC_HOMEPAGE'] || 'on';
   if (homepage !== 'on' && homepage !== 'off') fail('ANTASYNC_HOMEPAGE must be "on" or "off".');
 
-  const app = createApp(store, loadSetupToken(), homepage === 'on' ? loadSite() : undefined);
+  const app = createApp(store, loadSetupToken(), homepage === 'on' ? loadSite(join(dataDir, 'legal')) : undefined);
   const server =
     cert && key
       ? createHttpsServer({ cert: readFileSync(cert), key: readFileSync(key), minVersion: 'TLSv1.2' }, app.handler)
