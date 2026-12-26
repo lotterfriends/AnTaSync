@@ -1,0 +1,24 @@
+# Adds a PostgreSQL server. Usage:
+#   DOMAIN=sync.example.org POSTGRES_PASSWORD=... \
+#     docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d
+services:
+  antasync:
+    environment:
+      ANTASYNC_DATABASE_URL: postgres://antasync:${POSTGRES_PASSWORD:?Choose a password of letters and digits}@postgres/antasync
+    depends_on:
+      postgres:
+        condition: service_healthy
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: antasync
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    healthcheck:
+      test: pg_isready -U antasync
+      interval: 5s
+      retries: 20
+    volumes:
+      - postgres-data:/var/lib/postgresql
+volumes:
+  postgres-data:

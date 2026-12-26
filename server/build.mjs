@@ -14,7 +14,9 @@ await build({
   target: 'node26',
   format: 'cjs',
   minify: true,
-  legalComments: 'none',
+  legalComments: 'eof',
+  // Optional parts of the PostgreSQL driver that are not used.
+  external: ['pg-native', 'cloudflare:sockets'],
   banner: { js: '#!/usr/bin/env node' },
   logLevel: 'info',
 });
