@@ -9,12 +9,14 @@ class Manifest {
     required this.chunks,
     required this.device,
     this.deleted = false,
+    this.extra = const {},
   });
 
   const Manifest.deletion({required this.path, required this.modifiedMs, required this.device})
     : size = 0,
       chunks = const [],
-      deleted = true;
+      deleted = true,
+      extra = const {};
 
   /// Relative to the synced folder, with `/` between the parts.
   final String path;
@@ -26,10 +28,18 @@ class Manifest {
   final String device;
   final bool deleted;
 
+  /// Fields of a newer version of the protocol. They are kept when this device changes the file.
+  final Map<String, Object?> extra;
+
+  static const _known = {'path', 'size', 'modified', 'chunks', 'device', 'deleted'};
+
   /// Equal for equal content, because chunk ids are content hashes.
   String get content => chunks.join('.');
 
+  bool sameContent(Manifest other) => deleted == other.deleted && size == other.size && content == other.content;
+
   String toJson() => jsonEncode({
+    ...extra,
     'path': path,
     'size': size,
     'modified': modifiedMs,
@@ -38,16 +48,25 @@ class Manifest {
     if (deleted) 'deleted': true,
   });
 
+  /// Throws a [FormatException] if a field is missing or of another kind.
   static Manifest fromJson(String text) {
-    final json = jsonDecode(text) as Map<String, Object?>;
-    return Manifest(
-      path: json['path'] as String,
-      size: json['size'] as int,
-      modifiedMs: json['modified'] as int,
-      chunks: (json['chunks'] as List<Object?>).cast<String>().toList(growable: false),
-      device: json['device'] as String,
-      deleted: json['deleted'] == true,
-    );
+    try {
+      final json = jsonDecode(text) as Map<String, Object?>;
+      return Manifest(
+        path: json['path'] as String,
+        size: json['size'] as int,
+        modifiedMs: json['modified'] as int,
+        chunks: (json['chunks'] as List<Object?>).cast<String>().toList(growable: false),
+        device: json['device'] as String? ?? '?',
+        deleted: json['deleted'] == true,
+        extra: {
+          for (final MapEntry(:key, :value) in json.entries)
+            if (!_known.contains(key)) key: value,
+        },
+      );
+    } on TypeError {
+      throw const FormatException('Unexpected metadata');
+    }
   }
 }
 

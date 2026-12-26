@@ -5,10 +5,13 @@ import 'dart:typed_data';
 import 'package:antasync_core/antasync_core.dart';
 import 'package:antasync_core/src/api.dart';
 import 'package:antasync_core/src/crypto.dart';
+import 'package:antasync_core/src/files.dart' show setMode;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'support.dart';
+
+final _isRoot = (Process.runSync('id', ['-u']).stdout as String).trim() == '0';
 
 void main() {
   late TestServer server;
@@ -282,8 +285,48 @@ void main() {
     final fileId = await a.vault.keys.fileId('a');
     final old = (await api.history(fileId)).single;
     await api.commit(fileId, baseRev: 1, meta: old.meta, chunks: const []);
-    await expectLater(b.sync(), throwsA(isA<DecryptionException>()));
+    b.write('a', 'edited meanwhile');
+    b.write('b', '2');
+    final report = await b.sync();
+    expect([for (final i in report.issues) (i.kind, i.path)], [(IssueKind.damaged, 'a')]);
+    expect(report.uploaded, 1, reason: 'the other files go on');
+    expect(b.contents, {'a': 'edited meanwhile', 'b': '2'});
+  });
+
+  test('metadata of a newer version are skipped, reported, and read after an update', () async {
+    final (a, b) = await pair();
+    final keys = a.vault.keys;
+    final api = Api(a.vault.config.server, a.vault.config.token);
+    addTearDown(api.close);
+    final fileId = await keys.fileId('new');
+    await api.commit(fileId, baseRev: 0, meta: await keys.sealMeta(fileId, 1, '{"path":"new"}'), chunks: const []);
+    a.write('a', '1');
+    expect((await a.sync()).uploaded, 1);
+    final report = await b.sync();
+    expect(report.issues.single.path, startsWith('Unknown file'));
     expect(b.contents, {'a': '1'});
+    b.write('new', 'x');
+    expect((await b.sync()).issues.single.path, 'new');
+    b.delete('new');
+
+    const known = Manifest(path: 'new', size: 0, modifiedMs: 0, chunks: [], device: 'x');
+    await api.commit(fileId, baseRev: 1, meta: await keys.sealMeta(fileId, 2, known.toJson()), chunks: const []);
+    expect((await b.sync()).issues, isEmpty);
+    expect(b.contents, {'a': '1', 'new': ''});
+  });
+
+  test('fields of a newer version survive a change of the file', () async {
+    final (a, b) = await pair();
+    final keys = a.vault.keys;
+    final api = Api(a.vault.config.server, a.vault.config.token);
+    addTearDown(api.close);
+    final fileId = await keys.fileId('a');
+    const json = '{"path":"a","size":0,"modified":0,"chunks":[],"mode":493}';
+    await api.commit(fileId, baseRev: 0, meta: await keys.sealMeta(fileId, 1, json), chunks: const []);
+    await b.sync();
+    b.write('a', 'changed');
+    await b.sync();
+    expect((await a.vault.history('a')).first.manifest.extra, {'mode': 493});
   });
 
   test('a path out of the folder is refused even from a paired device', () async {
@@ -296,6 +339,87 @@ void main() {
     await api.commit(fileId, baseRev: 0, meta: await keys.sealMeta(fileId, 1, evil.toJson()), chunks: const []);
     expect((await b.sync()).issues.single.kind, IssueKind.badName);
     expect(File(p.join(b.home.path, 'evil')).existsSync(), isFalse);
+  });
+
+  test('a path out of the folder is refused also if it looks like a renamed file', () async {
+    final (a, b) = await pair();
+    a.write('a', 'payload');
+    await a.sync();
+    await b.sync();
+    final api = Api(a.vault.config.server, a.vault.config.token);
+    addTearDown(api.close);
+    final chunks = a.vault.knownFiles().single.chunks;
+    for (final (rev, m) in [
+      (2, const Manifest.deletion(path: 'a', modifiedMs: 0, device: 'x')),
+      (1, Manifest(path: '../sub/evil', size: 7, modifiedMs: 0, chunks: chunks, device: 'x')),
+    ]) {
+      final fileId = await a.vault.keys.fileId(m.path);
+      final meta = await a.vault.keys.sealMeta(fileId, rev, m.toJson());
+      await api.commit(fileId, baseRev: rev - 1, meta: meta, chunks: m.chunks);
+    }
+    expect((await b.sync()).issues.single.kind, IssueKind.badName);
+    expect(Directory(p.join(b.home.path, 'sub')).existsSync(), isFalse);
+  });
+
+  test('a file that cannot be looked at is not taken for deleted', () async {
+    final (a, b) = await pair();
+    a.write('docs/x', '1');
+    a.write('y', '1');
+    await a.sync();
+    await b.sync();
+    final docs = p.join(a.vault.config.folder, 'docs');
+    setMode(docs, 0x124); // r--r--r--: the names can be read, but nothing else.
+    addTearDown(() => setMode(docs, 0x1ed));
+    final report = await a.sync();
+    expect((report.deleted, report.issues.single.path), (0, 'docs/x'));
+    await b.sync();
+    expect(b.read('docs/x'), '1');
+  }, skip: _isRoot ? 'root may read everything' : false);
+
+  test('a new version keeps the permissions of the file', () async {
+    final (a, b) = await pair();
+    const modes = {'secret': 0x180, 'run.sh': 0x1ed};
+    for (final MapEntry(key: name, value: mode) in modes.entries) {
+      a.write(name, '1');
+      setMode(a.file(name).path, mode);
+    }
+    await a.sync();
+    await b.sync();
+    for (final name in modes.keys) {
+      b.write(name, 'changed');
+    }
+    await b.sync();
+    await a.sync();
+    expect(a.contents, {'secret': 'changed', 'run.sh': 'changed'});
+    expect({for (final name in modes.keys) name: a.file(name).statSync().mode & 0x1ff}, modes);
+    await a.vault.restore((await a.vault.history('secret')).last);
+    expect(a.file('secret').statSync().mode & 0x1ff, modes['secret']);
+  });
+
+  test('a folder with the settings in it is refused, also through a link', () async {
+    final home = Directory.systemTemp.createTempSync('antasync-home-');
+    addTearDown(() => home.deleteSync(recursive: true));
+    final store = ConfigStore(p.join(home.path, '.config', 'antasync'));
+    final link = Link('${home.path}-link')..createSync(home.path);
+    addTearDown(link.deleteSync);
+    final refused = throwsA(
+      isA<FileOperationException>().having((e) => e.reason, 'reason', FileOperationError.containsSettings),
+    );
+    for (final folder in [home.path, link.path, p.join(store.directory, 'files')]) {
+      final setUp = Vault.create(store, server: server.url, setupToken: setupToken, deviceName: 'PC', folder: folder);
+      await expectLater(setUp, refused);
+    }
+    final (a, _) = await pair();
+    expect(() => a.vault.changeFolder(p.join(a.home.path, 'config', 'files'), move: false), refused);
+  });
+
+  test('a removed device cannot come back with a pairing code it made before', () async {
+    final (a, b) = await pair();
+    final code = (await b.vault.createPairingCode()).code;
+    await a.vault.removeDevice(b.vault.config.deviceId);
+    final store = ConfigStore(p.join(b.home.path, 'again'));
+    final back = Vault.join(store, code: code, deviceName: 'Back', folder: p.join(b.home.path, 'again-files'));
+    await expectLater(back, throwsA(isA<ApiException>().having((e) => e.code, 'code', 'invalid-invite')));
   });
 
   test('a removed device is locked out', () async {
@@ -331,6 +455,40 @@ void main() {
     a.vault.resetState();
     expect((await a.sync()).uploaded, 1);
     expect(a.contents, {'a': '1', 'b': '2'});
+  });
+
+  test('a restored backup is noticed even if another device has caught up', () async {
+    final own = await TestServer.start();
+    final a = await TestDevice.first(own, 'PC');
+    final b = await a.pair('Phone');
+    final backup = Directory('${own.dataDir.path}-backup');
+    addTearDown(() {
+      own.dataDir.deleteSync(recursive: true);
+      backup.deleteSync(recursive: true);
+    });
+    a.write('a', '1');
+    await a.sync();
+    await b.sync();
+    await own.stop();
+    Process.runSync('cp', ['-a', own.dataDir.path, backup.path]);
+    await own.restart();
+    a.write('a', 'from the PC');
+    await a.sync();
+    await own.stop();
+    own.dataDir.deleteSync(recursive: true);
+    Process.runSync('cp', ['-a', backup.path, own.dataDir.path]);
+    await own.restart();
+    addTearDown(own.stop);
+    b.write('a', 'from the phone');
+    b.write('b', '2');
+    await b.sync();
+
+    await expectLater(a.sync(), throwsA(isA<ServerRollbackException>()));
+    a.vault.resetState();
+    await a.sync();
+    await b.sync();
+    expect(a.contents, b.contents);
+    expect(a.contents.values, unorderedEquals(['from the PC', 'from the phone', '2']));
   });
 
   test('two syncs of the same folder do not run at once', () async {
