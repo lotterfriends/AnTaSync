@@ -1,7 +1,10 @@
-import { createHash, createHmac } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
+import qrcode from 'qrcode-generator';
 import { bad, bearer, HttpError, readJson, sameSecret, sendJson, VAULT_ID } from './http.ts';
+import { matchOtp, newOtpSecret, OTP_SECRET } from './otp.ts';
+import { isNewPasskey, isSignedBy, readClientData, type Passkey } from './passkey.ts';
 import type { Store, VaultChanges } from './store.ts';
 
 export const MIN_ADMIN_PASSWORD = 16;
@@ -9,6 +12,14 @@ const SESSION_HOURS = 12;
 const COOKIE = 'antasync-admin';
 /** The answer to a wrong password takes this long. Together with the length of the password, guessing is hopeless. */
 const WRONG_PASSWORD_DELAY = 1000;
+const CHALLENGE_MS = 5 * 60 * 1000;
+/** Codes have only 6 digits, so nobody gets to try many of them. */
+const MAX_WRONG_CODES = 5;
+const WRONG_CODES_MS = 15 * 60 * 1000;
+const PASSKEY_ID = /^[0-9a-f]{64}$/;
+const BINARY = /^[A-Za-z0-9_-]{1,8192}$/;
+const EMAIL = /^[^\s@<>,;]+@[^\s@<>,;]+$/;
+const MAX_EMAIL = 254;
 const MAX_NAME = 200;
 const MAX_ADDRESS = 1000;
 /** Everything that is not text, except for line breaks. */
@@ -25,15 +36,28 @@ function words(body: Record<string, unknown>, key: string, maxLength: number): s
   return text;
 }
 
+function line(body: Record<string, unknown>, key: string, maxLength: number): string {
+  const text = words(body, key, maxLength);
+  if (text.includes('\n')) throw bad(key);
+  return text;
+}
+
+function binary(body: Record<string, unknown>, key: string): Buffer {
+  const value = body[key];
+  if (typeof value !== 'string' || !BINARY.test(value)) throw bad(key);
+  return Buffer.from(value, 'base64url');
+}
+
 function changesFrom(body: Record<string, unknown>): VaultChanges {
   const changes: VaultChanges = {};
   if ('approved' in body) {
     if (typeof body['approved'] !== 'boolean') throw bad('approved');
     changes.approved = body['approved'];
   }
-  if ('name' in body) {
-    changes.name = words(body, 'name', MAX_NAME);
-    if (changes.name.includes('\n')) throw bad('name');
+  if ('name' in body) changes.name = line(body, 'name', MAX_NAME);
+  if ('email' in body) {
+    changes.email = line(body, 'email', MAX_EMAIL);
+    if (changes.email && !EMAIL.test(changes.email)) throw bad('email');
   }
   if ('address' in body) changes.address = words(body, 'address', MAX_ADDRESS);
   if ('quota' in body) {
@@ -46,23 +70,141 @@ function changesFrom(body: Record<string, unknown>): VaultChanges {
 
 /** `changed` is called after a vault was locked, unlocked or deleted, so that waiting devices learn about it. */
 export function createAdmin(store: Store, password: string, changed: (vaultId: string) => void): Admin {
-  // The session is signed with a key made from the password: it survives a restart, and a new password ends it.
-  const key = createHash('sha256').update(`antasync admin session\n${password}`).digest();
-  const sign = (expires: string): string => createHmac('sha256', key).update(expires).digest('base64url');
+  // Made from the password. Sessions survive a restart, and a new password ends them. It also switches off the one-time
+  // codes, which is the way back in for an operator who lost the phone.
+  const keyFor = (purpose: string): Buffer => createHash('sha256').update(`antasync admin ${purpose}\n${password}`).digest();
+  const sessionKey = keyFor('session');
+  const otpKey = keyFor('otp');
+  const challengeKey = randomBytes(32);
+  const sign = (key: Buffer, text: string): string => createHmac('sha256', key).update(text).digest('base64url');
 
-  const signedIn = (req: IncomingMessage): boolean => {
+  // --- Sessions -----------------------------------------------------------------------------
+
+  /** Part of every session. A new one ends all sessions. */
+  const generation = async (): Promise<string> => (await store.setting('admin-sessions')) ?? '';
+
+  async function signedIn(req: IncomingMessage): Promise<boolean> {
     const cookies = (req.headers.cookie ?? '').split(';').map((part) => part.trim().split('='));
-    return cookies.some(([name, value = '']) => {
-      const [expires = '', signature = ''] = value.split('.');
-      return name === COOKIE && sameSecret(signature, sign(expires)) && Number(expires) > Date.now();
-    });
-  };
+    const value = cookies.find(([name]) => name === COOKIE)?.[1] ?? '';
+    const [expires = '', signature = ''] = value.split('.');
+    if (!(Number(expires) > Date.now())) return false;
+    return sameSecret(signature, sign(sessionKey, `${expires}.${await generation()}`));
+  }
 
-  const setSession = (req: IncomingMessage, res: ServerResponse, value: string, seconds: number): void => {
+  function setCookie(req: IncomingMessage, res: ServerResponse, value: string, seconds: number): void {
     // Behind a proxy, only the browser knows whether the connection is encrypted.
     const secure = req.headers.origin?.startsWith('https:') ? '; Secure' : '';
     res.setHeader('set-cookie', `${COOKIE}=${value}; Path=/v1/admin; Max-Age=${seconds}; HttpOnly; SameSite=Strict${secure}`);
-  };
+  }
+
+  async function startSession(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const expires = String(Date.now() + SESSION_HOURS * 60 * 60 * 1000);
+    setCookie(req, res, `${expires}.${sign(sessionKey, `${expires}.${await generation()}`)}`, SESSION_HOURS * 60 * 60);
+    done(res);
+  }
+
+  /** After a change to the ways to sign in, only the session that made it goes on. */
+  async function changeAccess(req: IncomingMessage, res: ServerResponse, settings = {}): Promise<void> {
+    await store.changeSettings({ ...settings, 'admin-sessions': randomBytes(16).toString('hex') });
+    await startSession(req, res);
+  }
+
+  const done = (res: ServerResponse): void => void res.writeHead(204).end();
+
+  // --- One-time codes -----------------------------------------------------------------------
+
+  let wrongCodes: number[] = [];
+
+  function sealOtp(secret: string): string {
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', otpKey, nonce);
+    return Buffer.concat([nonce, cipher.update(secret), cipher.final(), cipher.getAuthTag()]).toString('base64url');
+  }
+
+  /** The secret that is shared with the authenticator app, or undefined if codes are off. */
+  async function otpSecret(): Promise<string | undefined> {
+    const parts = await Promise.all(['admin-otp-1', 'admin-otp-2'].map((name) => store.setting(name)));
+    const sealed = Buffer.from(parts.join(''), 'base64url');
+    if (sealed.length === 0) return undefined;
+    try {
+      const decipher = createDecipheriv('aes-256-gcm', otpKey, sealed.subarray(0, 12), { authTagLength: 16 });
+      decipher.setAuthTag(sealed.subarray(-16));
+      return Buffer.concat([decipher.update(sealed.subarray(12, -16)), decipher.final()]).toString('utf8');
+    } catch {
+      return undefined; // From before the password was changed.
+    }
+  }
+
+  const stepValue = (step: number): string => String(step).padStart(12, '0');
+
+  async function checkCode(secret: string, code: unknown): Promise<void> {
+    if (code === undefined) throw new HttpError(401, 'code-required');
+    const now = Date.now();
+    wrongCodes = wrongCodes.filter((time) => time > now - WRONG_CODES_MS);
+    if (wrongCodes.length >= MAX_WRONG_CODES) throw new HttpError(429, 'too-many-codes');
+    // Counts as wrong until it has turned out to be right, so that trying many at once does not help.
+    wrongCodes.push(now);
+    const step = typeof code === 'string' ? matchOtp(secret, code) : undefined;
+    // Each code works once.
+    if (step === undefined || !(await store.advanceSetting('admin-otp-used', stepValue(step)))) {
+      throw new HttpError(401, 'wrong-code');
+    }
+    wrongCodes = [];
+  }
+
+  // --- Passkeys -----------------------------------------------------------------------------
+
+  /** Challenges that were used, until they expire. All others are recognized by their signature. */
+  const usedChallenges = new Map<string, number>();
+
+  function newChallenge(): string {
+    const text = `${Date.now() + CHALLENGE_MS}.${randomBytes(16).toString('base64url')}`;
+    return Buffer.from(`${text}.${sign(challengeKey, text)}`).toString('base64url');
+  }
+
+  function useChallenge(challenge: string): boolean {
+    const now = Date.now();
+    for (const [used, until] of usedChallenges) if (until <= now) usedChallenges.delete(used);
+    const [expires = '', random = '', signature = ''] = Buffer.from(challenge, 'base64url').toString('utf8').split('.');
+    const text = `${expires}.${random}`;
+    if (!sameSecret(signature, sign(challengeKey, text)) || !(Number(expires) > now) || usedChallenges.has(text)) return false;
+    usedChallenges.set(text, Number(expires));
+    return true;
+  }
+
+  async function signInWithPasskey(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readJson(req);
+    const credentialId = binary(body, 'credentialId').toString('base64url');
+    const clientData = binary(body, 'clientData');
+    const client = readClientData(clientData, 'webauthn.get');
+    const passkey = (await store.listPasskeys()).find((known) => known.credentialId === credentialId);
+    const valid =
+      client !== undefined &&
+      passkey !== undefined &&
+      client.origin === passkey.origin &&
+      isSignedBy(passkey, binary(body, 'authenticatorData'), clientData, binary(body, 'signature')) &&
+      useChallenge(client.challenge) &&
+      (await store.markPasskeyUsed(passkey.id));
+    if (!valid) throw new HttpError(401, 'wrong-passkey');
+    await startSession(req, res);
+  }
+
+  async function addPasskey(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readJson(req);
+    const client = readClientData(binary(body, 'clientData'), 'webauthn.create');
+    if (!client || !/^https?:\/\//.test(client.origin) || client.origin !== req.headers.origin) throw bad('clientData');
+    const passkey: Passkey = {
+      credentialId: binary(body, 'credentialId').toString('base64url'),
+      publicKey: binary(body, 'publicKey'),
+      origin: client.origin,
+    };
+    const name = line(body, 'name', MAX_NAME);
+    if (!isNewPasskey(passkey, binary(body, 'authenticatorData')) || !useChallenge(client.challenge)) throw bad('passkey');
+    if (!(await store.addPasskey(passkey, name))) throw new HttpError(409, 'passkey-exists');
+    done(res);
+  }
+
+  // --- Requests -----------------------------------------------------------------------------
 
   return async (req, res, parts) => {
     const route = `${req.method} /${parts.join('/')}`;
@@ -70,43 +212,82 @@ export function createAdmin(store: Store, password: string, changed: (vaultId: s
     const from = req.headers['sec-fetch-site'];
     if (from !== undefined && from !== 'same-origin' && from !== 'none') throw new HttpError(403, 'cross-site');
 
+    if (route === 'GET /session') {
+      return sendJson(res, 200, { signedIn: await signedIn(req), passkeys: (await store.listPasskeys()).length > 0 });
+    }
     if (route === 'POST /session') {
-      if (!sameSecret(bearer(req), password)) {
+      const given = bearer(req);
+      const { code } = await readJson(req);
+      if (!sameSecret(given, password)) {
         await sleep(WRONG_PASSWORD_DELAY);
         throw new HttpError(401, 'unauthorized');
       }
-      const expires = String(Date.now() + SESSION_HOURS * 60 * 60 * 1000);
-      setSession(req, res, `${expires}.${sign(expires)}`, SESSION_HOURS * 60 * 60);
-      res.writeHead(204).end();
-      return;
+      const secret = await otpSecret();
+      if (secret !== undefined) await checkCode(secret, code);
+      return startSession(req, res);
     }
     if (route === 'DELETE /session') {
-      setSession(req, res, '', 0);
-      res.writeHead(204).end();
-      return;
+      setCookie(req, res, '', 0);
+      return done(res);
     }
+    if (route === 'GET /challenge') return sendJson(res, 200, { challenge: newChallenge() });
+    if (route === 'POST /session/passkey') return signInWithPasskey(req, res);
 
-    if (!signedIn(req)) throw new HttpError(401, 'unauthorized');
+    if (!(await signedIn(req))) throw new HttpError(401, 'unauthorized');
+
+    if (route === 'GET /security') {
+      const passkeys = (await store.listPasskeys()).map(({ publicKey, ...rest }) => rest);
+      return sendJson(res, 200, { otp: (await otpSecret()) !== undefined, passkeys });
+    }
+    if (route === 'POST /otp') {
+      // Nothing is stored until a code shows that the app has the secret.
+      const secret = newOtpSecret();
+      const link = `otpauth://totp/AnTaSync:admin?secret=${secret}&issuer=AnTaSync`;
+      const qr = qrcode(0, 'M');
+      qr.addData(link);
+      qr.make();
+      const size = qr.getModuleCount();
+      const rows = Array.from({ length: size }, (_, row) =>
+        Array.from({ length: size }, (_, column) => (qr.isDark(row, column) ? '1' : '0')).join(''),
+      );
+      return sendJson(res, 200, { secret, link, qr: rows });
+    }
+    if (route === 'PUT /otp') {
+      const { secret, code } = await readJson(req);
+      if (typeof secret !== 'string' || !OTP_SECRET.test(secret)) throw bad('secret');
+      const step = typeof code === 'string' ? matchOtp(secret, code) : undefined;
+      if (step === undefined) throw new HttpError(422, 'wrong-code');
+      const sealed = sealOtp(secret);
+      const settings = { 'admin-otp-1': sealed.slice(0, 64), 'admin-otp-2': sealed.slice(64), 'admin-otp-used': stepValue(step) };
+      return changeAccess(req, res, settings);
+    }
+    if (route === 'DELETE /otp') {
+      return changeAccess(req, res, { 'admin-otp-1': undefined, 'admin-otp-2': undefined, 'admin-otp-used': undefined });
+    }
+    if (route === 'POST /passkeys') return addPasskey(req, res);
 
     if (route === 'GET /vaults') {
       return sendJson(res, 200, { vaults: await store.describeVaults(), defaultQuota: store.defaultQuota });
     }
 
-    const [collection, vaultId = ''] = parts;
+    const [collection, id = ''] = parts;
+    if (collection === 'passkeys' && parts.length === 2 && req.method === 'DELETE') {
+      if (!PASSKEY_ID.test(id)) throw bad('id');
+      if (!(await store.removePasskey(id))) throw new HttpError(404, 'not-found');
+      return changeAccess(req, res);
+    }
     if (collection === 'vaults' && parts.length === 2) {
-      if (!VAULT_ID.test(vaultId)) throw bad('vaultId');
+      if (!VAULT_ID.test(id)) throw bad('vaultId');
       if (req.method === 'PATCH') {
         const changes = changesFrom(await readJson(req));
-        if (!(await store.updateVault(vaultId, changes))) throw new HttpError(404, 'not-found');
-        if (changes.approved !== undefined) changed(vaultId);
-        res.writeHead(204).end();
-        return;
+        if (!(await store.updateVault(id, changes))) throw new HttpError(404, 'not-found');
+        if (changes.approved !== undefined) changed(id);
+        return done(res);
       }
       if (req.method === 'DELETE') {
-        if (!(await store.deleteVault(vaultId))) throw new HttpError(404, 'not-found');
-        changed(vaultId);
-        res.writeHead(204).end();
-        return;
+        if (!(await store.deleteVault(id))) throw new HttpError(404, 'not-found');
+        changed(id);
+        return done(res);
       }
     }
     throw new HttpError(404, 'not-found');

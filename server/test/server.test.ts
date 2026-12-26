@@ -312,7 +312,7 @@ test('data from version 0.1, without the marks, is taken over', async (t) => {
   });
   const db = new DatabaseSync(join(folder, 'antasync.db'));
   db.exec('DROP TABLE info; DROP TABLE epochs; DROP TABLE deleted_vaults; ALTER TABLE vaults DROP COLUMN quota');
-  for (const column of ['approved', 'name', 'address']) db.exec(`ALTER TABLE vaults DROP COLUMN ${column}`);
+  for (const column of ['approved', 'name', 'email', 'address']) db.exec(`ALTER TABLE vaults DROP COLUMN ${column}`);
   db.close();
   rmSync(join(folder, 'instance'));
   await withStore(folder, async (own) => {
@@ -436,12 +436,30 @@ test('the operator can note down whom a vault belongs to, and lock it', async ()
   const info = async () => (await store.describeVaults()).find((v) => v.vaultId === vaultId)!;
   const { createdAt, lastSeen, ...fresh } = await info();
   assert.ok(createdAt > 0 && lastSeen! >= createdAt);
-  assert.deepEqual(fresh, { vaultId, approved: true, name: '', address: '', devices: 1, used: 0, quota: null });
-  const changes = { approved: false, name: 'Zoë 🏠', address: 'Köln\n東京', quota: 5e12 };
+  assert.deepEqual(fresh, { vaultId, approved: true, name: '', email: '', address: '', devices: 1, used: 0, quota: null });
+  const changes = { approved: false, name: 'Zoë 🏠', email: 'zoe@example.org', address: 'Köln\n東京', quota: 5e12 };
   assert.equal(await store.updateVault(vaultId, changes), true);
   assert.deepEqual(await info(), { ...fresh, createdAt, lastSeen, ...changes });
   assert.equal((await store.authenticate(token))?.approved, false);
   assert.equal(await store.updateVault(vaultId, { quota: null }), true);
   assert.deepEqual([(await info()).quota, (await info()).name], [null, 'Zoë 🏠']);
   assert.equal(await store.updateVault(vault(), changes), false);
+});
+
+test('settings and passkeys of the operator', async () => {
+  await store.changeSettings({ 'test-a': '001', 'test-b': 'x'.repeat(64) });
+  assert.equal(await store.advanceSetting('test-a', '001'), false);
+  assert.equal(await store.advanceSetting('test-a', '002'), true);
+  await store.changeSettings({ 'test-b': undefined });
+  assert.deepEqual([await store.setting('test-a'), await store.setting('test-b')], ['002', undefined]);
+  await store.changeSettings({ 'test-a': undefined });
+
+  const passkey = { credentialId: randomBytes(1000).toString('base64url'), publicKey: randomBytes(91), origin: 'https://example.org' };
+  assert.equal(await store.addPasskey(passkey, 'Zoë 🔑'), true);
+  assert.equal(await store.addPasskey(passkey, 'again'), false);
+  const added = (await store.listPasskeys()).find((p) => p.credentialId === passkey.credentialId)!;
+  assert.deepEqual([added.name, added.publicKey, added.origin, added.lastUsed], ['Zoë 🔑', passkey.publicKey, passkey.origin, null]);
+  assert.equal(await store.markPasskeyUsed(added.id), true);
+  assert.equal(await store.removePasskey(added.id), true);
+  assert.equal(await store.removePasskey(added.id), false);
 });

@@ -35,7 +35,8 @@ export async function createSchema(db: Database): Promise<void> {
   if (before < 2 && !(await hasColumn(db, 'vaults', 'quota'))) await db.run(`ALTER TABLE vaults ADD COLUMN quota ${int}`);
   // Version 3: whether the operator lets the vault in, and whom it belongs to. Vaults from before stay in.
   if (before < 3) {
-    for (const [column, type] of [['approved', `${int} NOT NULL DEFAULT 1`], ['name', words], ['address', words]] as const) {
+    const columns = { approved: `${int} NOT NULL DEFAULT 1`, name: words, email: words, address: words };
+    for (const [column, type] of Object.entries(columns)) {
       if (!(await hasColumn(db, 'vaults', column))) await db.run(`ALTER TABLE vaults ADD COLUMN ${column} ${type}`);
     }
   }
@@ -80,6 +81,11 @@ export async function createSchema(db: Database): Promise<void> {
   ) ${keyed}`);
   // Vaults that are gone, but may have left chunk files behind.
   await db.run(`CREATE TABLE IF NOT EXISTS deleted_vaults (id ${id} PRIMARY KEY) ${keyed}`);
+  // The passkeys of the operator. `id` is the hash of the id that the browser uses, which can be longer than a key may be.
+  await db.run(`CREATE TABLE IF NOT EXISTS passkeys (
+    id ${id} PRIMARY KEY, credential_id ${text} NOT NULL, public_key ${text} NOT NULL, origin ${text} NOT NULL,
+    name ${words}, created_at ${int} NOT NULL, last_used ${int}
+  ) ${table}`);
   if (!stored) await db.run("INSERT INTO info (name, value) VALUES ('schema', ?)", String(SCHEMA_VERSION));
   else if (before < SCHEMA_VERSION) {
     await db.run("UPDATE info SET value = ? WHERE name = 'schema'", String(SCHEMA_VERSION));
