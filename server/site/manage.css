@@ -51,7 +51,7 @@ input:not([type=checkbox]), select, textarea { width: 100%; min-height: 44px; pa
 textarea { resize: vertical; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .error { color: var(--red); font-weight: 600; }
-.error:empty { display: none; }
+.error:empty, .sent:empty { display: none; }
 /* The page for users */
 .panel { border-top: 1px solid var(--rule); padding-block: 26px; }
 .panel > * + * { margin-top: 12px; }
@@ -75,7 +75,7 @@ button.entry:hover { background: none; text-decoration: underline; }
 #login { max-width: 380px; margin: 6vh auto 0; }
 
 .title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 24px; margin-bottom: 20px; }
-#summary, .address, .id, .seen, .storage, #empty { color: var(--soft); }
+#summary, .note, .hint, .id, .seen, .storage, #empty { color: var(--soft); }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 table { width: 100%; border-collapse: collapse; }
@@ -86,9 +86,9 @@ tbody td:nth-child(2) { width: 22%; }
 td:last-child { padding-right: 0; }
 .name { font-weight: 700; font-size: 1.1rem; overflow-wrap: anywhere; }
 .nameless { font-weight: 500; font-style: italic; color: var(--soft); }
-.address { white-space: pre-line; overflow-wrap: anywhere; }
+.note { white-space: pre-line; overflow-wrap: anywhere; }
 .id { font-size: .9rem; }
-.address:empty { display: none; }
+.note:empty { display: none; }
 .email { overflow-wrap: anywhere; }
 a { color: var(--fill); text-underline-offset: .2em; }
 .actions { text-align: right; white-space: nowrap; }

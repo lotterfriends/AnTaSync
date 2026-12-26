@@ -29,7 +29,8 @@ export interface VaultInfo {
   email: string;
   /** When the user signed in with the address for the first time. */
   emailConfirmed: number | null;
-  address: string;
+  /** Only for the operator. In the database the column is called `address`, which it was for at first. */
+  note: string;
   createdAt: number;
   devices: number;
   lastSeen: number | null;
@@ -38,7 +39,7 @@ export interface VaultInfo {
   quota: number | null;
 }
 
-export type VaultChanges = Partial<Pick<VaultInfo, 'approved' | 'name' | 'email' | 'address' | 'quota'>>;
+export type VaultChanges = Partial<Pick<VaultInfo, 'approved' | 'name' | 'email' | 'note' | 'quota'>>;
 
 export interface StoredPasskey extends Passkey {
   id: string;
@@ -270,7 +271,7 @@ export class Store {
         name: String(row['name'] ?? ''),
         email: String(row['email'] ?? ''),
         emailConfirmed: row['email_confirmed'] === null ? null : Number(row['email_confirmed']),
-        address: String(row['address'] ?? ''),
+        note: String(row['address'] ?? ''),
         createdAt: Number(row['created_at']),
         devices: Number(row['devices']),
         lastSeen: row['last_seen'] === null ? null : Number(row['last_seen']),
@@ -282,7 +283,7 @@ export class Store {
   }
 
   /** Changes what is given and leaves the rest. Applies at once. False if there is no such vault. */
-  updateVault(vaultId: string, { approved, name, email, address, quota }: VaultChanges): Promise<boolean> {
+  updateVault(vaultId: string, { approved, name, email, note, quota }: VaultChanges): Promise<boolean> {
     return this.#db.transaction(async (tx) => {
       const [vault] = await tx.all(`SELECT email FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
       if (!vault) return false;
@@ -291,7 +292,7 @@ export class Store {
       if (email !== undefined && email !== String(vault['email'] ?? '')) {
         await tx.run('UPDATE vaults SET email = ?, email_confirmed = NULL WHERE id = ?', email, vaultId);
       }
-      if (address !== undefined) await tx.run('UPDATE vaults SET address = ? WHERE id = ?', address, vaultId);
+      if (note !== undefined) await tx.run('UPDATE vaults SET address = ? WHERE id = ?', note, vaultId);
       if (quota !== undefined) await this.#setQuota(tx, vaultId, quota);
       return true;
     });

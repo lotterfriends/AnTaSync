@@ -172,7 +172,6 @@ async function show(chosen) {
   unlock.hidden = !vault.approved || keys !== undefined;
   browser.hidden = !vault.approved || keys === undefined;
   $('#name').textContent = vault.name || '–';
-  $('#address').textContent = vault.address || '–';
   $('#vault-id').textContent = vault.vaultId;
 
   const { used, old, limit } = vault.usage;

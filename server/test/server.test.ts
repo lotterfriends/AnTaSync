@@ -473,8 +473,8 @@ test('the operator can note down whom a vault belongs to, and lock it', async ()
   const info = async () => (await store.describeVaults()).find((v) => v.vaultId === vaultId)!;
   const { createdAt, lastSeen, ...fresh } = await info();
   assert.ok(createdAt > 0 && lastSeen! >= createdAt);
-  assert.deepEqual(fresh, { vaultId, approved: true, name: '', email: '', emailConfirmed: null, address: '', devices: 1, used: 0, quota: null });
-  const changes = { approved: false, name: 'Zoë 🏠', email: 'zoe@example.org', address: 'Köln\n東京', quota: 5e12 };
+  assert.deepEqual(fresh, { vaultId, approved: true, name: '', email: '', emailConfirmed: null, note: '', devices: 1, used: 0, quota: null });
+  const changes = { approved: false, name: 'Zoë 🏠', email: 'zoe@example.org', note: 'Köln\n東京', quota: 5e12 };
   assert.equal(await store.updateVault(vaultId, changes), true);
   assert.deepEqual(await info(), { ...fresh, createdAt, lastSeen, ...changes });
   assert.equal((await store.authenticate(token))?.approved, false);
