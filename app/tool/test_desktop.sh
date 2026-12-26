@@ -32,7 +32,9 @@ app=
 wait_for curl -fs -o "$work/health" http://127.0.0.1:8492/v1/health
 
 echo $token | antasync app create --server http://127.0.0.1:8492 --folder "$work/one" --name App > /dev/null
-antasync app pair | grep '^antasync1:' | antasync cli join --folder "$work/two" --name Terminal > /dev/null
+# One after the other, because two `dart run` at once remove each other's libraries.
+code=$(antasync app pair | grep '^antasync1:')
+echo "$code" | antasync cli join --folder "$work/two" --name Terminal > /dev/null
 
 echo hello > "$work/one/Grüße.txt"
 ANTASYNC_CONFIG=$work/app "$program" --background &
