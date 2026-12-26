@@ -1,6 +1,7 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
 import { pipeline } from 'node:stream/promises';
+import { createAdmin } from './admin.ts';
+import { bad, bearer, HttpError, readBody, readJson, sameSecret, sendJson, VAULT_ID } from './http.ts';
 import type { Site } from './site.ts';
 import { DeviceExistsError, QuotaError, type ChangePage, type Device, type Store } from './store.ts';
 
@@ -8,54 +9,14 @@ export const PROTOCOL_VERSION = 1;
 /** 4 MiB plaintext + 12 byte nonce + 16 byte tag. */
 export const MAX_CHUNK_BYTES = 4 * 1024 * 1024 + 28;
 const MAX_META_BYTES = 32 * 1024 * 1024;
-const MAX_SMALL_BODY = 64 * 1024;
 const MAX_IDS_PER_CHECK = 10_000;
 const MAX_WAIT_SECONDS = 50;
 const INVITE_TTL_MS = 15 * 60 * 1000;
 
 const ID = /^[A-Za-z0-9_-]{43}$/;
-const VAULT_ID = /^[0-9a-f]{32}$/;
 const DEVICE_ID = VAULT_ID;
 const EPOCH = /^[0-9a-f]{0,32}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
-
-class HttpError extends Error {
-  readonly status: number;
-  readonly code: string;
-  readonly extra: object;
-  constructor(status: number, code: string, extra: object = {}) {
-    super(code);
-    this.status = status;
-    this.code = code;
-    this.extra = extra;
-  }
-}
-
-const bad = (what: string): HttpError => new HttpError(400, 'bad-request', { detail: what });
-
-async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
-  if (Number(req.headers['content-length'] ?? 0) > limit) throw new HttpError(413, 'too-large');
-  const parts: Buffer[] = [];
-  let size = 0;
-  for await (const part of req as AsyncIterable<Buffer>) {
-    size += part.length;
-    if (size > limit) throw new HttpError(413, 'too-large');
-    parts.push(part);
-  }
-  return Buffer.concat(parts, size);
-}
-
-async function readJson(req: IncomingMessage, limit = MAX_SMALL_BODY): Promise<Record<string, unknown>> {
-  const body = await readBody(req, limit);
-  let value: unknown;
-  try {
-    value = JSON.parse(body.toString('utf8'));
-  } catch {
-    throw bad('invalid JSON');
-  }
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw bad('expected a JSON object');
-  return value as Record<string, unknown>;
-}
 
 function text(body: Record<string, unknown>, key: string, pattern: RegExp, maxLength = 1024): string {
   const value = body[key];
@@ -74,31 +35,17 @@ function counter(value: unknown, name: string): number {
   return value;
 }
 
-function sendJson(res: ServerResponse, status: number, body: object): void {
-  const data = Buffer.from(JSON.stringify(body));
-  res.writeHead(status, { 'content-type': 'application/json', 'content-length': data.length, 'cache-control': 'no-store' });
-  res.end(data);
-}
-
-function bearer(req: IncomingMessage): string {
-  const match = /^Bearer ([^\s]{1,512})$/.exec(req.headers.authorization ?? '');
-  if (!match) throw new HttpError(401, 'unauthorized');
-  return match[1]!;
-}
-
-function sameSecret(a: string, b: string): boolean {
-  const hash = (s: string): Buffer => createHash('sha256').update(s).digest();
-  return timingSafeEqual(hash(a), hash(b));
-}
-
 export interface App {
   handler: RequestListener;
   /** Ends all waiting change requests, so that the server can shut down. */
   releaseWaiters(): void;
 }
 
-/** Without `site`, the server only offers the sync protocol. */
-export function createApp(store: Store, setupToken: string, site?: Site): App {
+/**
+ * Without `site`, the server only offers the sync protocol. With `adminPassword`, it can be managed in the browser, and
+ * new vaults have to be approved there.
+ */
+export function createApp(store: Store, setupToken: string, site?: Site, adminPassword?: string): App {
   const waiters = new Map<string, Set<() => void>>();
 
   const notify = (vaultId: string): void => {
@@ -123,6 +70,8 @@ export function createApp(store: Store, setupToken: string, site?: Site): App {
     return { changed: promise, stop };
   }
 
+  const admin = adminPassword === undefined ? undefined : createAdmin(store, adminPassword, notify);
+
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const target = req.url ?? '/';
     // Not resolved against a base: that would take the `x` of `//x` for a host, and fail for `//`.
@@ -144,6 +93,7 @@ export function createApp(store: Store, setupToken: string, site?: Site): App {
         text(body, 'vaultId', VAULT_ID),
         text(body, 'deviceId', DEVICE_ID),
         text(body, 'encName', BASE64URL),
+        !admin,
       );
       if (!created) throw new HttpError(409, 'vault-exists');
       return sendJson(res, 201, created);
@@ -161,10 +111,24 @@ export function createApp(store: Store, setupToken: string, site?: Site): App {
       return sendJson(res, 201, joined);
     }
 
+    if (admin && parts[1] === 'admin') return admin(req, res, parts.slice(2));
+
     // Everything below needs a registered device, and is limited to that device's vault.
+    const device = await signIn(req);
+    // Leaving is always possible, alone or with the whole vault.
+    if (route !== 'DELETE /v1/vault' && route !== `DELETE /v1/devices/${device.deviceId}`) checkApproved(device);
+    return handleDevice(req, res, url, parts, route, device);
+  }
+
+  async function signIn(req: IncomingMessage): Promise<Device> {
     const device = await store.authenticate(bearer(req));
     if (!device) throw new HttpError(401, 'unauthorized');
-    return handleDevice(req, res, url, parts, route, device);
+    return device;
+  }
+
+  function checkApproved({ approved, vaultId }: Device): void {
+    // With the id, the user can tell the operator which vault it is about.
+    if (!approved) throw new HttpError(403, 'not-approved', { vaultId });
   }
 
   async function handleDevice(
@@ -218,8 +182,8 @@ export function createApp(store: Store, setupToken: string, site?: Site): App {
         if (page.changes.length === 0 && page.head === since && wait > 0) {
           await watch.changed;
           if (res.destroyed) return;
-          // The device or the whole vault may have been removed while waiting.
-          if (!(await store.authenticate(bearer(req)))) throw new HttpError(401, 'unauthorized');
+          // The device or the whole vault may have been removed or locked while waiting.
+          checkApproved(await signIn(req));
           page = await changes();
         }
         return sendJson(res, 200, page);

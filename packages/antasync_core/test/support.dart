@@ -16,19 +16,24 @@ class TestServer {
   final Uri url;
   final Directory dataDir;
 
-  static Future<TestServer> start() async {
+  static Future<TestServer> start({String? adminPassword}) async {
     final socket = await ServerSocket.bind('127.0.0.1', 0);
     final port = socket.port;
     await socket.close();
     final dir = Directory.systemTemp.createTempSync('antasync-server-');
-    return TestServer._(await _spawn(port, dir), Uri.parse('http://127.0.0.1:$port'), dir);
+    return TestServer._(await _spawn(port, dir, adminPassword), Uri.parse('http://127.0.0.1:$port'), dir);
   }
 
-  static Future<Process> _spawn(int port, Directory dir) async {
+  static Future<Process> _spawn(int port, Directory dir, [String? adminPassword]) async {
     final process = await Process.start(
       Platform.environment['NODE'] ?? 'node',
       [p.normalize(p.absolute('../../server/src/main.ts'))],
-      environment: {'ANTASYNC_DATA': dir.path, 'ANTASYNC_PORT': '$port', 'ANTASYNC_SETUP_TOKEN': setupToken},
+      environment: {
+        'ANTASYNC_DATA': dir.path,
+        'ANTASYNC_PORT': '$port',
+        'ANTASYNC_SETUP_TOKEN': setupToken,
+        'ANTASYNC_ADMIN_PASSWORD': ?adminPassword,
+      },
     );
     process.stderr.listen(stderr.add);
     await process.stdout.transform(utf8.decoder).firstWhere((text) => text.contains('listening'));

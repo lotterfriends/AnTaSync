@@ -17,11 +17,15 @@ files nor to change them unnoticed.
 ## What the server still sees
 
 - The number of files, their approximate sizes, the times of changes, and IP addresses.
+- If the operator uses the admin page: the name, email and address they noted down for a vault. These are not encrypted. They are
+  deleted together with the vault.
 - Whether two files of the same vault contain equal chunks. This does not work across vaults.
 
 ## What the server can do
 
 - Delete data or refuse to deliver it. This is why sync is not a backup.
+- Lock a vault. The operator can do this on the admin page, which is protected by a password, and
+  optionally by one-time codes and passkeys. Whoever gets in can also delete vaults, but not read files.
 - Show an old state to a **newly** paired device. Devices that know a newer state notice it.
 
 ## Deleting your data

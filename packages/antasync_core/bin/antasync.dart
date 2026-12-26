@@ -285,6 +285,9 @@ String _describe(SyncStatus status) => switch (status.problem) {
     _ => status.issues.isEmpty ? 'Everything is up to date.' : 'Synced, ${status.issues.length} files need attention.',
   },
   SyncProblem.signedOut => 'This device no longer has access to the vault, or the token is wrong.',
+  SyncProblem.notApproved =>
+    'The operator of the server has to approve you first. Name them your vault: ${status.detail}. '
+        'Syncing works as soon as they have done so.',
   SyncProblem.folderMissing => 'The folder is not there. Is the drive mounted?',
   SyncProblem.massDeletion =>
     'Suspiciously many files are missing (${status.detail}). Nothing was deleted. If this is intended: '

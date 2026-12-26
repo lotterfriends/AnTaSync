@@ -1,24 +1,26 @@
 import type { Database } from './database.ts';
 
 /** Raise it with every change of the tables, and add the step from the version before to `createSchema`. */
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const DIALECTS = {
-  sqlite: { id: 'TEXT', hash: 'BLOB', int: 'INTEGER', text: 'TEXT', table: 'STRICT', keyed: 'STRICT, WITHOUT ROWID' },
-  postgres: { id: 'TEXT', hash: 'BYTEA', int: 'BIGINT', text: 'TEXT', table: '', keyed: '' },
+  sqlite: { id: 'TEXT', hash: 'BLOB', int: 'INTEGER', text: 'TEXT', words: 'TEXT', table: 'STRICT', keyed: 'STRICT, WITHOUT ROWID' },
+  postgres: { id: 'TEXT', hash: 'BYTEA', int: 'BIGINT', text: 'TEXT', words: 'TEXT', table: '', keyed: '' },
   mysql: {
     // Ids are case-sensitive, and MySQL only indexes text of limited length.
     id: 'VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin',
     hash: 'BINARY(32)',
     int: 'BIGINT',
     text: 'LONGTEXT CHARACTER SET ascii COLLATE ascii_bin',
+    // What people type.
+    words: 'TEXT CHARACTER SET utf8mb4',
     table: 'ENGINE = InnoDB',
     keyed: 'ENGINE = InnoDB',
   },
 };
 
 export async function createSchema(db: Database): Promise<void> {
-  const { id, hash, int, text, table, keyed } = DIALECTS[db.kind];
+  const { id, hash, int, text, words, table, keyed } = DIALECTS[db.kind];
   await db.run(`CREATE TABLE IF NOT EXISTS info (name ${id} PRIMARY KEY, value ${id} NOT NULL) ${keyed}`);
   const [stored] = await db.all("SELECT value FROM info WHERE name = 'schema'");
   const before = Number(stored?.['value'] ?? 0);
@@ -31,6 +33,13 @@ export async function createSchema(db: Database): Promise<void> {
   // Version 2: how many bytes the vault may take up. NULL stands for the default of the server, 0 for no limit. Whether
   // the column is there is looked up, because a new table does not have it either, and a server may stop halfway.
   if (before < 2 && !(await hasColumn(db, 'vaults', 'quota'))) await db.run(`ALTER TABLE vaults ADD COLUMN quota ${int}`);
+  // Version 3: whether the operator lets the vault in, and whom it belongs to. Vaults from before stay in.
+  if (before < 3) {
+    const columns = { approved: `${int} NOT NULL DEFAULT 1`, name: words, email: words, address: words };
+    for (const [column, type] of Object.entries(columns)) {
+      if (!(await hasColumn(db, 'vaults', column))) await db.run(`ALTER TABLE vaults ADD COLUMN ${column} ${type}`);
+    }
+  }
   await db.run(`CREATE TABLE IF NOT EXISTS devices (
     id ${id} PRIMARY KEY, vault_id ${id} NOT NULL, token_hash ${hash} NOT NULL UNIQUE, enc_name ${text} NOT NULL,
     created_at ${int} NOT NULL, last_seen ${int} NOT NULL,
@@ -72,6 +81,11 @@ export async function createSchema(db: Database): Promise<void> {
   ) ${keyed}`);
   // Vaults that are gone, but may have left chunk files behind.
   await db.run(`CREATE TABLE IF NOT EXISTS deleted_vaults (id ${id} PRIMARY KEY) ${keyed}`);
+  // The passkeys of the operator. `id` is the hash of the id that the browser uses, which can be longer than a key may be.
+  await db.run(`CREATE TABLE IF NOT EXISTS passkeys (
+    id ${id} PRIMARY KEY, credential_id ${text} NOT NULL, public_key ${text} NOT NULL, origin ${text} NOT NULL,
+    mac ${id} NOT NULL, name ${words}, created_at ${int} NOT NULL, last_used ${int}
+  ) ${table}`);
   if (!stored) await db.run("INSERT INTO info (name, value) VALUES ('schema', ?)", String(SCHEMA_VERSION));
   else if (before < SCHEMA_VERSION) {
     await db.run("UPDATE info SET value = ? WHERE name = 'schema'", String(SCHEMA_VERSION));

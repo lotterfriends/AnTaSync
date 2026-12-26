@@ -1,0 +1,277 @@
+import assert from 'node:assert/strict';
+import { createHash, createSign, generateKeyPairSync, randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { createApp } from '../src/app.ts';
+import { otpCode, otpStep } from '../src/otp.ts';
+import { loadSite } from '../src/site.ts';
+import { Store } from '../src/store.ts';
+
+const SETUP = 'setup-token-for-the-tests';
+const PASSWORD = 'password-for-the-tests';
+const hex = (): string => randomBytes(16).toString('hex');
+
+let dir: string;
+let store: Store;
+let server: Server;
+let base: string;
+let cookie: string;
+
+before(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'antasync-admin-'));
+  // Always SQLite: the other tests may be using the database server. They cover the queries there.
+  store = await Store.open(dir, undefined, 1000);
+  server = createServer(createApp(store, SETUP, loadSite(dir, { homepage: false, admin: true }), PASSWORD).handler);
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const res = await signIn(PASSWORD);
+  assert.equal(res.status, 204);
+  cookie = res.headers.get('set-cookie')!.split(';')[0]!;
+});
+
+after(async () => {
+  server.closeAllConnections();
+  server.close();
+  await store.close();
+  rmSync(dir, { recursive: true });
+});
+
+const signIn = (password: string, headers = {}, body = {}): Promise<Response> =>
+  fetch(`${base}/v1/admin/session`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${password}`, ...headers },
+    body: JSON.stringify(body),
+  });
+
+const cookieOf = (res: Response): string => res.headers.get('set-cookie')!.split(';')[0]!;
+const errorOf = async (res: Response): Promise<string> => ((await res.json()) as { error: string }).error;
+
+const admin = (method: string, path: string, body?: object, headers = {}): Promise<Response> =>
+  fetch(`${base}/v1/admin${path}`, { method, headers: { cookie, ...headers }, ...(body && { body: JSON.stringify(body) }) });
+
+const device = (method: string, path: string, token: string, body?: object): Promise<Response> =>
+  fetch(`${base}/v1${path}`, { method, headers: { authorization: `Bearer ${token}` }, ...(body && { body: JSON.stringify(body) }) });
+
+async function newVault(): Promise<{ vaultId: string; token: string }> {
+  const vaultId = hex();
+  const res = await device('POST', '/vaults', SETUP, { vaultId, deviceId: hex(), encName: 'eA' });
+  assert.equal(res.status, 201);
+  return { vaultId, token: ((await res.json()) as { token: string }).token };
+}
+
+async function find(vaultId: string): Promise<any> {
+  const { vaults } = (await (await admin('GET', '/vaults')).json()) as { vaults: { vaultId: string }[] };
+  return vaults.find((v) => v.vaultId === vaultId);
+}
+
+test('only the password opens the administration', async () => {
+  assert.equal((await signIn('wrong')).status, 401);
+  assert.equal((await signIn(SETUP)).status, 401);
+  const { vaultId, token } = await newVault();
+  const [expires, signature] = cookie.split('=')[1]!.split('.');
+  const later = `antasync-admin=${Number(expires) + 1}.${signature}`;
+  const past = `antasync-admin=1.${signature}`;
+  for (const wrong of ['', 'antasync-admin=', later, past]) {
+    assert.equal((await admin('GET', '/vaults', undefined, { cookie: wrong })).status, 401, wrong);
+    assert.equal((await admin('DELETE', `/vaults/${vaultId}`, undefined, { cookie: wrong })).status, 401, wrong);
+  }
+  assert.equal((await device('GET', '/admin/vaults', token)).status, 401);
+  assert.ok(await find(vaultId));
+});
+
+test('the session is kept from scripts and other sites', async () => {
+  const plain = (await signIn(PASSWORD)).headers.get('set-cookie')!;
+  assert.match(plain, /; HttpOnly; SameSite=Strict$/);
+  const secure = (await signIn(PASSWORD, { origin: 'https://example.org' })).headers.get('set-cookie')!;
+  assert.match(secure, /; Secure$/);
+  assert.equal((await admin('GET', '/vaults', undefined, { 'sec-fetch-site': 'same-site' })).status, 403);
+  assert.equal((await admin('GET', '/vaults', undefined, { 'sec-fetch-site': 'same-origin' })).status, 200);
+  assert.match((await admin('DELETE', '/session')).headers.get('set-cookie')!, /^antasync-admin=;.*Max-Age=0/);
+});
+
+test('a new vault waits for approval, and can be locked again', async () => {
+  const { vaultId, token } = await newVault();
+  const refused = await device('GET', '/changes', token);
+  assert.equal(refused.status, 403);
+  assert.deepEqual(await refused.json(), { error: 'not-approved', vaultId });
+  assert.equal((await find(vaultId)).approved, false);
+
+  assert.equal((await admin('PATCH', `/vaults/${vaultId}`, { approved: true })).status, 204);
+  assert.equal((await device('GET', '/changes', token)).status, 200);
+
+  // A device that waits for changes learns about it at once.
+  const waiting = device('GET', '/changes?wait=30', token);
+  await new Promise((done) => setTimeout(done, 100));
+  assert.equal((await admin('PATCH', `/vaults/${vaultId}`, { approved: false })).status, 204);
+  assert.equal((await waiting).status, 403);
+
+  // Leaving is always possible.
+  const joining = { vaultId, deviceId: hex(), encName: 'eA', invite: (await store.createInvite(vaultId, 60_000))!.invite };
+  const second = ((await (await device('POST', '/join', '-', joining)).json()) as { token: string }).token;
+  const [first] = await store.listDevices(vaultId);
+  assert.equal((await device('DELETE', `/devices/${first!.deviceId}`, second)).status, 403, 'but not removing others');
+  assert.equal((await device('DELETE', `/devices/${joining.deviceId}`, second)).status, 204);
+  assert.equal((await device('DELETE', '/vault', token, { vaultId })).status, 204);
+  assert.equal(await find(vaultId), undefined);
+});
+
+test('name, address and storage can be changed one by one', async () => {
+  const { vaultId } = await newVault();
+  const { lastSeen, createdAt, ...rest } = await find(vaultId);
+  assert.ok(lastSeen >= createdAt);
+  assert.deepEqual(rest, { vaultId, approved: false, name: '', email: '', address: '', devices: 1, used: 0, quota: null });
+
+  const address = 'Musterstraße 1\n12345 Köln 🏠';
+  await admin('PATCH', `/vaults/${vaultId}`, { name: ' Jörg Müller ', address: address.replace('\n', '\r\n') });
+  await admin('PATCH', `/vaults/${vaultId}`, { quota: 5000, email: 'joerg@example.org' });
+  const changed = await find(vaultId);
+  assert.deepEqual([changed.name, changed.address, changed.quota, changed.approved], ['Jörg Müller', address, 5000, false]);
+  assert.equal(changed.email, 'joerg@example.org');
+  assert.equal((await store.usage(vaultId)).limit, 5000);
+
+  await admin('PATCH', `/vaults/${vaultId}`, { quota: null, address: '' });
+  assert.equal((await store.usage(vaultId)).limit, 1000);
+  assert.deepEqual([(await find(vaultId)).name, (await find(vaultId)).address], ['Jörg Müller', '']);
+});
+
+test('invalid changes are refused as a whole', async () => {
+  const { vaultId } = await newVault();
+  const wrong = [{ quota: -1 }, { quota: 1.5 }, { quota: '5' }, { approved: 1 }, { email: 'x' }, { email: 'a b@c' }, { name: 'a\nb' }, { name: 'a\u0000' }, { address: 'a'.repeat(1001) }];
+  for (const change of wrong) {
+    assert.equal((await admin('PATCH', `/vaults/${vaultId}`, { name: 'x', ...change })).status, 400, JSON.stringify(change));
+  }
+  assert.equal((await find(vaultId)).name, '');
+  assert.equal((await admin('PATCH', `/vaults/${hex()}`, { name: 'x' })).status, 404);
+  assert.equal((await admin('PATCH', '/vaults/x', { name: 'x' })).status, 400);
+});
+
+test('deleting a user erases the vault', async () => {
+  const { vaultId, token } = await newVault();
+  assert.equal((await admin('DELETE', `/vaults/${vaultId}`)).status, 204);
+  assert.equal((await admin('DELETE', `/vaults/${vaultId}`)).status, 404);
+  assert.equal((await device('GET', '/changes', token)).status, 401);
+});
+
+test('the pages are there without the homepage', async () => {
+  const page = await fetch(`${base}/admin`);
+  assert.equal(page.status, 200);
+  const sources = [await page.text(), await (await fetch(`${base}/admin/style.css`)).text()].join();
+  const paths = [...sources.matchAll(/(?:(?:href|src)="|url\()(\/[^")]*)/g)].map((match) => match[1]!);
+  assert.ok(paths.length > 5);
+  for (const path of paths) assert.equal((await fetch(base + path)).status, 200, path);
+  assert.equal((await fetch(base)).status, 404);
+});
+
+test('with one-time codes, the password alone is not enough', async () => {
+  const { secret, qr, link } = (await (await admin('POST', '/otp')).json()) as { secret: string; qr: string[]; link: string };
+  assert.ok(link.includes(secret) && qr.length > 20 && qr.every((row) => row.length === qr.length));
+  assert.equal((await signIn(PASSWORD)).status, 204, 'not on before a code was entered');
+  const now = otpStep();
+  assert.equal((await admin('PUT', '/otp', { secret, code: otpCode(secret, now - 100) })).status, 422);
+  const old = cookie;
+  const enabled = await admin('PUT', '/otp', { secret, code: otpCode(secret, now) });
+  assert.equal(enabled.status, 204);
+  cookie = cookieOf(enabled);
+  assert.equal((await admin('GET', '/vaults')).status, 200);
+  assert.equal((await admin('GET', '/vaults', undefined, { cookie: old })).status, 401, 'other sessions have ended');
+
+  assert.equal(await errorOf(await signIn(PASSWORD)), 'code-required');
+  assert.equal(await errorOf(await signIn('wrong')), 'unauthorized');
+  assert.equal(await errorOf(await signIn(PASSWORD, {}, { code: otpCode(secret, now) })), 'wrong-code', 'used for the setup');
+  const next = otpCode(secret, now + 1);
+  assert.equal((await signIn(PASSWORD, {}, { code: next })).status, 204);
+  assert.equal(await errorOf(await signIn(PASSWORD, {}, { code: next })), 'wrong-code', 'works only once');
+
+  const tries = await Promise.all(Array.from({ length: 12 }, () => signIn(PASSWORD, {}, { code: '000000' }).then(errorOf)));
+  assert.equal(tries.filter((error) => error === 'wrong-code').length, 4);
+  assert.equal(tries.filter((error) => error === 'too-many-codes').length, 8);
+
+  // Another password cannot open the secret, so codes are off then.
+  const other = createServer(createApp(store, SETUP, undefined, 'another-password-here').handler);
+  await new Promise<void>((done) => other.listen(0, '127.0.0.1', done));
+  const url = `http://127.0.0.1:${(other.address() as AddressInfo).port}/v1/admin/session`;
+  const res = await fetch(url, { method: 'POST', headers: { authorization: 'Bearer another-password-here' }, body: '{}' });
+  assert.equal(res.status, 204);
+  other.close();
+
+  const disabled = await admin('DELETE', '/otp');
+  cookie = cookieOf(disabled);
+  assert.equal((await signIn(PASSWORD)).status, 204);
+});
+
+test('a passkey signs in on its own page, and each answer only once', async () => {
+  const origin = 'https://sync.example.org';
+  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const credential = randomBytes(32);
+  const b64 = (data: Buffer | string): string => Buffer.from(data).toString('base64url');
+  const challenge = async (): Promise<string> =>
+    ((await (await admin('GET', '/challenge')).json()) as { challenge: string }).challenge;
+  const client = (type: string, value: string, from = origin): Buffer =>
+    Buffer.from(JSON.stringify({ type: `webauthn.${type}`, challenge: value, origin: from }));
+  const authenticator = (flags: number, host = 'sync.example.org'): Buffer =>
+    Buffer.concat([createHash('sha256').update(host).digest(), Buffer.from([flags, 0, 0, 0, 0])]);
+  const length = Buffer.from([0, credential.length]);
+
+  const registration = async (flags: number) => ({
+    name: 'Phone',
+    credentialId: b64(credential),
+    clientData: b64(client('create', await challenge())),
+    authenticatorData: b64(Buffer.concat([authenticator(flags), randomBytes(16), length, credential])),
+    publicKey: b64(publicKey.export({ format: 'der', type: 'spki' })),
+  });
+  const add = async (flags = 0x45, headers: object = { origin }) =>
+    (await admin('POST', '/passkeys', await registration(flags), headers)).status;
+  assert.equal(await add(0x41), 400, 'without checking the person');
+  assert.equal(await add(0x45, { origin: 'https://example.org' }), 400, 'another page');
+  assert.equal(await add(0x45, { origin, cookie: '' }), 401);
+  assert.equal(await add(), 204);
+  assert.equal(await add(), 409);
+
+  const answer = (clientData: Buffer, data = authenticator(5)) => ({
+    credentialId: b64(credential),
+    clientData: b64(clientData),
+    authenticatorData: b64(data),
+    signature: b64(
+      createSign('sha256').update(data).update(createHash('sha256').update(clientData).digest()).sign(privateKey),
+    ),
+  });
+  const use = async (body: object) => (await admin('POST', '/session/passkey', body, { cookie: '' })).status;
+  const good = answer(client('get', await challenge()));
+  assert.equal(await use({ ...good, signature: b64(randomBytes(70)) }), 401);
+  assert.equal(await use(answer(client('get', await challenge(), 'https://evil.example'))), 401);
+  assert.equal(await use(answer(client('get', b64('9999999999999.x.y')))), 401);
+  assert.equal(await use(answer(client('create', await challenge()))), 401);
+  assert.equal(await use(answer(client('get', await challenge()), authenticator(1))), 401);
+  assert.equal(await use(answer(client('get', await challenge()), authenticator(5, 'evil.example'))), 401);
+  assert.equal(await use(good), 204);
+  assert.equal(await use(good), 401);
+
+  // Another password voids it, so that nobody keeps a way in.
+  const other = createServer(createApp(store, SETUP, undefined, 'another-password-here').handler);
+  await new Promise<void>((done) => other.listen(0, '127.0.0.1', done));
+  const url = `http://127.0.0.1:${(other.address() as AddressInfo).port}/v1/admin`;
+  assert.equal(((await (await fetch(`${url}/session`)).json()) as { passkeys: boolean }).passkeys, false);
+  const { challenge: theirs } = (await (await fetch(`${url}/challenge`)).json()) as { challenge: string };
+  const refused = await fetch(`${url}/session/passkey`, { method: 'POST', body: JSON.stringify(answer(client('get', theirs))) });
+  assert.equal(refused.status, 401);
+  other.close();
+
+  const { passkeys } = (await (await admin('GET', '/security')).json()) as { passkeys: { id: string; name: string; lastUsed: number }[] };
+  assert.equal(passkeys.length, 1);
+  assert.ok(passkeys[0]!.name === 'Phone' && passkeys[0]!.lastUsed > 0);
+  cookie = cookieOf(await admin('DELETE', `/passkeys/${passkeys[0]!.id}`));
+  assert.equal(await use(answer(client('get', await challenge()))), 401);
+  assert.equal((await admin('GET', '/vaults')).status, 200);
+});
+
+test('codes are those of RFC 6238', () => {
+  // The secret of the RFC, "12345678901234567890".
+  const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+  assert.equal(otpCode(secret, otpStep(59_000)), '287082');
+  assert.equal(otpCode(secret, otpStep(1111111109_000)), '081804');
+  assert.equal(otpCode(secret, otpStep(20000000000_000)), '353130');
+});

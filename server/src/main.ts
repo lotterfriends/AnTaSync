@@ -4,6 +4,7 @@ import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { MIN_ADMIN_PASSWORD } from './admin.ts';
 import { createApp } from './app.ts';
 import { logToFile } from './log.ts';
 import { loadSite } from './site.ts';
@@ -96,7 +97,16 @@ function serve(store: Store): void {
   const homepage = env['ANTASYNC_HOMEPAGE'] || 'on';
   if (homepage !== 'on' && homepage !== 'off') fail('ANTASYNC_HOMEPAGE must be "on" or "off".');
 
-  const app = createApp(store, loadSetupToken(), homepage === 'on' ? loadSite(join(dataDir, 'legal')) : undefined);
+  const adminPassword = env['ANTASYNC_ADMIN_PASSWORD'] || undefined;
+  if (adminPassword && !new RegExp(`^[!-~]{${MIN_ADMIN_PASSWORD},200}$`).test(adminPassword)) {
+    fail(
+      `ANTASYNC_ADMIN_PASSWORD must have at least ${MIN_ADMIN_PASSWORD} characters: letters without accents, digits and ` +
+        'punctuation, no spaces.',
+    );
+  }
+
+  const site = loadSite(join(dataDir, 'legal'), { homepage: homepage === 'on', admin: adminPassword !== undefined });
+  const app = createApp(store, loadSetupToken(), site, adminPassword);
   const server =
     cert && key
       ? createHttpsServer({ cert: readFileSync(cert), key: readFileSync(key), minVersion: 'TLSv1.2' }, app.handler)
