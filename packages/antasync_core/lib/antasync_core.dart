@@ -5,6 +5,7 @@ export 'src/api.dart' show ApiException, AuthException, OfflineException, checkS
 export 'src/config.dart';
 export 'src/crypto.dart' show VaultKeys, DecryptionException, decodeRecoveryKey;
 export 'src/engine.dart';
+export 'src/file_manager.dart';
 export 'src/manifest.dart';
 export 'src/pairing.dart';
 export 'src/sync_loop.dart';

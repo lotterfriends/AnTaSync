@@ -19,6 +19,7 @@ AnTaSync: end-to-end encrypted file sync
   antasync remove DEVICE-ID                      Lock a device out
   antasync history PATH                          Show the versions of a file
   antasync restore PATH REVISION                 Bring back an old version
+  antasync folder FOLDER [--move]                Sync another folder (and move the files there)
   antasync recovery-key                          Show the recovery key
   antasync reset                                 Compare everything again next time (deletes nothing)
   antasync leave                                 Sign this device out (the files stay)
@@ -38,6 +39,7 @@ Future<void> main(List<String> arguments) async {
     ..addOption('name', help: 'Name of this device', defaultsTo: Platform.localHostname)
     ..addFlag('allow-http', negatable: false, help: 'Allow a connection without TLS')
     ..addFlag('allow-mass-deletion', negatable: false, help: 'Delete even if very many files are missing')
+    ..addFlag('move', negatable: false, help: 'Move the files along when changing the folder')
     ..addFlag('help', abbr: 'h', negatable: false, help: 'This help');
   try {
     final args = parser.parse(arguments);
@@ -103,6 +105,9 @@ Future<void> _run(ArgResults args) async {
       if (version == null) throw _UserError('This version does not exist (any more).');
       await vault.restore(version);
       stdout.writeln('Restored. The next sync sends it to the other devices.');
+    case 'folder':
+      final changed = vault.changeFolder(_argument(rest, 0, 'folder'), move: args.flag('move'));
+      stdout.writeln('Now syncing ${changed.config.folder}. Restart AnTaSync if it is running.');
     case 'recovery-key':
       stdout.writeln(await vault.keys.recoveryKey());
     case 'reset':

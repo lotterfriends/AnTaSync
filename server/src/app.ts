@@ -1,5 +1,4 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { createReadStream } from 'node:fs';
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import type { Device, Store } from './store.ts';
@@ -203,10 +202,10 @@ export function createApp(store: Store, setupToken: string): App {
         return;
       }
       if (req.method === 'GET') {
-        const chunk = store.findChunk(vaultId, id);
+        const chunk = await store.openChunk(vaultId, id);
         if (!chunk) throw new HttpError(404, 'not-found');
         res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': chunk.size });
-        await pipeline(createReadStream(chunk.path), res);
+        await pipeline(chunk.file.createReadStream(), res);
         return;
       }
     }

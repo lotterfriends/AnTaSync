@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readdirSync, rmSync, unlinkSync } from 'node:fs';
-import { open, rename, unlink } from 'node:fs/promises';
+import { open, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -294,10 +294,22 @@ export class Store {
       .run(vaultId, chunkId, data.length, Date.now());
   }
 
-  /** Path and size of a chunk, or undefined if the vault does not hold it. */
-  findChunk(vaultId: string, chunkId: string): { path: string; size: number } | undefined {
-    const row = this.#db.prepare('SELECT size FROM chunks WHERE vault_id = ? AND id = ?').get(vaultId, chunkId);
-    return row && { path: this.#chunkPath(vaultId, chunkId), size: Number(row['size']) };
+  /** Opens a chunk for reading, or returns undefined if the vault does not hold it. The caller closes it. */
+  async openChunk(vaultId: string, chunkId: string): Promise<{ file: FileHandle; size: number } | undefined> {
+    if (!this.hasChunk(vaultId, chunkId)) return undefined;
+    try {
+      const file = await open(this.#chunkPath(vaultId, chunkId));
+      return { file, size: (await file.stat()).size };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      // Lost, for example on a damaged disk. Forgetting it lets a device upload it again.
+      this.#db.prepare('DELETE FROM chunks WHERE vault_id = ? AND id = ?').run(vaultId, chunkId);
+      return undefined;
+    }
+  }
+
+  hasChunk(vaultId: string, chunkId: string): boolean {
+    return this.#db.prepare('SELECT 1 FROM chunks WHERE vault_id = ? AND id = ?').get(vaultId, chunkId) !== undefined;
   }
 
   // --- Cleanup ------------------------------------------------------------------------------

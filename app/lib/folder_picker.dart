@@ -8,14 +8,17 @@ String get folderPickerRoot => Platform.isAndroid ? '/storage/emulated/0' : '/';
 String get defaultFolder =>
     p.join(Platform.isAndroid ? folderPickerRoot : Platform.environment['HOME'] ?? '/', 'AnTaSync');
 
-/// Lets the user choose a folder. Works with plain paths on both platforms.
-Future<String?> pickFolder(BuildContext context, String initial) =>
-    Navigator.push(context, MaterialPageRoute<String>(builder: (_) => _FolderPicker(initial), fullscreenDialog: true));
+/// Lets the user choose a folder below [root]. Works with plain paths on both platforms.
+Future<String?> pickFolder(BuildContext context, String initial, {String? root}) => Navigator.push(
+  context,
+  MaterialPageRoute<String>(builder: (_) => _FolderPicker(initial, root ?? folderPickerRoot), fullscreenDialog: true),
+);
 
 class _FolderPicker extends StatefulWidget {
-  const _FolderPicker(this.initial);
+  const _FolderPicker(this.initial, this.root);
 
   final String initial;
+  final String root;
 
   @override
   State<_FolderPicker> createState() => _FolderPickerState();
@@ -24,11 +27,11 @@ class _FolderPicker extends StatefulWidget {
 class _FolderPickerState extends State<_FolderPicker> {
   late String _current = _existing(widget.initial);
 
-  static String _existing(String path) {
+  String _existing(String path) {
     var dir = path;
-    while (dir != folderPickerRoot && !Directory(dir).existsSync()) {
+    while (dir != widget.root && !Directory(dir).existsSync()) {
       final parent = p.dirname(dir);
-      if (parent == dir) return folderPickerRoot;
+      if (parent == dir) return widget.root;
       dir = parent;
     }
     return dir;
@@ -46,7 +49,7 @@ class _FolderPickerState extends State<_FolderPicker> {
   }
 
   Future<void> _create() async {
-    final name = await showDialog<String>(context: context, builder: (_) => const _NameDialog());
+    final name = await askForName(context, title: 'New folder', action: 'Create');
     if (name == null || !mounted) return;
     final path = p.join(_current, name);
     try {
@@ -77,7 +80,7 @@ class _FolderPickerState extends State<_FolderPicker> {
               trailing: IconButton(
                 tooltip: 'Up one level',
                 icon: const Icon(Icons.arrow_upward),
-                onPressed: _current == folderPickerRoot ? null : () => setState(() => _current = p.dirname(_current)),
+                onPressed: _current == widget.root ? null : () => setState(() => _current = p.dirname(_current)),
               ),
             ),
             const Divider(height: 1),
@@ -114,15 +117,30 @@ class _FolderPickerState extends State<_FolderPicker> {
   }
 }
 
+/// Asks for the name of a file or folder.
+Future<String?> askForName(
+  BuildContext context, {
+  required String title,
+  required String action,
+  String initial = '',
+}) => showDialog<String>(
+  context: context,
+  builder: (_) => _NameDialog(title: title, action: action, initial: initial),
+);
+
 class _NameDialog extends StatefulWidget {
-  const _NameDialog();
+  const _NameDialog({required this.title, required this.action, required this.initial});
+
+  final String title;
+  final String action;
+  final String initial;
 
   @override
   State<_NameDialog> createState() => _NameDialogState();
 }
 
 class _NameDialogState extends State<_NameDialog> {
-  final _name = TextEditingController();
+  late final _name = TextEditingController(text: widget.initial);
 
   @override
   void dispose() {
@@ -137,7 +155,7 @@ class _NameDialogState extends State<_NameDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('New folder'),
+    title: Text(widget.title),
     content: TextField(
       controller: _name,
       autofocus: true,
@@ -146,7 +164,7 @@ class _NameDialogState extends State<_NameDialog> {
     ),
     actions: [
       TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-      FilledButton(onPressed: _submit, child: const Text('Create')),
+      FilledButton(onPressed: _submit, child: Text(widget.action)),
     ],
   );
 }

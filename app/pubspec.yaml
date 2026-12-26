@@ -9,6 +9,7 @@ environment:
 dependencies:
   antasync_core:
     path: ../packages/antasync_core
+  file_selector: ^1.1.0
   flutter:
     sdk: flutter
   material_ui: ^1.1.0
@@ -27,3 +28,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/tray/

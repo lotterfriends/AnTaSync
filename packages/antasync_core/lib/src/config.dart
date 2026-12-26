@@ -24,6 +24,15 @@ class DeviceConfig {
   final String deviceName;
   final String folder;
 
+  DeviceConfig withFolder(String folder) => DeviceConfig(
+    server: server,
+    masterKey: masterKey,
+    deviceId: deviceId,
+    token: token,
+    deviceName: deviceName,
+    folder: folder,
+  );
+
   Map<String, Object?> toJson() => {
     'server': '$server',
     'masterKey': encodeBase64Url(masterKey),

@@ -5,17 +5,115 @@ import 'package:material_ui/material_ui.dart';
 
 import 'controller.dart';
 import 'devices_page.dart';
+import 'files_view.dart';
+import 'folder_picker.dart';
 import 'messages.dart';
 import 'recovery_page.dart';
 import 'versions_page.dart';
 
-class HomePage extends StatelessWidget {
+/// The app after the setup: files, devices, and the state of the sync with the settings.
+class HomePage extends StatefulWidget {
   const HomePage({super.key, required this.controller});
+
+  final AppController controller;
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  static const _status = 2;
+  int _selected = Platform.isAndroid ? _status : 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = widget.controller;
+    void select(int index) => setState(() => _selected = index);
+    final page = switch (_selected) {
+      0 => FilesView(controller: controller, onShowStatus: () => select(_status)),
+      1 => DevicesPage(vault: controller.vault!),
+      _ => StatusView(controller: controller),
+    };
+    const destinations = [(Icons.folder_outlined, 'Files'), (Icons.devices, 'Devices'), (Icons.sync, 'Sync')];
+    if (MediaQuery.sizeOf(context).width < 640) {
+      return Scaffold(
+        body: page,
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: _selected,
+          onDestinationSelected: select,
+          destinations: [
+            for (final (icon, label) in destinations) NavigationDestination(icon: Icon(icon), label: label),
+          ],
+        ),
+      );
+    }
+    return Scaffold(
+      body: SafeArea(
+        child: Row(
+          children: [
+            NavigationRail(
+              selectedIndex: _selected,
+              onDestinationSelected: select,
+              labelType: NavigationRailLabelType.all,
+              destinations: [
+                for (final (icon, label) in destinations)
+                  NavigationRailDestination(icon: Icon(icon), label: Text(label)),
+              ],
+            ),
+            const VerticalDivider(width: 1),
+            Expanded(child: page),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The state of the sync, and everything there is to set.
+class StatusView extends StatelessWidget {
+  const StatusView({super.key, required this.controller});
 
   final AppController controller;
 
   void _open(BuildContext context, Widget page) =>
       Navigator.push(context, MaterialPageRoute<void>(builder: (_) => page));
+
+  Future<void> _changeFolder(BuildContext context) async {
+    final folder = await pickFolder(context, controller.vault!.config.folder);
+    if (folder == null || folder == controller.vault!.config.folder || !context.mounted) return;
+    // Moving would mix the files with others, so it is only offered for an empty folder.
+    final empty = Vault.isEmptyFolder(folder);
+    final move = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Sync this folder?'),
+        content: Text(
+          '$folder\n\n${empty ? 'You can move your files there. Or leave them where they are: AnTaSync then downloads '
+                    'them again into the new folder, and no longer syncs the old one.' : 'The files in it are merged with your vault and sent to your other devices. The old folder stays '
+                    'as it is, but is no longer synced.'}',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          if (empty)
+            OutlinedButton(onPressed: () => Navigator.pop(context, false), child: const Text('Download again')),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, empty),
+            child: Text(empty ? 'Move files' : 'Sync this folder'),
+          ),
+        ],
+      ),
+    );
+    if (move == null) return;
+    try {
+      await controller.changeFolder(folder, move: move);
+    } on FileSystemException {
+      if (context.mounted) {
+        showMessage(context, 'The files could not be moved there, for example because it is another drive.');
+      }
+    } on Exception catch (e) {
+      if (context.mounted) showMessage(context, describeError(e));
+    }
+  }
 
   Future<void> _leave(BuildContext context) async {
     final yes = await confirm(
@@ -48,7 +146,7 @@ class HomePage extends StatelessWidget {
     final vault = controller.vault!;
     final status = controller.status;
     return Scaffold(
-      appBar: AppBar(title: const Text('AnTaSync')),
+      appBar: AppBar(title: const Text('Sync')),
       body: PageBody(
         children: [
           _StatusCard(controller: controller),
@@ -58,18 +156,7 @@ class HomePage extends StatelessWidget {
             leading: const Icon(Icons.folder_outlined),
             title: const Text('Folder'),
             subtitle: Text(vault.config.folder),
-          ),
-          ListTile(
-            leading: const Icon(Icons.qr_code),
-            title: const Text('Pair a device'),
-            subtitle: const Text('Connect another phone or PC'),
-            onTap: () => _open(context, PairingPage(vault: vault)),
-          ),
-          ListTile(
-            leading: const Icon(Icons.devices),
-            title: const Text('Devices'),
-            subtitle: const Text('View and lock out'),
-            onTap: () => _open(context, DevicesPage(vault: vault)),
+            trailing: TextButton(onPressed: () => _changeFolder(context), child: const Text('Change')),
           ),
           ListTile(
             leading: const Icon(Icons.history),
@@ -131,14 +218,6 @@ class _StatusCard extends StatelessWidget {
     final colors = theme.colorScheme;
     final attention = status.phase == SyncPhase.needsAttention;
     final progress = status.progress;
-    final (icon, title) = switch (status.phase) {
-      SyncPhase.starting || SyncPhase.syncing => (Icons.sync, 'Syncing …'),
-      SyncPhase.idle when status.issues.isEmpty => (Icons.check_circle, 'Everything is up to date'),
-      SyncPhase.idle => (Icons.warning_amber, 'Up to date except for ${status.issues.length} files'),
-      SyncPhase.offline => (Icons.cloud_off, 'Server unreachable'),
-      SyncPhase.busy => (Icons.hourglass_empty, 'Another sync is running'),
-      SyncPhase.needsAttention => (Icons.error_outline, _problemTitle(status)),
-    };
     final detail = attention
         ? _problemText(status)
         : progress != null
@@ -157,8 +236,8 @@ class _StatusCard extends StatelessWidget {
             Row(
               spacing: 12,
               children: [
-                Icon(icon, size: 32),
-                Expanded(child: Text(title, style: theme.textTheme.titleLarge)),
+                Icon(statusIcon(status), size: 32),
+                Expanded(child: Text(statusTitle(status), style: theme.textTheme.titleLarge)),
               ],
             ),
             Text(detail, maxLines: attention ? null : 2, overflow: attention ? null : TextOverflow.ellipsis),
@@ -200,15 +279,6 @@ class _StatusCard extends StatelessWidget {
         child: const Text('Sync now'),
       ),
     ],
-  };
-
-  String _problemTitle(SyncStatus status) => switch (status.problem) {
-    SyncProblem.signedOut => 'No longer connected',
-    SyncProblem.folderMissing => 'Folder is missing',
-    SyncProblem.massDeletion => 'Many files are missing',
-    SyncProblem.serverRollback => 'Server is behind',
-    SyncProblem.serverError => 'Server error',
-    _ => 'Unexpected error',
   };
 
   String _problemText(SyncStatus status) => switch (status.problem) {

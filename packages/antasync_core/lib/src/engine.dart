@@ -67,6 +67,7 @@ class SyncEngine {
   final SyncState _state;
   late final bool _caseInsensitive = _folder.detectCaseInsensitive();
   bool _cancelled = false;
+  bool _lastPass = false;
 
   DateTime? get lastSync => _state.lastSync;
 
@@ -99,11 +100,12 @@ class SyncEngine {
     try {
       final report = SyncReport();
       for (var pass = 1; ; pass++) {
+        _lastPass = pass == _maxPasses;
         await _pull();
         final settled = await _pass(report, allowMassDeletion);
         // What this pass sent comes back as a change; anything beyond that needs another pass.
         final news = await _pull();
-        if ((settled && !news) || pass == _maxPasses) break;
+        if ((settled && !news) || _lastPass) break;
         report.issues.clear();
       }
       if (report.issues.isEmpty) _folder.clearTemp();
@@ -193,7 +195,7 @@ class SyncEngine {
         } else if (base != null) {
           remoteDeletes.add((path: path, run: () => _deleteRemote(path, base, report)));
         }
-      } else if (base != null && _matches(local, base)) {
+      } else if (base != null && local.matches(base)) {
         if (!isNew) continue;
         if (!live) {
           localDeletes.add(_LocalDelete(path, local, base.content));
@@ -232,9 +234,6 @@ class SyncEngine {
     }
     return settled;
   }
-
-  bool _matches(FileInfo local, Base base) =>
-      local.size == base.size && local.modifiedUs == base.modifiedUs && local.changedUs == base.changedUs;
 
   Base _base(int rev, FileInfo info, String content) =>
       (rev: rev, size: info.size, modifiedUs: info.modifiedUs, changedUs: info.changedUs, content: content);
@@ -314,6 +313,10 @@ class SyncEngine {
           // Another device was faster, or the version is already gone. Fetch the news and look again.
           if (e.status == 409 || e.status == 422 || e.status == 404) {
             settled = false;
+            // Still missing after several looks: the server has lost it.
+            if (_lastPass && e.status == 404) {
+              report.issues.add((kind: IssueKind.damaged, path: task.path, detail: ''));
+            }
           } else {
             fatal = e;
             fatalTrace = trace;

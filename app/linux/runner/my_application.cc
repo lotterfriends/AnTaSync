@@ -3,6 +3,7 @@
 #include <flutter_linux/flutter_linux.h>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "tray.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
@@ -35,7 +36,7 @@ static void my_application_activate(GApplication* application) {
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
   self->window = window;
-  gtk_window_set_default_size(window, 560, 760);
+  gtk_window_set_default_size(window, 960, 720);
   gtk_window_set_icon_name(window, APPLICATION_ID);
   // Closing the window hides it, so that syncing goes on.
   g_signal_connect(window, "delete-event",
@@ -63,6 +64,8 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
+  tray_register(fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+                window);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
