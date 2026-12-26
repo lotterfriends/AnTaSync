@@ -3,6 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync }
 import { mkdir, open, rename, rm, unlink, type FileHandle } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { openDatabase, type Database, type Queries } from './database.ts';
+import type { Passkey } from './passkey.ts';
 import { createSchema } from './schema.ts';
 
 /** Highest number of changes in one page, and the metadata bytes after which a page ends. */
@@ -23,6 +24,7 @@ export interface VaultInfo {
   vaultId: string;
   approved: boolean;
   name: string;
+  email: string;
   address: string;
   createdAt: number;
   devices: number;
@@ -32,7 +34,14 @@ export interface VaultInfo {
   quota: number | null;
 }
 
-export type VaultChanges = Partial<Pick<VaultInfo, 'approved' | 'name' | 'address' | 'quota'>>;
+export type VaultChanges = Partial<Pick<VaultInfo, 'approved' | 'name' | 'email' | 'address' | 'quota'>>;
+
+export interface StoredPasskey extends Passkey {
+  id: string;
+  name: string;
+  createdAt: number;
+  lastUsed: number | null;
+}
 
 export interface Change {
   fileId: string;
@@ -224,7 +233,7 @@ export class Store {
 
   async describeVaults(): Promise<VaultInfo[]> {
     const rows = await this.#db.all(
-      `SELECT v.id, v.approved, v.name, v.address, v.quota, v.created_at,
+      `SELECT v.id, v.approved, v.name, v.email, v.address, v.quota, v.created_at,
          (SELECT COUNT(*) FROM devices d WHERE d.vault_id = v.id) AS devices,
          (SELECT MAX(d.last_seen) FROM devices d WHERE d.vault_id = v.id) AS last_seen
        FROM vaults v ORDER BY v.created_at, v.id`,
@@ -236,6 +245,7 @@ export class Store {
         vaultId,
         approved: Number(row['approved']) === 1,
         name: String(row['name'] ?? ''),
+        email: String(row['email'] ?? ''),
         address: String(row['address'] ?? ''),
         createdAt: Number(row['created_at']),
         devices: Number(row['devices']),
@@ -248,11 +258,12 @@ export class Store {
   }
 
   /** Changes what is given and leaves the rest. Applies at once. False if there is no such vault. */
-  updateVault(vaultId: string, { approved, name, address, quota }: VaultChanges): Promise<boolean> {
+  updateVault(vaultId: string, { approved, name, email, address, quota }: VaultChanges): Promise<boolean> {
     return this.#db.transaction(async (tx) => {
       if ((await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId)).length === 0) return false;
       if (approved !== undefined) await tx.run('UPDATE vaults SET approved = ? WHERE id = ?', Number(approved), vaultId);
       if (name !== undefined) await tx.run('UPDATE vaults SET name = ? WHERE id = ?', name, vaultId);
+      if (email !== undefined) await tx.run('UPDATE vaults SET email = ? WHERE id = ?', email, vaultId);
       if (address !== undefined) await tx.run('UPDATE vaults SET address = ? WHERE id = ?', address, vaultId);
       if (quota !== undefined) await this.#setQuota(tx, vaultId, quota);
       return true;
@@ -384,6 +395,68 @@ export class Store {
       );
       return used === 0 ? undefined : this.#addDevice(tx, vaultId, deviceId, encName);
     });
+  }
+
+  // --- The operator -------------------------------------------------------------------------
+
+  /** A value of at most 64 ASCII characters. */
+  async setting(name: string): Promise<string | undefined> {
+    const [row] = await this.#db.all('SELECT value FROM info WHERE name = ?', name);
+    return row && String(row['value']);
+  }
+
+  /** Changes several values as a whole. Those that are undefined are removed. */
+  changeSettings(values: Record<string, string | undefined>): Promise<void> {
+    return this.#db.transaction(async (tx) => {
+      for (const [name, value] of Object.entries(values)) {
+        await tx.run('DELETE FROM info WHERE name = ?', name);
+        if (value !== undefined) await tx.run('INSERT INTO info (name, value) VALUES (?, ?)', name, value);
+      }
+    });
+  }
+
+  /** Replaces a value by one that comes later in the alphabet. False if it is not later, so it works only once. */
+  async advanceSetting(name: string, value: string): Promise<boolean> {
+    return (await this.#db.run('UPDATE info SET value = ? WHERE name = ? AND value < ?', value, name, value)) > 0;
+  }
+
+  async listPasskeys(): Promise<StoredPasskey[]> {
+    return (await this.#db.all('SELECT * FROM passkeys ORDER BY created_at, id')).map((row) => ({
+      id: String(row['id']),
+      credentialId: String(row['credential_id']),
+      publicKey: Buffer.from(String(row['public_key']), 'base64url'),
+      origin: String(row['origin']),
+      name: String(row['name'] ?? ''),
+      createdAt: Number(row['created_at']),
+      lastUsed: row['last_used'] === null ? null : Number(row['last_used']),
+    }));
+  }
+
+  /** Returns false if the passkey is there already. */
+  addPasskey({ credentialId, publicKey, origin }: Passkey, name: string): Promise<boolean> {
+    const id = digest(credentialId).toString('hex');
+    return this.#db.transaction(async (tx) => {
+      if ((await tx.all('SELECT 1 FROM passkeys WHERE id = ?', id)).length > 0) return false;
+      await tx.run(
+        'INSERT INTO passkeys (id, credential_id, public_key, origin, name, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+        id,
+        credentialId,
+        publicKey.toString('base64url'),
+        origin,
+        name,
+        Date.now(),
+      );
+      return true;
+    });
+  }
+
+  /** False if it was removed in the meantime. */
+  async markPasskeyUsed(id: string): Promise<boolean> {
+    return (await this.#db.run('UPDATE passkeys SET last_used = ? WHERE id = ?', Date.now(), id)) > 0;
+  }
+
+  async removePasskey(id: string): Promise<boolean> {
+    return (await this.#db.run('DELETE FROM passkeys WHERE id = ?', id)) > 0;
   }
 
   // --- Storage limit ------------------------------------------------------------------------

@@ -13,7 +13,7 @@
 <body>
 <header>
   <p class="brand"><img src="/icon.svg" alt="" width="36" height="36">AnTaSync</p>
-  <button id="sign-out" type="button" hidden>Sign out</button>
+  <div id="menu" hidden><button id="open-security" type="button">Sign-in options</button><button id="sign-out" type="button">Sign out</button></div>
 </header>
 
 <main>
@@ -24,7 +24,8 @@
   <input type="text" name="username" value="admin" autocomplete="username" hidden>
   <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
   <p class="error" role="alert"></p>
-  <p><button class="primary">Sign in</button></p>
+  <label id="code" hidden>Code from your authenticator app <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\s*[0-9]{3}\s?[0-9]{3}\s*" title="6 digits" required disabled></label>
+  <div class="buttons start"><button class="primary">Sign in</button><button id="use-passkey" type="button" hidden>Use a passkey</button></div>
 </form>
 
 <section id="users" hidden>
@@ -41,10 +42,15 @@
 </section>
 </main>
 
+<template id="passkey-row">
+  <li><p class="name"></p><p class="seen"></p><button class="danger" type="button">Remove</button></li>
+</template>
+
 <template id="row">
   <tr>
     <td>
       <p class="name"></p>
+      <p class="email"><a></a></p>
       <p class="address"></p>
       <p class="id">Vault <code></code></p>
     </td>
@@ -59,6 +65,7 @@
     <h2 id="edit-title">Edit user</h2>
     <p class="id">Vault <code></code></p>
     <label>Name <input type="text" name="name" maxlength="200" autocomplete="off"></label>
+    <label>Email <input type="email" name="email" maxlength="254" autocomplete="off"></label>
     <label>Address <textarea name="address" rows="3" maxlength="1000" autocomplete="off"></textarea></label>
     <div class="pair">
       <label>Storage
@@ -91,6 +98,41 @@
       <button class="danger">Delete for good</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="security" aria-labelledby="security-title">
+  <div class="fields">
+    <h2 id="security-title">Sign-in options</h2>
+    <p class="error" role="alert"></p>
+
+    <section class="fields">
+      <h3>Passkeys</h3>
+      <p>Sign in with fingerprint, face or PIN, without the password.</p>
+      <ul id="passkeys"></ul>
+      <p id="no-passkeys">This browser cannot use passkeys here. They need a connection with TLS and a server with a name.</p>
+      <form id="add-passkey" class="inline">
+        <label>Name of the new passkey <input type="text" name="name" maxlength="200" placeholder="My phone" autocomplete="off" required></label>
+        <button>Add passkey</button>
+      </form>
+    </section>
+
+    <section class="fields">
+      <h3>One-time codes</h3>
+      <p id="otp-state"></p>
+      <button id="otp-start" type="button">Set up codes</button>
+      <button id="otp-stop" class="danger" type="button">Turn off codes</button>
+      <form id="otp-setup" class="fields" hidden>
+        <p>Scan this with an authenticator app, or <a>open it on this device</a>.</p>
+        <svg role="img" aria-label="QR code for the authenticator app"></svg>
+        <p>To type it in instead: <code></code></p>
+        <div class="inline">
+          <label>Code the app shows <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\s*[0-9]{3}\s?[0-9]{3}\s*" title="6 digits" required></label>
+          <button class="primary">Turn on codes</button>
+        </div>
+      </form>
+    </section>
+    <div class="buttons"><button id="close-security" type="button">Close</button></div>
+  </div>
 </dialog>
 </body>
 </html>
