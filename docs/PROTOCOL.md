@@ -87,8 +87,10 @@ QR code or text:
 
     "antasync1:" + b64u(JSON {"s": server address, "k": b64u(master key), "i": invite})
 
-The new device derives the vault id from `k`, chooses its device id and registers with `POST /v1/join`. The code contains the master
-key. Clients must therefore never accept it from a link or another app unless the user started that themselves.
+The new device derives the vault id from `k`, chooses its device id and
+registers with `POST /v1/join`. The code contains the master key. Clients must
+therefore never accept it from a link or another app unless the user started
+that themselves.
 
 **Recovery key:** Base32 (RFC 4648, without `=`) of `master key ‖ first 2 bytes of SHA-256(master key)`, in
 groups of 5 characters separated by `-`.
