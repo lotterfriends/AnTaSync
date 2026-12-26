@@ -25,6 +25,8 @@ export interface VaultInfo {
   approved: boolean;
   name: string;
   email: string;
+  /** When the user signed in with the address for the first time. */
+  emailConfirmed: number | null;
   address: string;
   createdAt: number;
   devices: number;
@@ -233,7 +235,7 @@ export class Store {
 
   async describeVaults(): Promise<VaultInfo[]> {
     const rows = await this.#db.all(
-      `SELECT v.id, v.approved, v.name, v.email, v.address, v.quota, v.created_at,
+      `SELECT v.id, v.approved, v.name, v.email, v.email_confirmed, v.address, v.quota, v.created_at,
          (SELECT COUNT(*) FROM devices d WHERE d.vault_id = v.id) AS devices,
          (SELECT MAX(d.last_seen) FROM devices d WHERE d.vault_id = v.id) AS last_seen
        FROM vaults v ORDER BY v.created_at, v.id`,
@@ -246,6 +248,7 @@ export class Store {
         approved: Number(row['approved']) === 1,
         name: String(row['name'] ?? ''),
         email: String(row['email'] ?? ''),
+        emailConfirmed: row['email_confirmed'] === null ? null : Number(row['email_confirmed']),
         address: String(row['address'] ?? ''),
         createdAt: Number(row['created_at']),
         devices: Number(row['devices']),
@@ -260,10 +263,13 @@ export class Store {
   /** Changes what is given and leaves the rest. Applies at once. False if there is no such vault. */
   updateVault(vaultId: string, { approved, name, email, address, quota }: VaultChanges): Promise<boolean> {
     return this.#db.transaction(async (tx) => {
-      if ((await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId)).length === 0) return false;
+      const [vault] = await tx.all(`SELECT email FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
+      if (!vault) return false;
       if (approved !== undefined) await tx.run('UPDATE vaults SET approved = ? WHERE id = ?', Number(approved), vaultId);
       if (name !== undefined) await tx.run('UPDATE vaults SET name = ? WHERE id = ?', name, vaultId);
-      if (email !== undefined) await tx.run('UPDATE vaults SET email = ? WHERE id = ?', email, vaultId);
+      if (email !== undefined && email !== String(vault['email'] ?? '')) {
+        await tx.run('UPDATE vaults SET email = ?, email_confirmed = NULL WHERE id = ?', email, vaultId);
+      }
       if (address !== undefined) await tx.run('UPDATE vaults SET address = ? WHERE id = ?', address, vaultId);
       if (quota !== undefined) await this.#setQuota(tx, vaultId, quota);
       return true;
@@ -457,6 +463,62 @@ export class Store {
 
   async removePasskey(id: string): Promise<boolean> {
     return (await this.#db.run('DELETE FROM passkeys WHERE id = ?', id)) > 0;
+  }
+
+  // --- Users who sign in by email -------------------------------------------------------------
+
+  /** The vaults that the operator noted down this address for. Upper and lower case do not matter. */
+  async vaultsOf(email: string): Promise<VaultInfo[]> {
+    // Not compared in SQL: for some databases, `ö` and `o` are the same letter.
+    return (await this.describeVaults()).filter((vault) => vault.email !== '' && vault.email.toLowerCase() === email);
+  }
+
+  /** Remembers a new code, in place of the one before. False if the address already got too many. */
+  saveEmailCode(email: string, code: string, limits: { pauseMs: number; count: number; perMs: number }): Promise<boolean> {
+    const id = digest(email).toString('hex');
+    const now = Date.now();
+    return this.#db.transaction(async (tx) => {
+      const [row] = await tx.all(`SELECT * FROM email_codes WHERE id = ?${this.#forUpdate}`, id);
+      const since = Number(row?.['count_since'] ?? 0);
+      const recent = since > now - limits.perMs;
+      const count = recent ? Number(row!['sent_count']) : 0;
+      if (count >= limits.count || Number(row?.['sent_at'] ?? 0) > now - limits.pauseMs) return false;
+      await tx.run('DELETE FROM email_codes WHERE id = ?', id);
+      await tx.run(
+        'INSERT INTO email_codes (id, code_hash, tries, sent_at, sent_count, count_since) VALUES (?, ?, 0, ?, ?, ?)',
+        id,
+        digest(`${email}\n${code}`).toString('hex'),
+        now,
+        count + 1,
+        recent ? since : now,
+      );
+      return true;
+    });
+  }
+
+  /** Uses up the code and confirms the address. False if the code is wrong, too old, or was tried too often. */
+  async redeemEmailCode(email: string, code: string, limits: { maxTries: number; validMs: number }): Promise<boolean> {
+    const id = digest(email).toString('hex');
+    const now = Date.now();
+    // Counted before looking, so that trying many at once does not help.
+    const counted = await this.#db.run(
+      'UPDATE email_codes SET tries = tries + 1 WHERE id = ? AND tries < ? AND sent_at > ?',
+      id,
+      limits.maxTries,
+      now - limits.validMs,
+    );
+    if (counted === 0) return false;
+    // The row stays, because it also counts how many codes were sent.
+    const used = await this.#db.run(
+      "UPDATE email_codes SET code_hash = '' WHERE id = ? AND code_hash = ?",
+      id,
+      digest(`${email}\n${code}`).toString('hex'),
+    );
+    if (used === 0) return false;
+    for (const { vaultId, emailConfirmed } of await this.vaultsOf(email)) {
+      if (emailConfirmed === null) await this.#db.run('UPDATE vaults SET email_confirmed = ? WHERE id = ?', now, vaultId);
+    }
+    return true;
   }
 
   // --- Storage limit ------------------------------------------------------------------------
@@ -840,6 +902,7 @@ export class Store {
   async cleanup(retentionMs: number, chunkGraceMs: number): Promise<{ versions: number; chunks: number }> {
     const now = Date.now();
     await this.#db.run('DELETE FROM invites WHERE expires_at <= ?', now);
+    await this.#db.run('DELETE FROM email_codes WHERE count_since <= ?', now - 24 * 60 * 60 * 1000);
     const versions = await this.#db.run('DELETE FROM versions WHERE superseded_at <= ?', now - retentionMs);
 
     let chunks = 0;

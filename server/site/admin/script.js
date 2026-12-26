@@ -101,6 +101,7 @@ function row(user) {
   email.textContent = user.email;
   email.href = `mailto:${encodeURIComponent(user.email)}`;
   email.parentElement.hidden = !user.email;
+  $('.email span', tr).textContent = user.emailConfirmed ? '(confirmed)' : '';
   $('.address', tr).textContent = user.address;
   $('code', tr).textContent = shortId(user);
   $('code', tr).title = user.vaultId;

@@ -1,8 +1,12 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { pipeline } from 'node:stream/promises';
+import type { Store } from './store.ts';
 
 const MAX_SMALL_BODY = 64 * 1024;
 
+/** Ids of files and chunks. */
+export const ID = /^[A-Za-z0-9_-]{43}$/;
 export const VAULT_ID = /^[0-9a-f]{32}$/;
 
 export class HttpError extends Error {
@@ -58,4 +62,40 @@ export function bearer(req: IncomingMessage): string {
 export function sameSecret(a: string, b: string): boolean {
   const hash = (s: string): Buffer => createHash('sha256').update(s).digest();
   return timingSafeEqual(hash(a), hash(b));
+}
+
+export async function sendChunk(res: ServerResponse, store: Store, vaultId: string, chunkId: string): Promise<void> {
+  if (!ID.test(chunkId)) throw bad('chunkId');
+  const chunk = await store.openChunk(vaultId, chunkId);
+  if (!chunk) throw new HttpError(404, 'not-found');
+  res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': chunk.size });
+  await pipeline(chunk.file.createReadStream(), res);
+}
+
+/** A cookie for the requests that a page of the server itself makes below `path`. */
+export class SessionCookie {
+  readonly #name: string;
+  readonly #path: string;
+  constructor(name: string, path: string) {
+    this.#name = name;
+    this.#path = path;
+  }
+
+  read(req: IncomingMessage): string {
+    const cookies = (req.headers.cookie ?? '').split(';').map((part) => part.trim().split('='));
+    return cookies.find(([name]) => name === this.#name)?.[1] ?? '';
+  }
+
+  write(req: IncomingMessage, res: ServerResponse, value: string, seconds: number): void {
+    // Behind a proxy, only the browser knows whether the connection is encrypted.
+    const secure = req.headers.origin?.startsWith('https:') ? '; Secure' : '';
+    const limits = `Path=${this.#path}; Max-Age=${seconds}; HttpOnly; SameSite=Strict${secure}`;
+    res.setHeader('set-cookie', `${this.#name}=${value}; ${limits}`);
+  }
+}
+
+/** Refuses requests that another page makes. `SameSite` still lets other subdomains through. */
+export function checkSameOrigin(req: IncomingMessage): void {
+  const from = req.headers['sec-fetch-site'];
+  if (from !== undefined && from !== 'same-origin' && from !== 'none') throw new HttpError(403, 'cross-site');
 }

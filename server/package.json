@@ -20,12 +20,14 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "esbuild": "^0.28.2",
     "typescript": "^7.1.2"
   },
   "dependencies": {
     "mysql2": "^3.27.0",
+    "nodemailer": "^11.4.0",
     "pg": "^8.23.1",
     "qrcode-generator": "^2.0.4"
   }
