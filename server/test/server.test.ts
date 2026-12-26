@@ -20,16 +20,16 @@ let base: string;
 
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'antasync-'));
-  store = new Store(dir);
+  store = await Store.open(dir, process.env['TEST_DATABASE_URL']);
   server = createServer(createApp(store, SETUP).handler);
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
 });
 
-after(() => {
+after(async () => {
   server.closeAllConnections();
   server.close();
-  store.close();
+  await store.close();
   rmSync(dir, { recursive: true });
 });
 
@@ -67,8 +67,8 @@ test('an invite works once and only for its vault', async () => {
   assert.equal((await join(a.vaultId)).status, 201);
   assert.equal((await join(a.vaultId)).status, 403);
 
-  const expired = store.createInvite(a.vaultId, -1);
-  assert.equal(store.redeemInvite(expired.invite, a.vaultId, 'eA'), undefined);
+  const expired = await store.createInvite(a.vaultId, -1);
+  assert.equal(await store.redeemInvite(expired.invite, a.vaultId, 'eA'), undefined);
 });
 
 test('a removed device loses access', async () => {
@@ -140,7 +140,7 @@ test('a waiting change request ends as soon as a file changes', async () => {
 
 test('long change lists come in pages', async () => {
   const { vaultId, token } = await newVault();
-  for (let i = 0; i < 501; i++) store.commit(vaultId, id(), 0, 'eA', []);
+  for (let i = 0; i < 501; i++) await store.commit(vaultId, id(), 0, 'eA', []);
   const first = (await call('GET', '/changes?since=0', token)).json;
   assert.deepEqual([first.changes.length, first.more, first.cursor], [500, true, 500]);
   const second = (await call('GET', '/changes?since=500', token)).json;
@@ -163,15 +163,48 @@ test('cleanup keeps current versions and drops old ones with their chunks', asyn
   const [oldChunk, newChunk, file] = [id(), id(), id()];
   await store.putChunk(vaultId, oldChunk, randomBytes(50));
   await store.putChunk(vaultId, newChunk, randomBytes(50));
-  store.commit(vaultId, file, 0, 'eA', [oldChunk]);
-  store.commit(vaultId, file, 1, 'eA', [newChunk]);
+  await store.commit(vaultId, file, 0, 'eA', [oldChunk]);
+  await store.commit(vaultId, file, 1, 'eA', [newChunk]);
 
-  store.cleanup(60_000, 0);
-  assert.ok(store.hasChunk(vaultId, oldChunk), 'still within the retention');
-  store.cleanup(-1, -1);
-  assert.equal(store.hasChunk(vaultId, oldChunk), false);
-  assert.ok(store.hasChunk(vaultId, newChunk));
+  await store.cleanup(60_000, 0);
+  assert.ok(await store.hasChunk(vaultId, oldChunk), 'still within the retention');
+  await store.cleanup(-1, -1);
+  assert.equal(await store.hasChunk(vaultId, oldChunk), false);
+  assert.ok(await store.hasChunk(vaultId, newChunk));
   const files = readdirSync(join(dir, 'chunks', vaultId), { recursive: true }).map(String);
   assert.ok(files.some((f) => f.endsWith(newChunk)) && !files.some((f) => f.endsWith(oldChunk)));
-  assert.deepEqual(store.history(vaultId, file).map((v) => v.rev), [2]);
+  assert.deepEqual((await store.history(vaultId, file)).map((v) => v.rev), [2]);
+});
+
+test('of concurrent commits on the same version exactly one wins, and the others take turns', async () => {
+  const { vaultId, token } = await newVault();
+  const chunks = Array.from({ length: 20 }, id);
+  for (const chunk of chunks) await store.putChunk(vaultId, chunk, randomBytes(50));
+  const file = id();
+  const same = await Promise.all(Array.from({ length: 10 }, () => store.commit(vaultId, file, 0, 'eA', chunks)));
+  assert.equal(same.filter((r) => r.status === 'ok').length, 1);
+  assert.equal(same.filter((r) => r.status === 'conflict').length, 9);
+
+  const others = await Promise.all(Array.from({ length: 30 }, () => store.commit(vaultId, id(), 0, 'eA', chunks.toReversed())));
+  assert.ok(others.every((r) => r.status === 'ok'));
+  const { json } = await call('GET', '/changes?since=0', token);
+  assert.deepEqual(json.changes.map((c: { seq: number }) => c.seq), Array.from({ length: 31 }, (_, i) => i + 1));
+});
+
+test('cleanup and uploads of the same chunk do not get in each other\'s way', async () => {
+  const { vaultId } = await newVault();
+  const chunk = id();
+  for (let i = 0; i < 20; i++) {
+    await Promise.all([store.putChunk(vaultId, chunk, randomBytes(50)), store.cleanup(60_000, -1)]);
+    const opened = await store.openChunk(vaultId, chunk);
+    assert.equal(opened !== undefined, await store.hasChunk(vaultId, chunk));
+    await opened?.file.close();
+  }
+});
+
+test('ids differ by case', async () => {
+  const { vaultId } = await newVault();
+  const lower = 'a'.repeat(43);
+  await store.putChunk(vaultId, lower, randomBytes(50));
+  assert.deepEqual(await store.missingChunks(vaultId, [lower, lower.toUpperCase()]), [lower.toUpperCase()]);
 });

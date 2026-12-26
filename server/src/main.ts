@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { createApp } from './app.ts';
 import { Store } from './store.ts';
 
@@ -37,11 +38,11 @@ function loadSetupToken(): string {
   return readFileSync(file, 'utf8').trim();
 }
 
-function printInvite(store: Store, requested: string | undefined): void {
-  const vaults = store.listVaults();
+async function printInvite(store: Store, requested: string | undefined): Promise<void> {
+  const vaults = await store.listVaults();
   const vaultId = requested ?? (vaults.length === 1 ? vaults[0] : undefined);
   if (!vaultId || !vaults.includes(vaultId)) fail(`Name one of these vaults: ${vaults.join(', ') || '(none)'}`);
-  const { invite } = store.createInvite(vaultId, RECOVERY_INVITE_TTL);
+  const { invite } = await store.createInvite(vaultId, RECOVERY_INVITE_TTL);
   console.log(`Invite for vault ${vaultId}, valid once within the next hour:\n${invite}`);
 }
 
@@ -60,16 +61,16 @@ function serve(store: Store): void {
       : createHttpServer(app.handler);
 
   store.clearTemp();
-  const clean = (): void => {
+  const clean = async (): Promise<void> => {
     try {
-      const removed = store.cleanup(retention, 24 * HOUR);
+      const removed = await store.cleanup(retention, 24 * HOUR);
       if (removed.versions || removed.chunks) console.log(`Cleanup: ${removed.versions} versions, ${removed.chunks} chunks`);
     } catch (error) {
       console.error('Cleanup failed:', error);
     }
   };
-  clean();
-  const timer = setInterval(clean, HOUR);
+  void clean();
+  const timer = setInterval(() => void clean(), HOUR);
 
   server.listen(port, host, () => {
     console.log(`AnTaSync server listening on ${cert ? 'https' : 'http'}://${host}:${port}, data in ${dataDir}`);
@@ -78,10 +79,7 @@ function serve(store: Store): void {
 
   const stop = (): void => {
     clearInterval(timer);
-    server.close(() => {
-      store.close();
-      process.exit(0);
-    });
+    server.close(() => void store.close().finally(() => process.exit(0)));
     app.releaseWaiters();
     server.closeIdleConnections();
     setTimeout(() => process.exit(0), 5000).unref();
@@ -90,9 +88,35 @@ function serve(store: Store): void {
   process.once('SIGTERM', stop);
 }
 
-const [command = 'serve', argument] = process.argv.slice(2);
-const store = new Store(dataDir);
-if (command === 'serve') serve(store);
-else if (command === 'invite') printInvite(store, argument);
-else if (command === 'setup-token') console.log(loadSetupToken());
-else fail('Usage: antasync-server [serve | setup-token | invite [vaultId]]');
+/** Opens the store, and gives a database that is starting at the same time half a minute to get ready. */
+async function openStore(): Promise<Store> {
+  for (let left = 15; ; left--) {
+    try {
+      return await Store.open(dataDir, env['ANTASYNC_DATABASE_URL']);
+    } catch (error) {
+      const { code, message } = error as NodeJS.ErrnoException;
+      // 57P03: PostgreSQL is starting up.
+      const starting = code === 'ECONNREFUSED' || code === 'ENOTFOUND' || code === 'EAI_AGAIN' || code === '57P03';
+      if (left === 0 || !starting) fail(`Could not open the database: ${message || code}`);
+      if (left === 15) console.log('Waiting for the database ...');
+      await sleep(2000);
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  const [command = 'serve', argument] = process.argv.slice(2);
+  if (command === 'serve') {
+    serve(await openStore());
+  } else if (command === 'invite') {
+    const store = await openStore();
+    await printInvite(store, argument);
+    await store.close();
+  } else if (command === 'setup-token') {
+    console.log(loadSetupToken());
+  } else {
+    fail('Usage: antasync-server [serve | setup-token | invite [vaultId]]');
+  }
+}
+
+void main();

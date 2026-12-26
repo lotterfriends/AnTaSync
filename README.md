@@ -8,7 +8,7 @@ The server can read neither contents nor file names.
 
 | Part                       | Folder                                               | Technology                               |
 | -------------------------- | ---------------------------------------------------- | ---------------------------------------- |
-| Server                     | [`server`](server)                                   | Node.js 26, SQLite, no runtime dependencies |
+| Server                     | [`server`](server)                                   | Node.js 26; SQLite, PostgreSQL or MySQL  |
 | App for Linux and Android  | [`app`](app)                                         | Flutter                                  |
 | Sync engine and command line | [`packages/antasync_core`](packages/antasync_core) | Dart                                     |
 
@@ -49,9 +49,34 @@ Only the first device needs the setup token from the file `setup-token` in the d
 | `ANTASYNC_HOST`, `ANTASYNC_PORT`        | Address and port                              | `127.0.0.1`, `8484` |
 | `ANTASYNC_TLS_CERT`, `ANTASYNC_TLS_KEY` | Certificate and key, if there is no proxy     |                     |
 | `ANTASYNC_RETENTION_DAYS`               | How long old versions are kept                | `30`                |
+| `ANTASYNC_DATABASE_URL`                 | PostgreSQL or MySQL, see below                | SQLite              |
 | `ANTASYNC_SETUP_TOKEN`                  | Your own setup token, at least 24 characters  | generated           |
 
-For a backup, stop the server and copy the data folder.
+For a backup, stop the server and copy the data folder, together with a dump of the database if you use PostgreSQL or
+MySQL. Both have to be from the same time.
+
+### PostgreSQL and MySQL
+
+By default the server keeps its database in an SQLite file, which is enough for a household. To use a database server
+instead, create an empty database and name it in `ANTASYNC_DATABASE_URL`. The tables are created at the first start.
+
+    ANTASYNC_DATABASE_URL=postgres://user:password@db.example.org/antasync?sslmode=verify-full
+    ANTASYNC_DATABASE_URL=mysql://user:password@db.example.org/antasync?ssl={"rejectUnauthorized":true}
+
+- Special characters in the password must be percent-encoded.
+- The encrypted contents of the files stay in the data folder in any case. The database holds the encrypted names,
+  versions and devices.
+- Run only one server on a database.
+- Decide before you connect the first device: existing data is not carried over from one database to another.
+- Without TLS, MySQL 8 only lets the server log in on the same computer. In a private network, for example between
+  containers, add `?allowPublicKeyRetrieval=true`.
+
+`deploy/docker-compose.postgres.yml` adds a PostgreSQL server to the setup with Docker:
+
+    DOMAIN=sync.example.org POSTGRES_PASSWORD=$(openssl rand -hex 24) \
+      docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d
+
+Keep the password, for example in the file `.env` next to it, because every later start needs the same one.
 
 ## Connecting devices
 

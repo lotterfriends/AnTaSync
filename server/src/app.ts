@@ -102,21 +102,22 @@ export function createApp(store: Store, setupToken: string): App {
     for (const wake of [...(waiters.get(vaultId) ?? [])]) wake();
   };
 
-  function waitForChange(vaultId: string, seconds: number, res: ServerResponse): Promise<void> {
-    return new Promise((resolve) => {
-      const set = waiters.get(vaultId) ?? new Set();
-      waiters.set(vaultId, set);
-      const done = (): void => {
-        clearTimeout(timer);
-        res.off('close', done);
-        set.delete(done);
-        if (set.size === 0 && waiters.get(vaultId) === set) waiters.delete(vaultId);
-        resolve();
-      };
-      const timer = setTimeout(done, seconds * 1000);
-      res.on('close', done);
-      set.add(done);
-    });
+  /** `changed` ends with the next commit, after `seconds`, when the client leaves, or by calling `stop`. */
+  function watchVault(vaultId: string, seconds: number, res: ServerResponse): { changed: Promise<void>; stop(): void } {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const set = waiters.get(vaultId) ?? new Set();
+    waiters.set(vaultId, set);
+    const stop = (): void => {
+      clearTimeout(timer);
+      res.off('close', stop);
+      set.delete(stop);
+      if (set.size === 0 && waiters.get(vaultId) === set) waiters.delete(vaultId);
+      resolve();
+    };
+    const timer = setTimeout(stop, seconds * 1000);
+    res.on('close', stop);
+    set.add(stop);
+    return { changed: promise, stop };
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -130,14 +131,14 @@ export function createApp(store: Store, setupToken: string): App {
     if (route === 'POST /v1/vaults') {
       if (!sameSecret(bearer(req), setupToken)) throw new HttpError(401, 'unauthorized');
       const body = await readJson(req);
-      const created = store.createVault(text(body, 'vaultId', VAULT_ID), text(body, 'encName', BASE64URL));
+      const created = await store.createVault(text(body, 'vaultId', VAULT_ID), text(body, 'encName', BASE64URL));
       if (!created) throw new HttpError(409, 'vault-exists');
       return sendJson(res, 201, created);
     }
 
     if (route === 'POST /v1/join') {
       const body = await readJson(req);
-      const joined = store.redeemInvite(
+      const joined = await store.redeemInvite(
         text(body, 'invite', BASE64URL),
         text(body, 'vaultId', VAULT_ID),
         text(body, 'encName', BASE64URL),
@@ -147,7 +148,7 @@ export function createApp(store: Store, setupToken: string): App {
     }
 
     // Everything below needs a registered device, and is limited to that device's vault.
-    const device = store.authenticate(bearer(req));
+    const device = await store.authenticate(bearer(req));
     if (!device) throw new HttpError(401, 'unauthorized');
     return handleDevice(req, res, url, parts, route, device);
   }
@@ -160,34 +161,40 @@ export function createApp(store: Store, setupToken: string): App {
     route: string,
     { vaultId }: Device,
   ): Promise<void> {
-    if (route === 'POST /v1/invites') return sendJson(res, 201, store.createInvite(vaultId, INVITE_TTL_MS));
+    if (route === 'POST /v1/invites') return sendJson(res, 201, await store.createInvite(vaultId, INVITE_TTL_MS));
 
-    if (route === 'GET /v1/devices') return sendJson(res, 200, { devices: store.listDevices(vaultId) });
+    if (route === 'GET /v1/devices') return sendJson(res, 200, { devices: await store.listDevices(vaultId) });
 
     if (route === 'GET /v1/changes') {
       const since = counter(Number(url.searchParams.get('since') ?? 0), 'since');
       const wait = Math.min(counter(Number(url.searchParams.get('wait') ?? 0), 'wait'), MAX_WAIT_SECONDS);
-      let page = store.changes(vaultId, since);
-      // A cursor ahead of the server (restored from a backup) must be reported at once, not waited for.
-      if (page.changes.length === 0 && page.head === since && wait > 0) {
-        await waitForChange(vaultId, wait, res);
-        if (res.destroyed) return;
-        page = store.changes(vaultId, since);
+      // Watching starts before looking, so that no commit slips through in between.
+      const watch = watchVault(vaultId, wait, res);
+      try {
+        let page = await store.changes(vaultId, since);
+        // A cursor ahead of the server (restored from a backup) must be reported at once, not waited for.
+        if (page.changes.length === 0 && page.head === since && wait > 0) {
+          await watch.changed;
+          if (res.destroyed) return;
+          page = await store.changes(vaultId, since);
+        }
+        return sendJson(res, 200, page);
+      } finally {
+        watch.stop();
       }
-      return sendJson(res, 200, page);
     }
 
     if (route === 'POST /v1/chunks/missing') {
       const ids = idList(await readJson(req, MAX_IDS_PER_CHECK * 50), 'ids');
       if (ids.length > MAX_IDS_PER_CHECK) throw bad('ids');
-      return sendJson(res, 200, { missing: store.missingChunks(vaultId, ids) });
+      return sendJson(res, 200, { missing: await store.missingChunks(vaultId, ids) });
     }
 
     const [, collection, id = '', sub] = parts;
 
     if (collection === 'devices' && parts.length === 3 && req.method === 'DELETE') {
       if (!DEVICE_ID.test(id)) throw bad('deviceId');
-      if (!store.removeDevice(vaultId, id)) throw new HttpError(404, 'not-found');
+      if (!(await store.removeDevice(vaultId, id))) throw new HttpError(404, 'not-found');
       res.writeHead(204).end();
       return;
     }
@@ -214,7 +221,7 @@ export function createApp(store: Store, setupToken: string): App {
       if (!ID.test(id)) throw bad('fileId');
       if (parts.length === 3 && req.method === 'PUT') {
         const body = await readJson(req, MAX_META_BYTES);
-        const result = store.commit(
+        const result = await store.commit(
           vaultId,
           id,
           counter(body['baseRev'], 'baseRev'),
@@ -227,12 +234,12 @@ export function createApp(store: Store, setupToken: string): App {
         return sendJson(res, 200, { rev: result.rev, seq: result.seq });
       }
       if (parts.length === 3 && req.method === 'GET') {
-        const current = store.current(vaultId, id);
+        const current = await store.current(vaultId, id);
         if (!current) throw new HttpError(404, 'not-found');
         return sendJson(res, 200, current);
       }
       if (parts.length === 4 && sub === 'history' && req.method === 'GET') {
-        return sendJson(res, 200, { versions: store.history(vaultId, id) });
+        return sendJson(res, 200, { versions: await store.history(vaultId, id) });
       }
     }
 

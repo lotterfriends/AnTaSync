@@ -22,6 +22,28 @@ jobs:
     defaults:
       run:
         working-directory: server
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: antasync
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -d antasync" --health-interval 5s --health-retries 20
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: antasync
+        ports: ["3306:3306"]
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1 -ptest" --health-interval 5s --health-retries 20
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MARIADB_ROOT_PASSWORD: test
+          MARIADB_DATABASE: antasync
+        ports: ["3307:3306"]
+        options: --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -30,6 +52,18 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: Test with PostgreSQL
+        run: npm test
+        env:
+          TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1/antasync
+      - name: Test with MySQL
+        run: npm test
+        env:
+          TEST_DATABASE_URL: mysql://root:test@127.0.0.1/antasync
+      - name: Test with MariaDB
+        run: npm test
+        env:
+          TEST_DATABASE_URL: mariadb://root:test@127.0.0.1:3307/antasync
       - run: npm run build
       - name: Bundle starts
         run: |
