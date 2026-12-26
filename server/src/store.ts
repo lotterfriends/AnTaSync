@@ -14,7 +14,25 @@ const BATCH = 500;
 export interface Device {
   vaultId: string;
   deviceId: string;
+  /** Whether the operator of the server lets the vault in. */
+  approved: boolean;
 }
+
+/** What the operator of the server knows about a vault, and the person it belongs to. Times and sizes as elsewhere. */
+export interface VaultInfo {
+  vaultId: string;
+  approved: boolean;
+  name: string;
+  address: string;
+  createdAt: number;
+  devices: number;
+  lastSeen: number | null;
+  used: number;
+  /** As in `Store.setQuota`. */
+  quota: number | null;
+}
+
+export type VaultChanges = Partial<Pick<VaultInfo, 'approved' | 'name' | 'address' | 'quota'>>;
 
 export interface Change {
   fileId: string;
@@ -106,11 +124,11 @@ export class Store {
   /** The bytes that each vault takes up, as far as needed since the last cleanup. */
   readonly #used = new Map<string, Promise<{ bytes: number }>>();
   /** For vaults without a limit of their own. In bytes, 0 for no limit. */
-  readonly #defaultQuota: number;
+  readonly defaultQuota: number;
 
   private constructor(db: Database, dataDir: string, defaultQuota: number) {
     this.#db = db;
-    this.#defaultQuota = defaultQuota;
+    this.defaultQuota = defaultQuota;
     this.#chunkDir = join(dataDir, 'chunks');
     this.#tmpDir = join(dataDir, 'tmp');
     mkdirSync(this.#chunkDir, { recursive: true, mode: 0o700 });
@@ -177,14 +195,21 @@ export class Store {
 
   // --- Vaults and devices -------------------------------------------------------------------
 
-  createVault(vaultId: string, deviceId: string, encName: string): Promise<Registration | undefined> {
+  /** Without `approved`, the devices of the vault have to wait until the operator lets them in. */
+  createVault(
+    vaultId: string,
+    deviceId: string,
+    encName: string,
+    approved = true,
+  ): Promise<Registration | undefined> {
     return this.#db.transaction(async (tx) => {
       const created = await tx.run(
         this.#db.kind === 'mysql'
-          ? 'INSERT IGNORE INTO vaults (id, created_at) VALUES (?, ?)'
-          : 'INSERT INTO vaults (id, created_at) VALUES (?, ?) ON CONFLICT DO NOTHING',
+          ? 'INSERT IGNORE INTO vaults (id, created_at, approved) VALUES (?, ?, ?)'
+          : 'INSERT INTO vaults (id, created_at, approved) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
         vaultId,
         Date.now(),
+        Number(approved),
       );
       if (created === 0) return undefined;
       // The same key again after a deletion: its new chunks must not be taken for leftovers.
@@ -195,6 +220,43 @@ export class Store {
 
   async listVaults(): Promise<string[]> {
     return (await this.#db.all('SELECT id FROM vaults ORDER BY created_at')).map((r) => String(r['id']));
+  }
+
+  async describeVaults(): Promise<VaultInfo[]> {
+    const rows = await this.#db.all(
+      `SELECT v.id, v.approved, v.name, v.address, v.quota, v.created_at,
+         (SELECT COUNT(*) FROM devices d WHERE d.vault_id = v.id) AS devices,
+         (SELECT MAX(d.last_seen) FROM devices d WHERE d.vault_id = v.id) AS last_seen
+       FROM vaults v ORDER BY v.created_at, v.id`,
+    );
+    const vaults: VaultInfo[] = [];
+    for (const row of rows) {
+      const vaultId = String(row['id']);
+      vaults.push({
+        vaultId,
+        approved: Number(row['approved']) === 1,
+        name: String(row['name'] ?? ''),
+        address: String(row['address'] ?? ''),
+        createdAt: Number(row['created_at']),
+        devices: Number(row['devices']),
+        lastSeen: row['last_seen'] === null ? null : Number(row['last_seen']),
+        used: (await this.#usedBy(vaultId)).bytes,
+        quota: row['quota'] === null ? null : Number(row['quota']),
+      });
+    }
+    return vaults;
+  }
+
+  /** Changes what is given and leaves the rest. Applies at once. False if there is no such vault. */
+  updateVault(vaultId: string, { approved, name, address, quota }: VaultChanges): Promise<boolean> {
+    return this.#db.transaction(async (tx) => {
+      if ((await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId)).length === 0) return false;
+      if (approved !== undefined) await tx.run('UPDATE vaults SET approved = ? WHERE id = ?', Number(approved), vaultId);
+      if (name !== undefined) await tx.run('UPDATE vaults SET name = ? WHERE id = ?', name, vaultId);
+      if (address !== undefined) await tx.run('UPDATE vaults SET address = ? WHERE id = ?', address, vaultId);
+      if (quota !== undefined) await this.#setQuota(tx, vaultId, quota);
+      return true;
+    });
   }
 
   /**
@@ -245,14 +307,18 @@ export class Store {
   }
 
   async authenticate(token: string): Promise<Device | undefined> {
-    const [row] = await this.#db.all('SELECT id, vault_id, last_seen FROM devices WHERE token_hash = ?', digest(token));
+    const [row] = await this.#db.all(
+      `SELECT d.id, d.vault_id, d.last_seen, v.approved FROM devices d JOIN vaults v ON v.id = d.vault_id
+       WHERE d.token_hash = ?`,
+      digest(token),
+    );
     if (!row) return undefined;
     const deviceId = String(row['id']);
     const now = Date.now();
     if (now - Number(row['last_seen']) > 60_000) {
       await this.#db.run('UPDATE devices SET last_seen = ? WHERE id = ?', now, deviceId);
     }
-    return { deviceId, vaultId: String(row['vault_id']) };
+    return { deviceId, vaultId: String(row['vault_id']), approved: Number(row['approved']) === 1 };
   }
 
   async listDevices(
@@ -323,18 +389,22 @@ export class Store {
   // --- Storage limit ------------------------------------------------------------------------
 
   /** Limits a vault to `bytes`, 0 for no limit, null for the default. Applies at once. False if there is no such vault. */
-  async setQuota(vaultId: string, bytes: number | null): Promise<boolean> {
+  setQuota(vaultId: string, bytes: number | null): Promise<boolean> {
+    return this.#setQuota(this.#db, vaultId, bytes);
+  }
+
+  async #setQuota(db: Queries, vaultId: string, bytes: number | null): Promise<boolean> {
     // Written out, because a parameter that is null has no type in PostgreSQL.
     const changed =
       bytes === null
-        ? await this.#db.run('UPDATE vaults SET quota = NULL WHERE id = ?', vaultId)
-        : await this.#db.run('UPDATE vaults SET quota = ? WHERE id = ?', bytes, vaultId);
+        ? await db.run('UPDATE vaults SET quota = NULL WHERE id = ?', vaultId)
+        : await db.run('UPDATE vaults SET quota = ? WHERE id = ?', bytes, vaultId);
     return changed > 0;
   }
 
   async #limit(vaultId: string): Promise<number | null> {
     const [row] = await this.#db.all('SELECT quota FROM vaults WHERE id = ?', vaultId);
-    return Number(row?.['quota'] ?? this.#defaultQuota) || null;
+    return Number(row?.['quota'] ?? this.defaultQuota) || null;
   }
 
   /** Counts everything stored for a vault: chunks, also those of older versions and unfinished uploads, and metadata. */

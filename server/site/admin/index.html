@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Users – AnTaSync</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#00696e">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/admin/style.css">
+<script src="/admin/script.js" defer></script>
+</head>
+<body>
+<header>
+  <p class="brand"><img src="/icon.svg" alt="" width="36" height="36">AnTaSync</p>
+  <button id="sign-out" type="button" hidden>Sign out</button>
+</header>
+
+<main>
+<noscript><p>This page needs JavaScript.</p></noscript>
+
+<form id="login" class="fields" hidden>
+  <h1>Manage this server</h1>
+  <input type="text" name="username" value="admin" autocomplete="username" hidden>
+  <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+  <p class="error" role="alert"></p>
+  <p><button class="primary">Sign in</button></p>
+</form>
+
+<section id="users" hidden>
+  <div class="title">
+    <h1>Users</h1>
+    <p id="summary"></p>
+  </div>
+  <p class="error" role="alert"></p>
+  <table>
+    <thead><tr><th scope="col">User</th><th scope="col">Storage</th><th scope="col">Devices</th><th scope="col"><span class="unseen">Actions</span></th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <p id="empty" hidden>Nobody uses this server yet. A user shows up here after creating a vault with the setup token.</p>
+</section>
+</main>
+
+<template id="row">
+  <tr>
+    <td>
+      <p class="name"></p>
+      <p class="address"></p>
+      <p class="id">Vault <code></code></p>
+    </td>
+    <td><progress max="1" aria-label="Storage in use"></progress><p class="storage"></p></td>
+    <td><p class="devices"></p><p class="seen"></p></td>
+    <td class="actions"><button class="approve primary" type="button">Approve</button><button class="edit" type="button">Edit</button></td>
+  </tr>
+</template>
+
+<dialog id="edit" aria-labelledby="edit-title">
+  <form class="fields">
+    <h2 id="edit-title">Edit user</h2>
+    <p class="id">Vault <code></code></p>
+    <label>Name <input type="text" name="name" maxlength="200" autocomplete="off"></label>
+    <label>Address <textarea name="address" rows="3" maxlength="1000" autocomplete="off"></textarea></label>
+    <div class="pair">
+      <label>Storage
+        <select name="limit">
+          <option value="default"></option>
+          <option value="own">Own limit</option>
+          <option value="none">Unlimited</option>
+        </select>
+      </label>
+      <label id="gigabytes">Limit in GB <input type="number" name="gigabytes" min="0.001" max="1000000" step="any" required></label>
+    </div>
+    <label class="check"><input type="checkbox" name="approved"> Approved, may use the server</label>
+    <p class="error" role="alert"></p>
+    <div class="buttons">
+      <button class="danger" type="button" name="delete">Delete user</button>
+      <button type="button" name="cancel">Cancel</button>
+      <button class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="delete" aria-labelledby="delete-title">
+  <form class="fields">
+    <h2 id="delete-title">Delete this user?</h2>
+    <p class="what"></p>
+    <p>All encrypted files, older versions and devices of this user are erased from the server. This cannot be undone. Files on the user’s own devices stay there.</p>
+    <p class="error" role="alert"></p>
+    <div class="buttons">
+      <button type="button" name="cancel">Cancel</button>
+      <button class="danger">Delete for good</button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>

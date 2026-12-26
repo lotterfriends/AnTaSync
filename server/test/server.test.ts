@@ -312,12 +312,14 @@ test('data from version 0.1, without the marks, is taken over', async (t) => {
   });
   const db = new DatabaseSync(join(folder, 'antasync.db'));
   db.exec('DROP TABLE info; DROP TABLE epochs; DROP TABLE deleted_vaults; ALTER TABLE vaults DROP COLUMN quota');
+  for (const column of ['approved', 'name', 'address']) db.exec(`ALTER TABLE vaults DROP COLUMN ${column}`);
   db.close();
   rmSync(join(folder, 'instance'));
   await withStore(folder, async (own) => {
     assert.equal((await own.commit(vaultId, id(), 0, 'eA', [])).status, 'ok');
     assert.equal((await own.changes(vaultId, 0, ''))?.changes.length, 1);
     assert.deepEqual(await own.usage(vaultId), { used: 52, old: 0, limit: 1000 });
+    assert.equal((await own.describeVaults())[0]?.approved, true);
   });
 });
 
@@ -427,4 +429,19 @@ test('uploads at the same time do not get past the limit together', async () => 
   assert.equal((await store.usage(vaultId)).used, 900);
   await store.cleanup(60_000, -1);
   assert.equal((await store.usage(vaultId)).used, 0);
+});
+
+test('the operator can note down whom a vault belongs to, and lock it', async () => {
+  const { vaultId, token } = await newVault();
+  const info = async () => (await store.describeVaults()).find((v) => v.vaultId === vaultId)!;
+  const { createdAt, lastSeen, ...fresh } = await info();
+  assert.ok(createdAt > 0 && lastSeen! >= createdAt);
+  assert.deepEqual(fresh, { vaultId, approved: true, name: '', address: '', devices: 1, used: 0, quota: null });
+  const changes = { approved: false, name: 'Zoë 🏠', address: 'Köln\n東京', quota: 5e12 };
+  assert.equal(await store.updateVault(vaultId, changes), true);
+  assert.deepEqual(await info(), { ...fresh, createdAt, lastSeen, ...changes });
+  assert.equal((await store.authenticate(token))?.approved, false);
+  assert.equal(await store.updateVault(vaultId, { quota: null }), true);
+  assert.deepEqual([(await info()).quota, (await info()).name], [null, 'Zoë 🏠']);
+  assert.equal(await store.updateVault(vault(), changes), false);
 });

@@ -499,6 +499,9 @@ class _StatusCard extends StatelessWidget {
 
   String _problemText(SyncStatus status) => switch (status.problem) {
     SyncProblem.signedOut => 'This device was removed from the vault. The files in the folder are still there.',
+    SyncProblem.notApproved =>
+      'The operator of the server has to approve you first. Name them your vault: ${status.detail}. Syncing starts by '
+          'itself a few minutes after that, or at once with “Sync now”.',
     SyncProblem.folderMissing => 'The synced folder is not there. Is the drive mounted?',
     SyncProblem.massDeletion =>
       '${status.detail.split('/').first} of ${status.detail.split('/').last} files are suddenly gone from the folder. '
