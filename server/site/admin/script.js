@@ -6,6 +6,7 @@ const editor = $('#edit');
 const remover = $('#delete');
 const security = $('#security');
 const mail = $('#mail');
+const inviter = $('#invite');
 const canUsePasskeys = 'PublicKeyCredential' in window && !/^[\d.]+$|:/.test(location.hostname);
 
 let defaultQuota = 0;
@@ -26,6 +27,15 @@ const MESSAGES = {
   'too-many-codes': 'Too many wrong codes. Please wait 15 minutes, or use a passkey.',
   'wrong-passkey': 'This passkey does not work here.',
   'passkey-exists': 'This passkey was already added.',
+  'already-invited': 'This address already has an invitation. You can send it again.',
+  'mail-off': 'Enter a mail server under “Email” first.',
+};
+
+/** What the server objects to, by the name of the field. */
+const WRONG_FIELDS = {
+  email: 'This is not an email address.',
+  host: 'The name of the mail server is not valid. It has no https:// or smtp:// in front.',
+  from: 'The sender has to be an email address, or a name with the address in < >.',
 };
 
 async function request(method, path, body, headers = {}) {
@@ -38,6 +48,7 @@ async function request(method, path, body, headers = {}) {
   if (!res.ok) {
     const { error, detail } = await res.json().catch(() => ({}));
     if (error === 'mail-failed') throw new Failure(`The mail server did not accept it: ${detail}`);
+    if (detail in WRONG_FIELDS) throw new Failure(WRONG_FIELDS[detail]);
     if (error in MESSAGES) throw new Failure(MESSAGES[error], error);
   }
   if (res.status === 401) {
@@ -82,6 +93,7 @@ function showLogin() {
   remover.close();
   security.close();
   mail.close();
+  inviter.close();
   $('tbody').replaceChildren();
   users.hidden = $('#menu').hidden = true;
   login.hidden = false;
@@ -141,6 +153,8 @@ async function load() {
   const waiting = list.filter((user) => !user.approved).length;
   $('tbody').replaceChildren(...list.map(row));
   $('table').hidden = list.length === 0;
+  $('#invited').hidden = result.invitations.length === 0;
+  $('#invited ul').replaceChildren(...result.invitations.map(invitationRow));
   $('#empty').hidden = list.length > 0;
   $('#summary').textContent = waiting ? `${waiting} of ${list.length} without approval` : '';
   login.hidden = true;
@@ -149,7 +163,7 @@ async function load() {
 
 function openEditor(user) {
   current = user;
-  const { name, email, note, limit, gigabytes, approved } = $('form', editor).elements;
+  const { name, email, note, approved } = $('form', editor).elements;
   $('.error', editor).textContent = '';
   $('code', editor).textContent = user.vaultId;
   $('.hint', editor).hidden = !hasMail;
@@ -157,16 +171,21 @@ function openEditor(user) {
   email.value = user.email;
   note.value = user.note;
   approved.checked = user.approved;
-  limit.options[0].textContent = `Default (${describeLimit(defaultQuota)})`;
-  limit.value = user.quota === null ? 'default' : user.quota === 0 ? 'none' : 'own';
-  gigabytes.value = (user.quota || defaultQuota || GB) / GB;
-  showGigabytes();
+  showQuota(editor, user.quota);
   editor.showModal();
 }
 
-function showGigabytes() {
-  const { limit, gigabytes } = $('form', editor).elements;
-  gigabytes.disabled = $('#gigabytes').hidden = limit.value !== 'own';
+function showQuota(dialog, quota) {
+  const { limit, gigabytes } = $('form', dialog).elements;
+  limit.options[0].textContent = `Default (${describeLimit(defaultQuota)})`;
+  limit.value = quota === null ? 'default' : quota === 0 ? 'none' : 'own';
+  gigabytes.value = (quota || defaultQuota || GB) / GB;
+  showGigabytes(dialog);
+}
+
+function showGigabytes(dialog) {
+  const { limit, gigabytes } = $('form', dialog).elements;
+  gigabytes.disabled = $('.gigabytes', dialog).hidden = limit.value !== 'own';
 }
 
 function quotaFrom({ limit, gigabytes }) {
@@ -174,7 +193,9 @@ function quotaFrom({ limit, gigabytes }) {
   return limit.value === 'none' ? 0 : Math.round(gigabytes.valueAsNumber * GB);
 }
 
-$('form', editor).elements.limit.addEventListener('change', showGigabytes);
+for (const dialog of [editor, inviter]) {
+  $('form', dialog).elements.limit.addEventListener('change', () => showGigabytes(dialog));
+}
 
 $('form', editor).addEventListener('submit', (event) => {
   event.preventDefault();
@@ -209,7 +230,7 @@ $('form', remover).addEventListener('submit', (event) => {
   });
 });
 
-for (const dialog of [editor, remover]) {
+for (const dialog of [editor, remover, inviter]) {
   $('form', dialog).elements.cancel.addEventListener('click', () => dialog.close());
 }
 
@@ -248,23 +269,123 @@ for (const link of document.querySelectorAll('.account-page')) {
   link.textContent = `${location.host}/account`;
 }
 
-$('#open-mail').addEventListener('click', () => {
-  $('#mail-on').hidden = $('form', mail).elements.email.parentElement.hidden = $('form', mail).elements.send.hidden = !hasMail;
-  $('#mail-off').hidden = hasMail;
-  $('.error', mail).textContent = $('.sent', mail).textContent = '';
-  mail.showModal();
-});
+const mailServer = $('#mail-server');
+const PORTS = { tls: 465, starttls: 587 };
 
-$('form', mail).addEventListener('submit', (event) => {
+async function loadMail() {
+  const state = await request('GET', '/mail');
+  const { host, port, security, user, password, from, reset } = mailServer.elements;
+  hasMail = state.source !== null;
+  $('#mail-state').textContent = state.lost
+    ? 'The settings can no longer be read, because the password of this page was changed. Please enter them again.'
+    : {
+        page: 'On.',
+        environment: 'On, with the settings from ANTASYNC_SMTP_URL. If you save others here, those apply instead.',
+        null: 'Off. Your mail provider tells you what to enter.',
+      }[state.source];
+  host.value = state.host ?? '';
+  security.value = state.security ?? 'tls';
+  port.value = state.port ?? PORTS.tls;
+  user.value = state.user ?? '';
+  from.value = state.from ?? '';
+  password.value = '';
+  password.placeholder = state.user ? 'Unchanged' : '';
+  reset.hidden = state.source !== 'page' && !state.lost;
+  $('#mail-test').hidden = !hasMail;
+}
+
+function openMail() {
+  return attempt(users, async () => {
+    await loadMail();
+    for (const text of mail.querySelectorAll('.error, .sent')) text.textContent = '';
+    mail.showModal();
+  });
+}
+
+$('#open-mail').addEventListener('click', openMail);
+$('#close-mail').addEventListener('click', () => mail.close());
+
+mailServer.elements.security.addEventListener('change', ({ target }) => (mailServer.elements.port.value = PORTS[target.value]));
+
+mailServer.addEventListener('submit', (event) => {
   event.preventDefault();
-  const email = event.target.elements.email.value;
-  $('.sent', mail).textContent = '';
-  attempt(mail, async () => {
-    await request('POST', '/mail', { email });
-    $('.sent', mail).textContent = `Sent to ${email}. If it does not arrive, look into the spam folder.`;
+  $('.sent', mailServer).textContent = '';
+  attempt(mailServer, async () => {
+    const { host, port, security, user, password, from } = mailServer.elements;
+    await request('PUT', '/mail', {
+      host: host.value,
+      port: port.valueAsNumber,
+      security: security.value,
+      user: user.value,
+      from: from.value,
+      ...(password.value && { password: password.value }),
+    });
+    await loadMail();
+    $('.sent', mailServer).textContent = 'Saved. The mail server accepts the login.';
   });
 });
-$('form', mail).elements.close.addEventListener('click', () => mail.close());
+
+mailServer.elements.reset.addEventListener('click', () => {
+  if (!confirm('Remove the email settings from this server?')) return;
+  $('.sent', mailServer).textContent = '';
+  attempt(mailServer, async () => {
+    await request('DELETE', '/mail');
+    await loadMail();
+  });
+});
+
+$('#mail-test').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const email = form.elements.email.value;
+  $('.sent', form).textContent = '';
+  attempt(form, async () => {
+    await request('POST', '/mail/test', { email });
+    $('.sent', form).textContent = `Sent to ${email}. If it does not arrive, look into the spam folder.`;
+  });
+});
+
+// --- Invitations ---
+
+$('#invite-user').addEventListener('click', () => {
+  // Without email there is no way to deliver the code.
+  if (!hasMail) return openMail();
+  $('form', inviter).reset();
+  $('.error', inviter).textContent = '';
+  showQuota(inviter, null);
+  inviter.showModal();
+});
+
+$('form', inviter).addEventListener('submit', (event) => {
+  event.preventDefault();
+  const fields = event.target.elements;
+  attempt(inviter, async () => {
+    await request('POST', '/invitations', { email: fields.email.value, name: fields.name.value, quota: quotaFrom(fields) });
+    await load();
+    inviter.close();
+  });
+});
+
+function invitationRow(invitation) {
+  const li = $('#invitation-row').content.cloneNode(true).firstElementChild;
+  const { id, name, email, expiresAt } = invitation;
+  $('.name', li).textContent = name ? `${name}, ${email}` : email;
+  $('.seen', li).textContent = expiresAt > Date.now() ? `Valid until ${formatTime(expiresAt)}` : 'Expired';
+  $('.again', li).addEventListener('click', () =>
+    attempt(users, async () => {
+      await request('POST', `/invitations/${id}`, {});
+      await load();
+    }),
+  );
+  $('.danger', li).addEventListener('click', () => {
+    if (!confirm(`Withdraw the invitation for ${email}? The code then no longer works.`)) return;
+    attempt(users, async () => {
+      await request('DELETE', `/invitations/${id}`);
+      await load();
+    });
+  });
+  return li;
+}
 
 // --- Passkeys ---
 

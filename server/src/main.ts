@@ -4,11 +4,10 @@ import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { SendMail } from './account.ts';
 import { MIN_ADMIN_PASSWORD } from './admin.ts';
 import { createApp } from './app.ts';
 import { logToFile } from './log.ts';
-import { openMail } from './mail.ts';
+import { Mail, parseMailUrl, type MailServer } from './mail.ts';
 import { loadSite } from './site.ts';
 import { Store } from './store.ts';
 
@@ -88,6 +87,24 @@ async function warnAboutFullVaults(store: Store): Promise<void> {
   }
 }
 
+/** Syncing works without email, so a mistake here does not keep the server from starting. */
+function mailServerFromEnv(): MailServer | undefined {
+  const url = env['ANTASYNC_SMTP_URL'];
+  const from = env['ANTASYNC_MAIL_FROM'];
+  if (!url && !from) return undefined;
+  if (!url || !from) {
+    console.error('Email from the environment is off: set both ANTASYNC_SMTP_URL and ANTASYNC_MAIL_FROM, or neither.');
+    return undefined;
+  }
+  try {
+    return parseMailUrl(url, from);
+  } catch (error) {
+    // Without the address itself, because it contains the password.
+    console.error(`Email from the environment is off, ANTASYNC_SMTP_URL cannot be used: ${(error as Error).message}.`);
+    return undefined;
+  }
+}
+
 async function serve(store: Store): Promise<void> {
   const port = numberFromEnv('ANTASYNC_PORT', 8484);
   const host = env['ANTASYNC_HOST'] ?? '127.0.0.1';
@@ -107,20 +124,12 @@ async function serve(store: Store): Promise<void> {
     );
   }
 
-  const mailUrl = env['ANTASYNC_SMTP_URL'];
-  const mailFrom = env['ANTASYNC_MAIL_FROM'];
-  if (Boolean(mailUrl) !== Boolean(mailFrom)) fail('Set both ANTASYNC_SMTP_URL and ANTASYNC_MAIL_FROM, or neither.');
-  let sendMail: SendMail | undefined;
-  try {
-    if (mailUrl && mailFrom) sendMail = await openMail(mailUrl, mailFrom);
-  } catch (error) {
-    // Without the address itself, because it contains the password.
-    fail(`ANTASYNC_SMTP_URL cannot be used: ${(error as Error).message}`);
-  }
+  const mailServer = mailServerFromEnv();
+  const mail = adminPassword || mailServer ? new Mail(store, adminPassword, mailServer) : undefined;
 
-  const show = { homepage: homepage === 'on', admin: adminPassword !== undefined, account: sendMail !== undefined };
+  const show = { homepage: homepage === 'on', admin: adminPassword !== undefined, account: mail !== undefined };
   const site = loadSite(join(dataDir, 'legal'), show);
-  const app = createApp(store, loadSetupToken(), { site, adminPassword, sendMail });
+  const app = createApp(store, loadSetupToken(), { site, adminPassword, mail });
   const server =
     cert && key
       ? createHttpsServer({ cert: readFileSync(cert), key: readFileSync(key), minVersion: 'TLSv1.2' }, app.handler)

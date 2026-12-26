@@ -2,6 +2,7 @@ import { createHmac, randomBytes, randomInt } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { EMAIL, MAX_EMAIL, normalizeEmail } from './email.ts';
 import { bad, checkSameOrigin, HttpError, readJson, sameSecret, sendChunk, sendJson, SessionCookie, VAULT_ID } from './http.ts';
+import type { Mailer } from './mail.ts';
 import type { Store, VaultInfo } from './store.ts';
 
 const MINUTE = 60 * 1000;
@@ -36,8 +37,6 @@ export function clientOf(req: IncomingMessage): string {
   return [...groups, ...Array<string>(rest).fill('0')].slice(0, 4).join(':');
 }
 
-export type SendMail = (to: string, subject: string, text: string) => Promise<void>;
-
 /** Answers the requests below `/v1/account`. `parts` is the rest of the path. */
 export type Account = (req: IncomingMessage, res: ServerResponse, parts: string[], query: URLSearchParams) => Promise<void>;
 
@@ -45,7 +44,7 @@ export type Account = (req: IncomingMessage, res: ServerResponse, parts: string[
  * Lets users see their own vault in the browser. They sign in with the email address that the operator noted down for
  * them, and a code sent to it. Files stay encrypted: only the browser of the user can open them, with the recovery key.
  */
-export function createAccount(store: Store, sendMail: SendMail, changed: (vaultId: string) => void): Account {
+export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: string) => void): Account {
   const cookie = new SessionCookie('antasync-account', '/v1/account');
   let mails: number[] = [];
   let requests: { client: string; time: number }[] = [];
@@ -99,7 +98,7 @@ export function createAccount(store: Store, sendMail: SendMail, changed: (vaultI
     }
     mails.push(now);
     try {
-      await sendMail(
+      await mailer.send(
         email,
         'Your AnTaSync code',
         `Your code to sign in to AnTaSync is ${code.slice(0, 4)} ${code.slice(4)}\n\n` +
@@ -129,6 +128,7 @@ export function createAccount(store: Store, sendMail: SendMail, changed: (vaultI
     if (route === 'POST /code') {
       const email = emailFrom(await readJson(req));
       // The answer is the same for every address and does not wait, so that nobody learns who uses this server.
+      if (!(await mailer.ready())) throw new HttpError(503, 'mail-off');
       countRequest(clientOf(req));
       const request = randomBytes(16).toString('base64url');
       sendCode(request, email).catch((error: unknown) => console.error('Could not send a sign-in code:', (error as Error).message));

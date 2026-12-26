@@ -41,7 +41,8 @@ The server needs a name on the internet or in your own network, and a TLS certif
 It comes with every release. To build it yourself, run `cd server && npm ci && npm run build`. The result is
 `server/dist/antasync-server.cjs`.
 
-Only the first device needs the setup token from the file `setup-token` in the data folder.
+Only the first device needs the setup token from the file `setup-token` in the data folder. People you invite on the admin page
+get a code of their own instead.
 
 | Variable                                | Meaning                                       | Default             |
 | --------------------------------------- | --------------------------------------------- | ------------------- |
@@ -54,7 +55,7 @@ Only the first device needs the setup token from the file `setup-token` in the d
 | `ANTASYNC_HOMEPAGE`                     | `off` hides the homepage                      | `on`                |
 | `ANTASYNC_SETUP_TOKEN`                  | Your own setup token, at least 24 characters  | generated           |
 | `ANTASYNC_ADMIN_PASSWORD`               | Turns on the page for managing users, see below | off               |
-| `ANTASYNC_SMTP_URL`, `ANTASYNC_MAIL_FROM` | Turns on the page for users, see below      | off                 |
+| `ANTASYNC_SMTP_URL`, `ANTASYNC_MAIL_FROM` | Mail server, also on the admin page, see below | off                 |
 | `ANTASYNC_LOG_FILE`                     | Also write the messages of the server here    |                     |
 
 The server also delivers the homepage of the project from [`server/site`](server/site) at `/`, for example at
@@ -83,11 +84,14 @@ Whoever has the setup token can create more than one vault, so keep it to yourse
 **Managing users:** set `ANTASYNC_ADMIN_PASSWORD` to a password of at least 16 characters (letters without accents, digits and
 punctuation, no spaces), restart the server, and open `/admin` on it, for example `https://sync.example.org/admin`. There you
 
-- approve new users. Once the password is set, a new vault cannot sync until you let it in. The app shows its user the
+- invite people by email. Everyone gets a link and a code of their own, which stands in for the setup token, works once, and
+  for 14 days. Whoever uses it is approved at once, with the name, email and storage limit you chose.
+- enter the mail server that sends the invitations, and the codes for the page for users. The server checks the login before it
+  saves the settings, and shows what the mail server says if something is wrong. You can also send a test email.
+- approve new users who used the setup token. Once the password is set, a new vault cannot sync until you let it in. The app shows its user the
   beginning of the vault id, so that you can tell who is who. Vaults that already exist stay approved.
 - lock a user, by taking the approval back. The data stays on the server.
 - note down name, email and anything else, and change the storage limit.
-- send a test email, to see whether the page for users can work, and if not, what the mail server says.
 - delete a user with everything on the server.
 
 Under “Sign-in options” you can protect the page further:
@@ -97,7 +101,8 @@ Under “Sign-in options” you can protect the page further:
 - **One-time codes** from an authenticator app are then needed in addition to the password. After five wrong codes, codes are
   refused for 15 minutes. If you lose the app, sign in with a passkey, or set another password.
 
-Another `ANTASYNC_ADMIN_PASSWORD` ends all sessions, turns the codes off and removes the passkeys. Set them up again afterwards.
+Another `ANTASYNC_ADMIN_PASSWORD` ends all sessions, turns the codes off and removes the passkeys. The settings for email are
+encrypted with the password, so they are lost as well. Set all of this up again afterwards.
 Do this as well if someone else may have been on the page.
 
 Name, email and notes are only for you. The apps do not get them, and unlike the files they are **not encrypted** on the server.
@@ -105,7 +110,8 @@ They are personal data, so mention them in your privacy policy. Without the pass
 are approved at once. Vaults that still wait at that point keep waiting.
 
 **Page for users:** at `/account`, users can sign in to see their storage and devices, look at and download their files, remove
-a device, or delete everything. For this, the server has to send email:
+a device, or delete everything. For this, the server has to send email. Enter the mail server on the admin
+page, or without that page in the environment. What is entered on the page comes first.
 
     ANTASYNC_SMTP_URL=smtps://user:password@mail.example.org
     ANTASYNC_MAIL_FROM=AnTaSync <no-reply@example.org>
@@ -191,7 +197,8 @@ Keep the password, for example in the file `.env` next to it, because every late
 
 ## Connecting devices
 
-1. **First device:** open the app, choose “New”, and enter the address and the setup token. Store the recovery
+1. **First device:** open the app, choose “New”, and enter the address and the setup token. If you were invited, open the link
+   from the email on your phone, or paste it there. Store the recovery
    key it shows in a safe place.
 2. **Every other device:** open “Pair a device” on a connected device and scan the QR code with the phone. On a
    PC, paste the code as text.

@@ -9,7 +9,8 @@ import 'package:path/path.dart' as p;
 const _usage = '''
 AnTaSync: end-to-end encrypted file sync
 
-  antasync create --server URL --folder FOLDER   Create a new vault (asks for the setup token)
+  antasync create --server URL --folder FOLDER   Create a new vault (asks for the setup token
+                                                 or the code of an invitation)
   antasync join --folder FOLDER                  Join a vault (asks for the pairing code)
   antasync recover --server URL --folder FOLDER  Join a vault with the recovery key
   antasync run                                   Keep syncing until Ctrl+C
@@ -186,7 +187,7 @@ Future<void> _setUp(String command, ArgResults args, ConfigStore store) async {
       final vault = await Vault.create(
         store,
         server: url,
-        setupToken: _ask('Setup token of the server'),
+        setupToken: _ask('Setup token of the server, or code of your invitation'),
         deviceName: name,
         folder: folder,
       );

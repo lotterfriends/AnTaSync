@@ -38,6 +38,26 @@ class PairingCode {
   }
 }
 
+/// What the operator of a server sends to someone they invite: a link such as `https://example.org/join/#ABCDE-…`.
+/// The code stands in for the setup token. The page behind the link opens the app with `antasync:` in front of it.
+class Invitation {
+  const Invitation({required this.server, required this.code});
+
+  final Uri server;
+  final String code;
+
+  /// Null if [text] is not such a link.
+  static Invitation? tryParse(String text) {
+    final match = RegExp(r'^\s*(?:antasync:)?(https?://[^\s#?]+)/join/?#([A-Za-z2-7-]+)\s*$').firstMatch(text);
+    if (match == null) return null;
+    try {
+      return Invitation(server: checkServerUrl(match[1]!), code: match[2]!.toUpperCase());
+    } on FormatException {
+      return null;
+    }
+  }
+}
+
 /// The modules of a QR code for [text], row by row. True is dark.
 List<List<bool>> qrModules(String text) {
   final image = QrImage(QrCode(payload: QrPayload.fromString(text), errorCorrectLevel: QrErrorCorrectLevel.low));

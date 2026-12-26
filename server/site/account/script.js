@@ -33,6 +33,7 @@ class Failure extends Error {}
 const MESSAGES = {
   'wrong-code': 'The code is wrong, too old, or was tried too often. Go back to ask for a new one.',
   'too-many-requests': 'You asked for too many codes. Please wait an hour.',
+  'mail-off': 'This server cannot send email at the moment, so nobody can sign in here. Please ask its operator.',
   'not-approved': 'The operator of this server has to approve you first.',
 };
 

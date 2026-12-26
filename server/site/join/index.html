@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your invitation – AnTaSync</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#00696e">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/manage.css">
+<script src="/join/script.js" defer></script>
+</head>
+<body>
+<header>
+  <p class="brand"><img src="/icon.svg" alt="" width="36" height="36">AnTaSync</p>
+</header>
+
+<main>
+<noscript><p>This page needs JavaScript.</p></noscript>
+
+<p id="incomplete" hidden>This link is not complete. Please open the one from your invitation again, or copy all of it.</p>
+
+<div id="invitation" hidden>
+  <h1>You are invited</h1>
+  <p>AnTaSync keeps the files of your devices in sync. They are encrypted before they leave your device, so this server cannot read them.</p>
+  <ol class="steps">
+    <li>
+      <h2>Install the app</h2>
+      <div class="buttons" id="android"><a class="primary" href="https://github.com/lotterfriends/AnTaSync/releases/latest/download/antasync-android.apk">Download for Android</a></div>
+      <p id="desktop"><a href="https://github.com/lotterfriends/AnTaSync/releases/latest/download/antasync-windows-x64-setup.exe">Windows</a>, <a href="https://github.com/lotterfriends/AnTaSync/releases/latest/download/antasync-macos.dmg">macOS</a>, <a href="https://github.com/lotterfriends/AnTaSync/releases/latest/download/antasync-linux-x86_64.AppImage">Linux</a>. <a href="https://github.com/lotterfriends/AnTaSync#connecting-devices">Help with installing</a></p>
+    </li>
+    <li>
+      <h2>Start with your invitation</h2>
+      <div class="buttons" id="open"><a class="primary">Open in the app</a></div>
+      <p id="by-hand">If nothing opens, or on a PC: choose “New” in the app and enter these two.</p>
+      <dl class="facts"><dt>Server address</dt><dd><code id="server"></code></dd><dt>Setup token</dt><dd><code id="code"></code></dd></dl>
+      <button id="copy" type="button">Copy the code</button>
+    </li>
+    <li>
+      <h2>Keep the recovery key</h2>
+      <p>The app shows it once you have started. Without it, nobody can get your files back if you lose your devices, not even the operator of this server.</p>
+    </li>
+  </ol>
+</div>
+</main>
+</body>
+</html>

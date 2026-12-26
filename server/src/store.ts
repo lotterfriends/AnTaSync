@@ -41,6 +41,17 @@ export interface VaultInfo {
 
 export type VaultChanges = Partial<Pick<VaultInfo, 'approved' | 'name' | 'email' | 'note' | 'quota'>>;
 
+/** Somebody who may create a vault with the code they got by email. */
+export interface Invitation {
+  id: string;
+  email: string;
+  name: string;
+  /** As in `Store.setQuota`, for the new vault. */
+  quota: number | null;
+  createdAt: number;
+  expiresAt: number;
+}
+
 export interface StoredPasskey extends Passkey {
   id: string;
   /** Shows that it was added under the current password. See `createAdmin`. */
@@ -95,6 +106,9 @@ const REFERENCE_BYTES = 150;
  * stored and counted. They only end when the versions alone take up a tenth of the limit, or this much in a small vault.
  */
 const MIN_VERSION_ROOM = 16e6;
+
+/** How long the operator still sees an invitation that has expired. */
+const KEEP_INVITATIONS_MS = 30 * 24 * HOUR;
 
 /** Chunks that no version refers to can belong to a running upload for this long, even if the user wants to make room. */
 const UPLOAD_GRACE_MS = 60 * 60 * 1000;
@@ -234,19 +248,88 @@ export class Store {
     approved = true,
   ): Promise<Registration | undefined> {
     return this.#db.transaction(async (tx) => {
-      const created = await tx.run(
-        this.#db.kind === 'mysql'
-          ? 'INSERT IGNORE INTO vaults (id, created_at, approved) VALUES (?, ?, ?)'
-          : 'INSERT INTO vaults (id, created_at, approved) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
-        vaultId,
-        Date.now(),
-        Number(approved),
-      );
-      if (created === 0) return undefined;
-      // The same key again after a deletion: its new chunks must not be taken for leftovers.
-      await tx.run('DELETE FROM deleted_vaults WHERE id = ?', vaultId);
+      if (!(await this.#insertVault(tx, vaultId, approved))) return undefined;
       return this.#addDevice(tx, vaultId, deviceId, encName);
     });
+  }
+
+  /** False if the vault exists already. */
+  async #insertVault(tx: Queries, vaultId: string, approved: boolean): Promise<boolean> {
+    const created = await tx.run(
+      this.#db.kind === 'mysql'
+        ? 'INSERT IGNORE INTO vaults (id, created_at, approved) VALUES (?, ?, ?)'
+        : 'INSERT INTO vaults (id, created_at, approved) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
+      vaultId,
+      Date.now(),
+      Number(approved),
+    );
+    // The same key again after a deletion: its new chunks must not be taken for leftovers.
+    if (created > 0) await tx.run('DELETE FROM deleted_vaults WHERE id = ?', vaultId);
+    return created > 0;
+  }
+
+  /**
+   * Creates a vault with the code of an invitation, which it uses up. The vault is approved, and belongs to the address
+   * the code was sent to. Undefined if the vault exists, null if the code is unknown, used or expired.
+   */
+  createInvitedVault(
+    code: string,
+    vaultId: string,
+    deviceId: string,
+    encName: string,
+  ): Promise<Registration | undefined | null> {
+    return this.#db.transaction(async (tx) => {
+      const [invitation] = await tx.all(
+        `SELECT id, email, name, quota FROM invitations WHERE code_hash = ? AND expires_at > ?${this.#forUpdate}`,
+        digest(code).toString('hex'),
+        Date.now(),
+      );
+      if (!invitation) return null;
+      const created = await this.#insertVault(tx, vaultId, true);
+      if (!created) return undefined;
+      await tx.run('DELETE FROM invitations WHERE id = ?', String(invitation['id']));
+      await tx.run(
+        'UPDATE vaults SET name = ?, email = ?, email_confirmed = ? WHERE id = ?',
+        String(invitation['name']),
+        String(invitation['email']),
+        Date.now(),
+        vaultId,
+      );
+      await this.#setQuota(tx, vaultId, invitation['quota'] === null ? null : Number(invitation['quota']));
+      return this.#addDevice(tx, vaultId, deviceId, encName);
+    });
+  }
+
+  async addInvitation({ id, email, name, quota, createdAt, expiresAt }: Invitation, code: string): Promise<void> {
+    // NULL is written out, because a parameter that is null has no type in PostgreSQL.
+    await this.#db.run(
+      `INSERT INTO invitations (id, code_hash, email, name, created_at, expires_at, quota)
+       VALUES (?, ?, ?, ?, ?, ?, ${quota === null ? 'NULL' : '?'})`,
+      ...[id, digest(code).toString('hex'), email, name, createdAt, expiresAt],
+      ...(quota === null ? [] : [quota]),
+    );
+  }
+
+  /** Another code takes the place of the old one. False if there is no such invitation any more. */
+  async renewInvitation(id: string, code: string, expiresAt: number): Promise<boolean> {
+    const codeHash = digest(code).toString('hex');
+    return (await this.#db.run('UPDATE invitations SET code_hash = ?, expires_at = ? WHERE id = ?', codeHash, expiresAt, id)) > 0;
+  }
+
+  async removeInvitation(id: string): Promise<boolean> {
+    return (await this.#db.run('DELETE FROM invitations WHERE id = ?', id)) > 0;
+  }
+
+  async listInvitations(): Promise<Invitation[]> {
+    const columns = 'id, email, name, quota, created_at, expires_at';
+    return (await this.#db.all(`SELECT ${columns} FROM invitations ORDER BY created_at, id`)).map((row) => ({
+      id: String(row['id']),
+      email: String(row['email']),
+      name: String(row['name']),
+      quota: row['quota'] === null ? null : Number(row['quota']),
+      createdAt: Number(row['created_at']),
+      expiresAt: Number(row['expires_at']),
+    }));
   }
 
   async listVaults(): Promise<string[]> {
@@ -440,6 +523,20 @@ export class Store {
         await tx.run('DELETE FROM info WHERE name = ?', name);
         if (value !== undefined) await tx.run('INSERT INTO info (name, value) VALUES (?, ?)', name, value);
       }
+    });
+  }
+
+  /** Something encrypted, of any length. See seal.ts. */
+  async sealed(name: string): Promise<string | undefined> {
+    const [row] = await this.#db.all('SELECT value FROM sealed WHERE name = ?', name);
+    return row && String(row['value']);
+  }
+
+  /** Undefined removes it. */
+  changeSealed(name: string, value: string | undefined): Promise<void> {
+    return this.#db.transaction(async (tx) => {
+      await tx.run('DELETE FROM sealed WHERE name = ?', name);
+      if (value !== undefined) await tx.run('INSERT INTO sealed (name, value) VALUES (?, ?)', name, value);
     });
   }
 
@@ -995,6 +1092,7 @@ export class Store {
     const now = Date.now();
     await this.#db.run('DELETE FROM invites WHERE expires_at <= ?', now);
     await this.#db.run('DELETE FROM email_codes WHERE sent_at <= ?', now - HOUR);
+    await this.#db.run('DELETE FROM invitations WHERE expires_at <= ?', now - KEEP_INVITATIONS_MS);
     const versions = await this.#db.run('DELETE FROM versions WHERE superseded_at <= ?', now - retentionMs);
 
     let chunks = 0;

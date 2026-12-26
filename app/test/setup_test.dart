@@ -24,4 +24,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('The server address is not valid.'), findsOneWidget);
   });
+
+  testWidgets('the link of an invitation fills in the setup', (tester) async {
+    tester.view.physicalSize = const Size(1200, 2400);
+    addTearDown(tester.view.reset);
+    final controller = AppController(ConfigStore('${Directory.systemTemp.path}/antasync-does-not-exist'));
+    await tester.pumpWidget(AnTaSyncApp(controller: controller));
+    await tester.tap(find.text('New'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText).at(1), 'https://sync.example.org/join/#ABCDE-FGHIJ-KLMNO-PQRST');
+    await tester.pumpAndSettle();
+    expect(find.text('https://sync.example.org'), findsOneWidget);
+    expect(find.text('ABCDE-FGHIJ-KLMNO-PQRST'), findsOneWidget);
+  });
 }
