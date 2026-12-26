@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:webcrypto/webcrypto.dart';
 
+import 'manifest.dart';
+
 /// Plaintext bytes per chunk. Part of the protocol: chunk ids depend on it.
 const chunkSize = 4 * 1024 * 1024;
 
@@ -22,6 +24,8 @@ final _random = Random.secure();
 
 Uint8List randomBytes(int length) =>
     Uint8List.fromList(List.generate(length, (_) => _random.nextInt(256), growable: false));
+
+String encodeHex(List<int> bytes) => bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
 String encodeBase64Url(List<int> bytes) => base64Url.encode(bytes).replaceAll('=', '');
 
@@ -63,7 +67,7 @@ class VaultKeys {
     final id = await sub('vault-id', 16);
     return VaultKeys._(
       masterKey,
-      id.map((b) => b.toRadixString(16).padLeft(2, '0')).join(),
+      encodeHex(id),
       await mac('path-id'),
       await mac('chunk-id'),
       await mac('chunk-key'),
@@ -103,13 +107,26 @@ class VaultKeys {
   Future<String> openMeta(String fileId, int rev, String sealed) async =>
       utf8.decode(await _open(_metaKey, _decode(sealed, 'metadata'), _metaContext(fileId, rev), 'metadata'));
 
-  static final _nameContext = utf8.encode('antasync/v1/device-name');
+  /// Binding the device stops the server from swapping names, so that the wrong device gets locked out.
+  Uint8List _nameContext(String deviceId) => utf8.encode('antasync/v1/device-name\u0000$deviceId');
 
-  Future<String> sealDeviceName(String name) async =>
-      encodeBase64Url(await _seal(_nameKey, utf8.encode(name), _nameContext));
+  Future<String> sealDeviceName(String deviceId, String name) async =>
+      encodeBase64Url(await _seal(_nameKey, utf8.encode(name), _nameContext(deviceId)));
 
-  Future<String> openDeviceName(String sealed) async =>
-      utf8.decode(await _open(_nameKey, _decode(sealed, 'device name'), _nameContext, 'device name'));
+  Future<String> openDeviceName(String deviceId, String sealed) async =>
+      utf8.decode(await _open(_nameKey, _decode(sealed, 'device name'), _nameContext(deviceId), 'device name'));
+
+  /// Opens and checks the metadata of a version, as docs/PROTOCOL.md asks for. Throws a [DecryptionException]
+  /// if they were altered, belong to another file or revision, or are not understood.
+  Future<Manifest> openManifest(String fileId, int rev, String sealed) async {
+    try {
+      final manifest = Manifest.fromJson(await openMeta(fileId, rev, sealed));
+      if (await this.fileId(manifest.path) != fileId) throw DecryptionException('metadata');
+      return manifest;
+    } on FormatException {
+      throw DecryptionException('metadata');
+    }
+  }
 
   /// The master key in a form to write down: base32 with a checksum, in groups of five.
   Future<String> recoveryKey() async {

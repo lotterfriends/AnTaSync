@@ -44,7 +44,7 @@ bool isPlainHttp(Uri server) =>
     !(server.host == 'localhost' || (InternetAddress.tryParse(server.host)?.isLoopback ?? false));
 
 typedef RemoteChange = ({String fileId, int rev, int seq, String meta});
-typedef ChangePage = ({List<RemoteChange> changes, int cursor, bool more, int head});
+typedef ChangePage = ({List<RemoteChange> changes, int cursor, bool more, int head, String? epoch});
 typedef RemoteVersion = ({int rev, String meta, DateTime createdAt});
 typedef RemoteDevice = ({String deviceId, String encName, DateTime createdAt, DateTime lastSeen});
 
@@ -131,14 +131,20 @@ class Api {
     if (health['protocol'] != 1) throw ApiException(200, 'protocol-mismatch');
   }
 
-  Future<({String deviceId, String token})> createVault(String setupToken, String vaultId, String encName) async {
-    final res = await _json('POST', '/vaults', token: setupToken, json: {'vaultId': vaultId, 'encName': encName});
-    return (deviceId: res['deviceId'] as String, token: res['token'] as String);
+  /// Returns the access token of the device, like [join].
+  Future<String> createVault(String setupToken, String vaultId, String deviceId, String encName) async {
+    final res = await _json(
+      'POST',
+      '/vaults',
+      token: setupToken,
+      json: {'vaultId': vaultId, 'deviceId': deviceId, 'encName': encName},
+    );
+    return res['token'] as String;
   }
 
-  Future<({String deviceId, String token})> join(String invite, String vaultId, String encName) async {
-    final res = await _json('POST', '/join', json: {'invite': invite, 'vaultId': vaultId, 'encName': encName});
-    return (deviceId: res['deviceId'] as String, token: res['token'] as String);
+  Future<String> join(String invite, String vaultId, String deviceId, String encName) async {
+    final json = {'invite': invite, 'vaultId': vaultId, 'deviceId': deviceId, 'encName': encName};
+    return (await _json('POST', '/join', json: json))['token'] as String;
   }
 
   Future<({String invite, DateTime expiresAt})> createInvite() async {
@@ -164,11 +170,11 @@ class Api {
 
   Future<void> removeDevice(String deviceId) => _send('DELETE', '/devices/$deviceId');
 
-  /// Files changed after [since]. With [waitSeconds], an empty answer is held back until there is one.
-  Future<ChangePage> changes(int since, {int waitSeconds = 0}) async {
+  /// Files changed after [since]. [epoch] is the one that came with this cursor. With [waitSeconds], an empty answer is held back until there is one.
+  Future<ChangePage> changes(int since, {String? epoch, int waitSeconds = 0}) async {
     final res = await _json(
       'GET',
-      '/changes?since=$since&wait=$waitSeconds',
+      '/changes?since=$since&wait=$waitSeconds${epoch == null ? '' : '&epoch=$epoch'}',
       timeout: Duration(seconds: 120 + waitSeconds),
     );
     return (
@@ -179,7 +185,14 @@ class Api {
       cursor: res['cursor'] as int,
       more: res['more'] as bool,
       head: res['head'] as int,
+      epoch: res['epoch'] as String?,
     );
+  }
+
+  /// The current version of a file.
+  Future<RemoteChange> file(String fileId) async {
+    final res = await _json('GET', '/files/$fileId');
+    return (fileId: fileId, rev: res['rev'] as int, seq: res['seq'] as int, meta: res['meta'] as String);
   }
 
   Future<void> commit(String fileId, {required int baseRev, required String meta, required List<String> chunks}) =>

@@ -28,7 +28,14 @@ class FileOperationException implements Exception {
   String toString() => 'FileOperationException: ${reason.name}';
 }
 
-enum FileOperationError { invalidName, exists, intoItself }
+enum FileOperationError {
+  invalidName,
+  exists,
+  intoItself,
+
+  /// The folder to sync contains the settings of AnTaSync, or the other way round.
+  containsSettings,
+}
 
 /// Shows and changes the synced folder for a user interface. Changes are plain changes to local
 /// files: the sync picks them up like those of any other program.

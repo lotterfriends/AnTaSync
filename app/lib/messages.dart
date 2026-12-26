@@ -17,6 +17,8 @@ String describeError(Object error) => switch (error) {
     FileOperationError.invalidName => 'This name cannot be used.',
     FileOperationError.exists => 'There is already something with this name.',
     FileOperationError.intoItself => 'One of these folders is inside the other.',
+    FileOperationError.containsSettings =>
+      'This folder contains the settings of AnTaSync with the key, or lies in them. Please choose another one.',
   },
   FolderMissingException() => 'The folder is not there.',
   FileSystemException(:final path) => 'No access to ${path ?? 'the file'}.',
@@ -48,11 +50,11 @@ String statusTitle(SyncStatus status) => switch (status.phase) {
 };
 
 String describeIssue(SyncIssue issue) => switch (issue.kind) {
-  IssueKind.unreadable => 'Folder cannot be read',
+  IssueKind.unreadable => 'Cannot be read',
   IssueKind.badName => 'Name is not supported',
   IssueKind.caseCollision => 'Another file differs only in upper and lower case',
   IssueKind.fileError => issue.detail,
-  IssueKind.damaged => 'Damaged or altered on the server',
+  IssueKind.damaged => 'Damaged or altered on the server, or from a newer version of the app',
 };
 
 String formatTime(DateTime time) {

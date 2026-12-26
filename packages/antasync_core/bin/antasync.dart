@@ -57,6 +57,15 @@ Future<void> main(List<String> arguments) async {
     _fail('Invalid input: ${e.message}');
   } on OfflineException catch (e) {
     _fail('The server cannot be reached (${e.cause}).');
+  } on FileOperationException catch (e) {
+    _fail(switch (e.reason) {
+      FileOperationError.containsSettings =>
+        'This folder contains the settings of AnTaSync with the key, or lies in them. Choose another one, for '
+            'example a folder below your home folder.',
+      FileOperationError.exists => 'The new folder is not empty.',
+      FileOperationError.intoItself => 'One of these folders is inside the other.',
+      FileOperationError.invalidName => 'This name cannot be used.',
+    });
   } on Exception catch (e) {
     final status = statusForError(e, null);
     _fail(status == null ? '$e' : _describe(status));
@@ -93,7 +102,9 @@ Future<void> _run(ArgResults args) async {
       }
     case 'remove':
       await vault.removeDevice(_argument(rest, 0, 'device ID'));
-      stdout.writeln('The device no longer has access. It keeps the files it already has.');
+      stdout.writeln(
+        'The device no longer has access. It keeps the files it already has. Open pairing codes are no longer valid.',
+      );
     case 'history':
       for (final v in await vault.history(_argument(rest, 0, 'path'))) {
         final what = v.manifest.deleted ? 'deleted' : '${v.manifest.size} bytes';
@@ -237,11 +248,11 @@ Future<void> _loop(Vault vault, ConfigStore store) async {
 
 void _printIssue(SyncIssue issue) {
   final what = switch (issue.kind) {
-    IssueKind.unreadable => 'Folder cannot be read',
+    IssueKind.unreadable => 'Cannot be read',
     IssueKind.badName => 'Name is not supported',
     IssueKind.caseCollision => 'Name differs only in upper and lower case',
     IssueKind.fileError => 'Error (${issue.detail})',
-    IssueKind.damaged => 'Data on the server is damaged or was altered',
+    IssueKind.damaged => 'Damaged or altered on the server, or from a newer version of AnTaSync',
   };
   stderr.writeln('$what: ${issue.path.isEmpty ? p.current : issue.path}');
 }
