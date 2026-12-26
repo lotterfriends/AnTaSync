@@ -7,6 +7,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import 'controller.dart';
 import 'folder_picker.dart';
+import 'links.dart';
 import 'messages.dart';
 import 'recovery_page.dart';
 
@@ -14,9 +15,12 @@ enum _Way { join, create, recover }
 
 /// Connects this device to a new or an existing vault.
 class SetupPage extends StatefulWidget {
-  const SetupPage({super.key, required this.controller});
+  const SetupPage({super.key, required this.controller, this.links});
 
   final AppController controller;
+
+  /// Links that open the app, which can be invitations.
+  final AppLinks? links;
 
   @override
   State<SetupPage> createState() => _SetupPageState();
@@ -35,7 +39,35 @@ class _SetupPageState extends State<SetupPage> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    // Someone may paste the whole link of an invitation in either field.
+    _server.addListener(() => _takeInvitation(_server.text));
+    _token.addListener(() => _takeInvitation(_token.text));
+    widget.links?.addListener(_openLink);
+    _openLink();
+  }
+
+  void _openLink() {
+    if (_busy) return;
+    final link = widget.links?.take();
+    if (link != null) _takeInvitation(link);
+  }
+
+  void _takeInvitation(String text) {
+    final invitation = Invitation.tryParse(text);
+    if (invitation == null) return;
+    _server.text = '${invitation.server}';
+    _token.text = invitation.code;
+    setState(() {
+      _way = _Way.create;
+      _error = null;
+    });
+  }
+
+  @override
   void dispose() {
+    widget.links?.removeListener(_openLink);
     for (final c in [_code, _server, _token, _recoveryKey, _invite, _name]) {
       c.dispose();
     }
@@ -123,7 +155,16 @@ class _SetupPageState extends State<SetupPage> {
       }
       await widget.controller.adopt(vault);
     } on Object catch (e) {
-      if (mounted) setState(() => _error = e is FormatException ? e.message : describeError(e));
+      if (mounted) {
+        setState(
+          () => _error = switch (e) {
+            FormatException() => e.message,
+            AuthException() when _way == _Way.create =>
+              'The setup token is wrong. The code of an invitation works only once, and for 14 days.',
+            _ => describeError(e),
+          },
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -162,7 +203,7 @@ class _SetupPageState extends State<SetupPage> {
           Text(switch (_way) {
             _Way.join => 'Open AnTaSync on a device that already syncs and choose “Pair a device” there.',
             _Way.create =>
-              'For the first device. The key is created here and never leaves your devices. The server cannot '
+              'For your first device, with an invitation or the setup token of the server. The key is created here and never leaves your devices. The server cannot '
                   'read your files.',
             _Way.recover => 'For when no connected device is left, but you have the recovery key.',
           }, style: theme.textTheme.bodyMedium),
@@ -184,8 +225,9 @@ class _SetupPageState extends State<SetupPage> {
               const SizedBox(height: 16),
               _field(
                 _token,
-                'Setup token',
-                help: 'On the server, in the file setup-token in the data folder.',
+                'Setup token, or code of your invitation',
+                help: 'You can also paste the link of the invitation. The setup token is on the server, in the file '
+                    'setup-token in the data folder.',
                 secret: true,
               ),
             ],

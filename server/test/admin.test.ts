@@ -7,9 +7,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { createApp } from '../src/app.ts';
+import { Mail } from '../src/mail.ts';
 import { otpCode, otpStep } from '../src/otp.ts';
 import { loadSite } from '../src/site.ts';
 import { Store } from '../src/store.ts';
+import { startMailSink, type MailSink } from './smtp.ts';
 
 const SETUP = 'setup-token-for-the-tests';
 const PASSWORD = 'password-for-the-tests';
@@ -20,18 +22,15 @@ let store: Store;
 let server: Server;
 let base: string;
 let cookie: string;
-let mailError: string | undefined;
-const mails: string[] = [];
-const sendMail = async (to: string): Promise<void> => {
-  if (mailError) throw new Error(mailError);
-  mails.push(to);
-};
+let sink: MailSink;
 
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'antasync-admin-'));
   // Always SQLite: the other tests may be using the database server. They cover the queries there.
   store = await Store.open(dir, undefined, 1000);
-  server = createServer(createApp(store, SETUP, { site: loadSite(dir, { homepage: false, admin: true, account: false }), adminPassword: PASSWORD, sendMail }).handler);
+  sink = await startMailSink();
+  const mail = new Mail(store);
+  server = createServer(createApp(store, SETUP, { site: loadSite(dir, { homepage: false, admin: true, account: true }), adminPassword: PASSWORD, mail }).handler);
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const res = await signIn(PASSWORD);
@@ -42,6 +41,7 @@ before(async () => {
 after(async () => {
   server.closeAllConnections();
   server.close();
+  sink.stop();
   await store.close();
   rmSync(dir, { recursive: true });
 });
@@ -282,15 +282,113 @@ test('codes are those of RFC 6238', () => {
   assert.equal(otpCode(secret, otpStep(20000000000_000)), '353130');
 });
 
-test('a test email shows what the mail server says', async () => {
-  assert.equal((await fetch(`${base}/v1/admin/mail`, { method: 'POST', body: '{"email":"a@example.org"}' })).status, 401);
-  assert.equal((await admin('POST', '/mail', { email: 'nobody' })).status, 400);
-  assert.equal((await admin('POST', '/mail', { email: 'a@example.org' })).status, 204);
-  assert.deepEqual(mails, ['a@example.org']);
-  mailError = 'Invalid login: 535 5.7.8 Error: authentication failed';
-  const res = await admin('POST', '/mail', { email: 'a@example.org' });
-  mailError = undefined;
-  assert.equal(res.status, 502);
-  assert.deepEqual(await res.json(), { error: 'mail-failed', detail: 'Invalid login: 535 5.7.8 Error: authentication failed' });
-  assert.equal(((await (await admin('GET', '/vaults')).json()) as { mail: boolean }).mail, true);
+interface Invited {
+  id: string;
+  email: string;
+  name: string;
+  quota: number | null;
+  createdAt: number;
+  expiresAt: number;
+}
+
+const overview = async () =>
+  (await (await admin('GET', '/vaults')).json()) as { mail: boolean; invitations: Invited[]; vaults: { vaultId: string }[] };
+const mailState = async () => (await (await admin('GET', '/mail')).json()) as Record<string, unknown>;
+const mailServer = () => ({
+  host: '127.0.0.1', port: sink.port, security: 'starttls', user: 'mail@example.org', from: 'AnTaSync <mail@example.org>',
+});
+
+test('the mail server is set up on the page', async () => {
+  for (const [method, path] of [['GET', '/mail'], ['PUT', '/mail'], ['DELETE', '/mail'], ['POST', '/mail/test'], ['POST', '/invitations']] as const) {
+    assert.equal((await fetch(`${base}/v1/admin${path}`, { method, ...(method !== 'GET' && { body: '{}' }) })).status, 401);
+  }
+  assert.deepEqual(await mailState(), { source: null });
+  assert.equal((await overview()).mail, false);
+  assert.equal(await errorOf(await admin('POST', '/mail/test', { email: 'a@example.org' })), 'mail-off');
+  const asked = await fetch(`${base}/v1/account/code`, { method: 'POST', body: '{"email":"a@example.org"}' });
+  assert.deepEqual([asked.status, await errorOf(asked)], [503, 'mail-off']);
+
+  for (const wrong of [{ host: 'smtps://x' }, { port: 0 }, { port: '465' }, { security: 'none' }, { from: 'nobody' }, { from: 'A <a@b.c> x' }, { user: 'a\nb' }]) {
+    assert.equal((await admin('PUT', '/mail', { ...mailServer(), password: 'x', ...wrong })).status, 400, JSON.stringify(wrong));
+  }
+  // Settings that do not work are not kept, and the page shows what the mail server says.
+  sink.refusal = '5.7.8 authentication failed';
+  const refused = await admin('PUT', '/mail', { ...mailServer(), password: 'wrong' });
+  sink.refusal = undefined;
+  assert.equal(refused.status, 502);
+  assert.match(((await refused.json()) as { detail: string }).detail, /5\.7\.8 authentication failed/);
+  assert.equal((await mailState())['source'], null);
+
+  assert.equal((await admin('PUT', '/mail', { ...mailServer(), password: 'a#b/ü' })).status, 204);
+  assert.deepEqual(await mailState(), { source: 'page', ...mailServer() });
+  assert.deepEqual(sink.login, ['mail@example.org', 'a#b/ü']);
+  // The password stays if none is given, but does not go to another server.
+  assert.equal((await admin('PUT', '/mail', { ...mailServer(), from: 'mail@example.org' })).status, 204);
+  assert.deepEqual(sink.login, ['mail@example.org', 'a#b/ü']);
+  const other = await startMailSink();
+  await admin('PUT', '/mail', { ...mailServer(), port: other.port });
+  other.stop();
+  assert.ok(!other.login.includes('a#b/ü'));
+
+  await admin('PUT', '/mail', { ...mailServer(), password: 'a#b/ü' });
+  assert.equal((await admin('POST', '/mail/test', { email: 'a@example.org' })).status, 204);
+  assert.equal(sink.messages.at(-1)?.to, 'a@example.org');
+});
+
+test('an invitation lets one person in', async () => {
+  const origin = 'https://sync.example.org';
+  const invite = (body: object, headers = { origin }): Promise<Response> => admin('POST', '/invitations', body, headers);
+  const create = (code: string, vaultId = hex()): Promise<Response> =>
+    device('POST', '/vaults', code, { vaultId, deviceId: hex(), encName: 'eA' });
+  const sentCode = (): string => {
+    const { text } = sink.messages.at(-1)!;
+    const code = /^Your code is (\S+)$/m.exec(text)![1]!;
+    assert.ok(text.includes(`${origin}/join/#${code}\n`), text);
+    return code;
+  };
+
+  const erika = { email: 'Erika@example.org', name: 'Erika', quota: 5000 };
+  assert.equal((await invite(erika)).status, 204);
+  const first = sentCode();
+  assert.match(sink.messages.at(-1)!.text, /Hello Erika,/);
+  assert.equal(await errorOf(await invite({ ...erika, email: 'erika@EXAMPLE.org' })), 'already-invited');
+  assert.equal((await invite({ ...erika, email: 'x' })).status, 400);
+  assert.equal((await admin('POST', '/invitations', { ...erika, email: 'b@example.org' })).status, 400, 'no origin');
+  const { invitations } = await overview();
+  assert.equal(invitations.length, 1);
+  const { id, createdAt, expiresAt, ...rest } = invitations[0]!;
+  assert.deepEqual(rest, erika);
+  assert.equal(expiresAt - createdAt, 14 * 24 * 60 * 60 * 1000);
+
+  // Sending again fails: the first code still works. Then it succeeds: only the new one does.
+  sink.refusal = 'no';
+  assert.equal((await admin('POST', `/invitations/${id}`, {}, { origin })).status, 502);
+  assert.equal((await invite({ ...erika, email: 'c@example.org' })).status, 502);
+  sink.refusal = undefined;
+  assert.equal((await overview()).invitations.length, 1, 'one that could not be sent is not kept');
+  assert.equal((await admin('POST', `/invitations/${id}`, {}, { origin })).status, 204);
+  const code = sentCode();
+  assert.notEqual(code, first);
+  assert.equal((await create(first)).status, 401);
+
+  // An attempt that fails for another reason does not use up the code.
+  const existing = await newVault();
+  assert.equal((await create(code, existing.vaultId)).status, 409);
+  const vaultId = hex();
+  const results = await Promise.all([create(code.toLowerCase().replaceAll('-', ''), vaultId), create(code), create(code)]);
+  assert.deepEqual(results.map(({ status }) => status).sort(), [201, 401, 401]);
+  const [vault] = (await store.describeVaults()).filter(({ email }) => email === erika.email);
+  assert.deepEqual([vault?.approved, vault?.name, vault?.quota], [true, 'Erika', 5000]);
+  assert.ok(vault?.emailConfirmed);
+  assert.deepEqual((await overview()).invitations, []);
+  const { token } = (await results.find(({ status }) => status === 201)!.json()) as { token: string };
+  assert.equal((await device('GET', '/changes', token)).status, 200);
+
+  await invite({ email: 'd@example.org', name: '', quota: null });
+  const withdrawn = sentCode();
+  const [open] = (await overview()).invitations;
+  assert.equal((await admin('DELETE', `/invitations/${open!.id}`)).status, 204);
+  assert.equal((await create(withdrawn)).status, 401);
+  assert.equal((await admin('DELETE', `/invitations/${open!.id}`)).status, 404);
+  assert.equal((await admin('POST', `/invitations/${open!.id}`, {}, { origin })).status, 404);
 });

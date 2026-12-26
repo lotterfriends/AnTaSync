@@ -17,8 +17,11 @@ files nor to change them unnoticed.
 ## What the server still sees
 
 - The number of files, their approximate sizes, the times of changes, and IP addresses.
-- If the operator uses the admin page: the name, email and notes they wrote down for a vault. These are not encrypted. They are
-  deleted together with the vault.
+- If the operator uses the admin page: the name, email and notes they wrote down for a vault. These are not encrypted, and are
+  deleted together with the vault. The name and email of someone who was invited stay until they start, the invitation is
+  withdrawn, or 30 days after it has expired.
+- The mail server entered on the admin page, with its password. It is not encrypted, so a copy of the database or a backup
+  reveals it.
 - Whether two files of the same vault contain equal chunks. This does not work across vaults.
 
 ## What the server can do

@@ -49,7 +49,8 @@ const isShared = (path: string): boolean => path === '/icon.svg' || path === '/m
 export function loadSite(legalDir: string, show = { homepage: true, admin: false, account: false }): Site {
   const contents = new Map<string, Buffer>();
   for (const [path, base64] of Object.entries(readSiteFiles())) {
-    const shown = path.startsWith('/admin/')
+    // People who were invited come to /join/.
+    const shown = path.startsWith('/admin/') || path.startsWith('/join/')
       ? show.admin
       : path.startsWith('/account/')
         ? show.account

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:antasync/background.dart';
 import 'package:antasync/controller.dart';
+import 'package:antasync/links.dart';
 import 'package:antasync/main.dart';
 import 'package:antasync_core/antasync_core.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -94,12 +95,25 @@ void main() {
 
     final controller = AppController(await openConfigStore());
     await tester.runAsync(controller.init);
-    await tester.pumpWidget(AnTaSyncApp(controller: controller));
+    final links = AppLinks();
+    await tester.runAsync(links.init);
+    await tester.pumpWidget(AnTaSyncApp(controller: controller, links: links));
     await tester.runAsync(() => _eventually('sync in the app', () async => controller.status.phase == SyncPhase.idle));
     await tester.pump();
     expect(find.text('Everything is up to date'), findsOneWidget);
     await tester.runAsync(() => controller.leave());
     await tester.pump();
     expect(find.text('Set up AnTaSync'), findsOneWidget);
+
+    final wish = File('/storage/emulated/0/AnTaSyncLink');
+    addTearDown(() => wish.existsSync() ? wish.deleteSync() : null);
+    await tester.runAsync(() async {
+      wish.createSync();
+      await _eventually('the link of an invitation', () async {
+        await tester.pump();
+        return find.text('ABCDE-FGHIJ-KLMNO-PQRST').evaluate().isNotEmpty;
+      });
+    });
+    expect(find.text('https://sync.example.org'), findsOneWidget);
   }, timeout: const Timeout(Duration(minutes: 8)));
 }

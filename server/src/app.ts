@@ -1,7 +1,9 @@
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
-import { createAccount, type SendMail } from './account.ts';
+import { createAccount } from './account.ts';
 import { createAdmin } from './admin.ts';
 import { bad, bearer, HttpError, ID, readBody, readJson, sameSecret, sendChunk, sendJson, VAULT_ID } from './http.ts';
+import { cleanCode } from './invitation.ts';
+import { Mail } from './mail.ts';
 import type { Site } from './site.ts';
 import { DeviceExistsError, QuotaError, type ChangePage, type Device, type Store } from './store.ts';
 
@@ -45,11 +47,11 @@ export interface AppOptions {
   site?: Site | undefined;
   /** With it, the server can be managed in the browser, and new vaults have to be approved there. */
   adminPassword?: string | undefined;
-  /** With it, users can sign in with their email address. */
-  sendMail?: SendMail | undefined;
+  /** With it, users can sign in with their email address, as soon as a mail server is set up. */
+  mail?: Mail | undefined;
 }
 
-export function createApp(store: Store, setupToken: string, { site, adminPassword, sendMail }: AppOptions = {}): App {
+export function createApp(store: Store, setupToken: string, { site, adminPassword, mail }: AppOptions = {}): App {
   const waiters = new Map<string, Set<() => void>>();
 
   const notify = (vaultId: string): void => {
@@ -74,8 +76,8 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
     return { changed: promise, stop };
   }
 
-  const admin = adminPassword === undefined ? undefined : createAdmin(store, adminPassword, notify, sendMail);
-  const account = sendMail && createAccount(store, sendMail, notify);
+  const admin = adminPassword === undefined ? undefined : createAdmin(store, adminPassword, notify, mail ?? new Mail(store));
+  const account = mail && createAccount(store, mail, notify);
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const target = req.url ?? '/';
@@ -92,14 +94,20 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
     if (route === 'GET /v1/health') return sendJson(res, 200, { name: 'antasync', protocol: PROTOCOL_VERSION });
 
     if (route === 'POST /v1/vaults') {
-      if (!sameSecret(bearer(req), setupToken)) throw new HttpError(401, 'unauthorized');
+      const token = bearer(req);
+      const isSetupToken = sameSecret(token, setupToken);
+      // Instead of the setup token, someone who was invited has a code of their own.
+      const code = isSetupToken ? undefined : cleanCode(token);
+      if (!isSetupToken && code === undefined) throw new HttpError(401, 'unauthorized');
       const body = await readJson(req);
-      const created = await store.createVault(
-        text(body, 'vaultId', VAULT_ID),
-        text(body, 'deviceId', DEVICE_ID),
-        text(body, 'encName', BASE64URL),
-        !admin,
-      );
+      const vaultId = text(body, 'vaultId', VAULT_ID);
+      const deviceId = text(body, 'deviceId', DEVICE_ID);
+      const encName = text(body, 'encName', BASE64URL);
+      const created =
+        code === undefined
+          ? await store.createVault(vaultId, deviceId, encName, !admin)
+          : await store.createInvitedVault(code, vaultId, deviceId, encName);
+      if (created === null) throw new HttpError(401, 'unauthorized');
       if (!created) throw new HttpError(409, 'vault-exists');
       return sendJson(res, 201, created);
     }
