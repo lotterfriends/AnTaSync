@@ -492,10 +492,10 @@ test('settings and passkeys of the operator', async () => {
   await store.changeSettings({ 'test-a': undefined });
 
   const passkey = { credentialId: randomBytes(1000).toString('base64url'), publicKey: randomBytes(91), origin: 'https://example.org' };
-  assert.equal(await store.addPasskey(passkey, 'Zoë 🔑'), true);
-  assert.equal(await store.addPasskey(passkey, 'again'), false);
+  assert.equal(await store.addPasskey(passkey, 'Zoë 🔑', 'mac'), true);
+  assert.equal(await store.addPasskey(passkey, 'again', 'mac'), false);
   const added = (await store.listPasskeys()).find((p) => p.credentialId === passkey.credentialId)!;
-  assert.deepEqual([added.name, added.publicKey, added.origin, added.lastUsed], ['Zoë 🔑', passkey.publicKey, passkey.origin, null]);
+  assert.deepEqual([added.name, added.publicKey, added.origin, added.mac, added.lastUsed], ['Zoë 🔑', passkey.publicKey, passkey.origin, 'mac', null]);
   assert.equal(await store.markPasskeyUsed(added.id), true);
   assert.equal(await store.removePasskey(added.id), true);
   assert.equal(await store.removePasskey(added.id), false);
