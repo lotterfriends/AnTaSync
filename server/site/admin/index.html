@@ -32,15 +32,27 @@
   <div class="title">
     <h1>Users</h1>
     <p id="summary"></p>
+    <button id="invite-user" class="primary" type="button">Invite someone</button>
   </div>
   <p class="error" role="alert"></p>
   <table>
     <thead><tr><th scope="col">User</th><th scope="col">Storage</th><th scope="col">Devices</th><th scope="col"><span class="unseen">Actions</span></th></tr></thead>
     <tbody></tbody>
   </table>
-  <p id="empty" hidden>Nobody uses this server yet. A user shows up here after creating a vault with the setup token.</p>
+  <p id="empty" hidden>Nobody uses this server yet. Invite someone, or create a vault in the app with the setup token.</p>
+  <section id="invited" hidden>
+    <h2>Invitations</h2>
+    <ul class="list"></ul>
+  </section>
 </section>
 </main>
+
+<template id="invitation-row">
+  <li>
+    <div><p class="name"></p><p class="seen"></p></div>
+    <div class="buttons"><button class="again" type="button">Send again</button><button class="danger" type="button">Withdraw</button></div>
+  </li>
+</template>
 
 <template id="passkey-row">
   <li><p class="name"></p><p class="seen"></p><button class="danger" type="button">Remove</button></li>
@@ -76,7 +88,7 @@
           <option value="none">Unlimited</option>
         </select>
       </label>
-      <label id="gigabytes">Limit in GB <input type="number" name="gigabytes" min="0.001" max="1000000" step="any" required></label>
+      <label class="gigabytes">Limit in GB <input type="number" name="gigabytes" min="0.001" max="1000000" step="any" required></label>
     </div>
     <label class="check"><input type="checkbox" name="approved"> Approved, may use the server</label>
     <p class="error" role="alert"></p>
@@ -85,6 +97,27 @@
       <button type="button" name="cancel">Cancel</button>
       <button class="primary">Save</button>
     </div>
+  </form>
+</dialog>
+
+<dialog id="invite" aria-labelledby="invite-title">
+  <form class="fields">
+    <h2 id="invite-title">Invite someone</h2>
+    <p>They get an email with a link and a code of their own. With it, they can start in the app without the setup token and without your approval. The code works once, for 14 days.</p>
+    <label>Email <input type="email" name="email" maxlength="254" autocomplete="off" required></label>
+    <label>Name <input type="text" name="name" maxlength="200" autocomplete="off"></label>
+    <div class="pair">
+      <label>Storage
+        <select name="limit">
+          <option value="default"></option>
+          <option value="own">Own limit</option>
+          <option value="none">Unlimited</option>
+        </select>
+      </label>
+      <label class="gigabytes">Limit in GB <input type="number" name="gigabytes" min="0.001" max="1000000" step="any" required></label>
+    </div>
+    <p class="error" role="alert"></p>
+    <div class="buttons"><button type="button" name="cancel">Cancel</button><button class="primary">Send invitation</button></div>
   </form>
 </dialog>
 
@@ -102,15 +135,38 @@
 </dialog>
 
 <dialog id="mail" aria-labelledby="mail-title">
-  <form class="fields">
+  <div class="fields">
     <h2 id="mail-title">Email</h2>
-    <p id="mail-off">Off, so users cannot sign in on their page. To turn it on, set ANTASYNC_SMTP_URL and ANTASYNC_MAIL_FROM and restart the server.</p>
-    <p id="mail-on">Users get a code by email when they sign in at <a class="account-page" target="_blank"></a>. Here you can check that the server can send email.</p>
-    <label>Send a test to <input type="email" name="email" maxlength="254" autocomplete="email" required></label>
-    <p class="error" role="alert"></p>
-    <p class="sent" role="status"></p>
-    <div class="buttons"><button type="button" name="close">Close</button><button class="primary" name="send">Send test</button></div>
-  </form>
+    <p>The server needs a mailbox to send invitations, and codes to users who sign in at <a class="account-page" target="_blank"></a>.</p>
+    <p id="mail-state"></p>
+    <form id="mail-server" class="fields">
+      <label>Mail server <input type="text" name="host" maxlength="253" placeholder="mail.example.org" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+      <div class="pair">
+        <label>Encryption
+          <select name="security">
+            <option value="tls">TLS</option>
+            <option value="starttls">STARTTLS</option>
+          </select>
+        </label>
+        <label>Port <input type="number" name="port" min="1" max="65535" required></label>
+      </div>
+      <label>User <input type="text" name="user" maxlength="500" placeholder="mail@example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+      <label>Password <input type="password" name="password" maxlength="1000" autocomplete="new-password"></label>
+      <label>Sender <input type="text" name="from" maxlength="500" placeholder="AnTaSync &lt;mail@example.org&gt;" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+      <p class="error" role="alert"></p>
+      <p class="sent" role="status"></p>
+      <div class="buttons"><button type="button" name="reset" class="danger">Remove settings</button><button class="primary">Check and save</button></div>
+    </form>
+    <form id="mail-test" class="fields">
+      <div class="inline">
+        <label>Send a test to <input type="email" name="email" maxlength="254" autocomplete="email" required></label>
+        <button>Send test</button>
+      </div>
+      <p class="error" role="alert"></p>
+      <p class="sent" role="status"></p>
+    </form>
+    <div class="buttons"><button id="close-mail" type="button">Close</button></div>
+  </div>
 </dialog>
 
 <dialog id="security" aria-labelledby="security-title">

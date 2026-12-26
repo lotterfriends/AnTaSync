@@ -21,6 +21,21 @@ void main() {
     expect(await keys.openMeta(v['fileId'] as String, meta['rev'] as int, meta['sealed'] as String), meta['json']);
   });
 
+  test('an invitation is recognized by its link', () {
+    for (final text in [
+      'https://example.org/join/#ABCDE-FGHIJ-KLMNO-PQRST',
+      ' antasync:https://example.org/join/#abcde-fghij-klmno-pqrst\n',
+    ]) {
+      final invitation = Invitation.tryParse(text)!;
+      expect('${invitation.server}', 'https://example.org');
+      expect(invitation.code, 'ABCDE-FGHIJ-KLMNO-PQRST');
+    }
+    expect('${Invitation.tryParse('http://10.0.0.2:8484/join/#ABCDE')!.server}', 'http://10.0.0.2:8484');
+    for (final text in ['', 'ABCDE-FGHIJ-KLMNO-PQRST', 'https://example.org/join/', 'https://a:b@example.org/join/#ABCDE', 'antasync1:abc']) {
+      expect(Invitation.tryParse(text), isNull, reason: text);
+    }
+  });
+
   test('chunk ids cover chunks of any length', () async {
     final v = jsonDecode(File('../../docs/test-vectors.json').readAsStringSync()) as Map<String, dynamic>;
     final keys = await VaultKeys.derive(decodeBase64Url(v['masterKey'] as String));

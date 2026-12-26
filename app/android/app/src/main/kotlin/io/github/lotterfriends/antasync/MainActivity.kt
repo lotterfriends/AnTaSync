@@ -1,5 +1,6 @@
 package io.github.lotterfriends.antasync
 
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -8,6 +9,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var links: MethodChannel? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "antasync/style").setMethodCallHandler { call, result ->
@@ -20,6 +23,28 @@ class MainActivity : FlutterActivity() {
                 result.success(emptyMap<String, Any>())
             }
         }
+        links = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "antasync/links").apply {
+            setMethodCallHandler { call, result ->
+                if (call.method == "take") result.success(takeLink(intent)) else result.notImplemented()
+            }
+        }
+    }
+
+    /** Hands the link that opened the app over, once. Flutter must not take it for a page of the app. */
+    private fun takeLink(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_VIEW) return null
+        // After a restart from the list of recent apps, Android delivers the old link again.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+        val link = intent.dataString
+        intent.data = null
+        return link
+    }
+
+    override fun shouldHandleDeeplinking() = false
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeLink(intent)?.let { links?.invokeMethod("open", it) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

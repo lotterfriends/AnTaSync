@@ -4,6 +4,7 @@ import 'background.dart';
 import 'controller.dart';
 import 'desktop.dart';
 import 'home_page.dart';
+import 'links.dart';
 import 'setup_page.dart';
 import 'system_style.dart';
 
@@ -13,13 +14,16 @@ Future<void> main() async {
   final controller = AppController(await openConfigStore());
   await controller.init();
   if (isDesktop) await TrayIcon(controller).show();
-  runApp(AnTaSyncApp(controller: controller));
+  final links = AppLinks();
+  await links.init();
+  runApp(AnTaSyncApp(controller: controller, links: links));
 }
 
 class AnTaSyncApp extends StatefulWidget {
-  const AnTaSyncApp({super.key, required this.controller});
+  const AnTaSyncApp({super.key, required this.controller, this.links});
 
   final AppController controller;
+  final AppLinks? links;
 
   @override
   State<AnTaSyncApp> createState() => _AnTaSyncAppState();
@@ -43,7 +47,7 @@ class _AnTaSyncAppState extends State<AnTaSyncApp> {
       darkTheme: _style.dark,
       themeMode: widget.controller.themeMode,
       home: widget.controller.vault == null
-          ? SetupPage(controller: widget.controller)
+          ? SetupPage(controller: widget.controller, links: widget.links)
           : HomePage(controller: widget.controller),
     ),
   );

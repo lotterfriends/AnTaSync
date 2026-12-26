@@ -1,7 +1,7 @@
 import type { Database } from './database.ts';
 
 /** Raise it with every change of the tables, and add the step from the version before to `createSchema`. */
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 const DIALECTS = {
   sqlite: { id: 'TEXT', hash: 'BLOB', int: 'INTEGER', text: 'TEXT', words: 'TEXT', table: 'STRICT', keyed: 'STRICT, WITHOUT ROWID' },
@@ -94,6 +94,13 @@ export async function createSchema(db: Database): Promise<void> {
   await db.run(`CREATE TABLE IF NOT EXISTS email_codes (
     id ${id} PRIMARY KEY, email_hash ${id} NOT NULL, code_hash ${id} NOT NULL, tries ${int} NOT NULL, sent_at ${int} NOT NULL
   ) ${table}`);
+  // Version 5: people the operator invited, who have not created their vault yet.
+  await db.run(`CREATE TABLE IF NOT EXISTS invitations (
+    id ${id} PRIMARY KEY, code_hash ${id} NOT NULL UNIQUE, email ${words} NOT NULL, name ${words} NOT NULL, quota ${int},
+    created_at ${int} NOT NULL, expires_at ${int} NOT NULL
+  ) ${table}`);
+  // What the operator entered on the admin page, as JSON. It may be longer than a value in `info`.
+  await db.run(`CREATE TABLE IF NOT EXISTS settings (name ${id} PRIMARY KEY, value ${words} NOT NULL) ${table}`);
   if (!stored) await db.run("INSERT INTO info (name, value) VALUES ('schema', ?)", String(SCHEMA_VERSION));
   else if (before < SCHEMA_VERSION) {
     await db.run("UPDATE info SET value = ? WHERE name = 'schema'", String(SCHEMA_VERSION));
