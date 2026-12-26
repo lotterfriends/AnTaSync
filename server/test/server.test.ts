@@ -453,12 +453,14 @@ test('old versions leave the chunks that the current ones share', async () => {
 test('uploads at the same time do not get past the limit together, even while it is counted anew', async () => {
   const { vaultId } = await newVault();
   await store.setQuota(vaultId, 1000);
-  const uploads: Promise<void>[] = [];
+  const uploads: Promise<unknown>[] = [];
   for (let i = 0; i < 20; i++) {
-    uploads.push(store.putChunk(vaultId, id(), randomBytes(300)));
+    uploads.push(
+      store.putChunk(vaultId, id(), randomBytes(300)).catch((error: unknown) => assert.ok(error instanceof QuotaError)),
+    );
     if (i % 3 === 0) await store.deleteOldVersions(vaultId);
   }
-  await Promise.allSettled(uploads);
+  await Promise.all(uploads);
   await store.cleanup(60_000, 60_000);
   const { used } = await store.usage(vaultId);
   assert.ok(used === 900 || used === 600, `${used}`);
