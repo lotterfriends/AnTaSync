@@ -129,6 +129,13 @@ class Vault {
     forget();
   }
 
+  /// Erases the whole vault on the server, for all devices, and forgets it here. The synced files stay
+  /// where they are, on every device. Cannot be undone.
+  Future<void> deleteFromServer() async {
+    await _api.deleteVault(keys.vaultId);
+    forget();
+  }
+
   /// Forgets the vault without telling the server.
   void forget() {
     close();

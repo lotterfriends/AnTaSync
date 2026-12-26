@@ -398,4 +398,18 @@ void main() {
     expect(devices[2].contents, devices[0].contents);
     expect(devices[0].contents.keys.where((k) => k.startsWith('.')), isEmpty);
   });
+
+  test('deleting the data on the server keeps the files and signs out every device', () async {
+    final a = await TestDevice.first(server, 'A');
+    final b = await a.pair('B');
+    a.write('a', '1');
+    await a.sync();
+    await b.sync();
+    await a.vault.deleteFromServer();
+    expect(a.store.load(), isNull);
+    await expectLater(b.sync(), throwsA(isA<AuthException>()));
+    expect(a.contents, {'a': '1'});
+    expect(b.contents, {'a': '1'});
+    expect(Directory(p.join(server.dataDir.path, 'chunks', a.vault.keys.vaultId)).existsSync(), isFalse);
+  });
 }

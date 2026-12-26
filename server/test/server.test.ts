@@ -208,3 +208,40 @@ test('ids differ by case', async () => {
   await store.putChunk(vaultId, lower, randomBytes(50));
   assert.deepEqual(await store.missingChunks(vaultId, [lower, lower.toUpperCase()]), [lower.toUpperCase()]);
 });
+
+test('deleting a vault leaves nothing behind and does not touch others', async () => {
+  const a = await newVault();
+  const b = await newVault();
+  const chunk = id();
+  for (const v of [a, b]) {
+    await store.putChunk(v.vaultId, chunk, randomBytes(50));
+    await store.commit(v.vaultId, id(), 0, 'eA', [chunk]);
+  }
+  const { json } = await call('POST', '/invites', a.token);
+  const waiting = call('GET', '/changes?since=1&wait=20', a.token);
+
+  assert.equal((await call('DELETE', '/vault', a.token, { vaultId: b.vaultId })).status, 400);
+  assert.equal((await call('DELETE', '/vault', undefined, { vaultId: a.vaultId })).status, 401);
+  assert.equal((await call('DELETE', '/vault', a.token, { vaultId: a.vaultId })).status, 204);
+
+  assert.equal((await waiting).status, 401);
+  assert.equal((await call('GET', '/changes?since=0', a.token)).status, 401);
+  assert.equal((await call('POST', '/join', undefined, { invite: json.invite, vaultId: a.vaultId, encName: 'eA' })).status, 403);
+  assert.equal(await store.hasChunk(a.vaultId, chunk), false);
+  assert.ok(!readdirSync(join(dir, 'chunks')).includes(a.vaultId));
+  assert.ok(!(await store.listVaults()).includes(a.vaultId));
+  assert.equal(await store.deleteVault(a.vaultId), false);
+
+  assert.equal((await call('GET', '/changes?since=0', b.token)).json.changes.length, 1);
+  assert.equal((await call('GET', `/chunks/${chunk}`, b.token)).status, 200);
+});
+
+test('uploads during the deletion of a vault leave no files behind', async () => {
+  const { vaultId } = await newVault();
+  const uploads = Array.from({ length: 30 }, () => store.putChunk(vaultId, id(), randomBytes(50)));
+  const commits = Array.from({ length: 5 }, () => store.commit(vaultId, id(), 0, 'eA', []));
+  await store.deleteVault(vaultId);
+  await Promise.allSettled([...uploads, ...commits]);
+  await store.cleanup(60_000, 60_000);
+  assert.ok(!readdirSync(join(dir, 'chunks')).includes(vaultId));
+});

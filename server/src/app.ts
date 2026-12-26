@@ -166,6 +166,15 @@ export function createApp(store: Store, setupToken: string, site?: Site): App {
     route: string,
     { vaultId }: Device,
   ): Promise<void> {
+    if (route === 'DELETE /v1/vault') {
+      // Naming the vault keeps a stray request from erasing everything.
+      if (text(await readJson(req), 'vaultId', VAULT_ID) !== vaultId) throw bad('vaultId');
+      await store.deleteVault(vaultId);
+      notify(vaultId);
+      res.writeHead(204).end();
+      return;
+    }
+
     if (route === 'POST /v1/invites') return sendJson(res, 201, await store.createInvite(vaultId, INVITE_TTL_MS));
 
     if (route === 'GET /v1/devices') return sendJson(res, 200, { devices: await store.listDevices(vaultId) });
@@ -181,6 +190,8 @@ export function createApp(store: Store, setupToken: string, site?: Site): App {
         if (page.changes.length === 0 && page.head === since && wait > 0) {
           await watch.changed;
           if (res.destroyed) return;
+          // The device or the whole vault may have been removed while waiting.
+          if (!(await store.authenticate(bearer(req)))) throw new HttpError(401, 'unauthorized');
           page = await store.changes(vaultId, since);
         }
         return sendJson(res, 200, page);
@@ -233,6 +244,7 @@ export function createApp(store: Store, setupToken: string, site?: Site): App {
           text(body, 'meta', BASE64URL, MAX_META_BYTES),
           idList(body, 'chunks'),
         );
+        if (result.status === 'no-vault') throw new HttpError(401, 'unauthorized');
         if (result.status === 'conflict') throw new HttpError(409, 'conflict', { rev: result.rev });
         if (result.status === 'missing-chunks') throw new HttpError(422, 'missing-chunks', { missing: result.missing });
         notify(vaultId);

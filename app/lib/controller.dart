@@ -93,11 +93,16 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// Signs this device off. With [force], also if the server cannot be told.
-  Future<void> leave({bool force = false}) async {
+  Future<void> leave({bool force = false}) => _end((vault) async => force ? vault.forget() : await vault.leave());
+
+  /// Erases everything on the server. See [Vault.deleteFromServer].
+  Future<void> deleteServerData() => _end((vault) => vault.deleteFromServer());
+
+  Future<void> _end(Future<void> Function(Vault) action) async {
     final leaving = vault!;
     await _stop();
     try {
-      force ? leaving.forget() : await leaving.leave();
+      await action(leaving);
     } on Object {
       await _start();
       rethrow;
