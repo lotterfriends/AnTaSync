@@ -1,0 +1,12 @@
+/// End-to-end encrypted folder sync: crypto, server client, sync engine and background loop.
+library;
+
+export 'src/api.dart' show ApiException, AuthException, OfflineException, checkServerUrl, isPlainHttp;
+export 'src/config.dart';
+export 'src/crypto.dart' show VaultKeys, DecryptionException, decodeRecoveryKey;
+export 'src/engine.dart';
+export 'src/manifest.dart';
+export 'src/pairing.dart';
+export 'src/sync_loop.dart';
+export 'src/sync_worker.dart';
+export 'src/vault.dart';

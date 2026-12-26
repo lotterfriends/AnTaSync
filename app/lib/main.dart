@@ -1,0 +1,36 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'background.dart';
+import 'controller.dart';
+import 'home_page.dart';
+import 'setup_page.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await initBackgroundSync();
+  final controller = AppController(await openConfigStore());
+  await controller.init();
+  runApp(AnTaSyncApp(controller: controller));
+}
+
+class AnTaSyncApp extends StatelessWidget {
+  const AnTaSyncApp({super.key, required this.controller});
+
+  final AppController controller;
+
+  ThemeData _theme(Brightness brightness) => ThemeData(
+    colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF00696E), brightness: brightness),
+  );
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'AnTaSync',
+    theme: _theme(Brightness.light),
+    darkTheme: _theme(Brightness.dark),
+    home: ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) =>
+          controller.vault == null ? SetupPage(controller: controller) : HomePage(controller: controller),
+    ),
+  );
+}

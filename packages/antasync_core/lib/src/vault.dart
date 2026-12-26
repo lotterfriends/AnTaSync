@@ -1,0 +1,182 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+
+import 'api.dart';
+import 'config.dart';
+import 'crypto.dart';
+import 'engine.dart';
+import 'files.dart';
+import 'manifest.dart';
+import 'pairing.dart';
+import 'state.dart';
+
+typedef VaultDevice = ({String id, String name, DateTime createdAt, DateTime lastSeen, bool isThis});
+typedef FileVersion = ({int rev, Manifest manifest, DateTime createdAt});
+
+/// Everything around a vault except the sync itself: setting up, devices, older versions.
+class Vault {
+  Vault._(this.config, this.keys, this._store) : _api = Api(config.server, config.token);
+
+  final DeviceConfig config;
+  final VaultKeys keys;
+  final ConfigStore _store;
+  final Api _api;
+
+  /// The vault this device belongs to, or null before the setup.
+  static Future<Vault?> open(ConfigStore store) async {
+    final config = store.load();
+    return config == null ? null : Vault._(config, await VaultKeys.derive(config.masterKey), store);
+  }
+
+  /// Starts a new vault on [server] with a freshly generated key.
+  static Future<Vault> create(
+    ConfigStore store, {
+    required Uri server,
+    required String setupToken,
+    required String deviceName,
+    required String folder,
+  }) async => _register(
+    store,
+    server,
+    await VaultKeys.generate(),
+    deviceName,
+    folder,
+    (api, keys, name) => api.createVault(setupToken, keys.vaultId, name),
+  );
+
+  /// Adds this device to an existing vault, with a code from another device or the recovery key.
+  static Future<Vault> join(
+    ConfigStore store, {
+    required PairingCode code,
+    required String deviceName,
+    required String folder,
+  }) async => _register(
+    store,
+    code.server,
+    await VaultKeys.derive(code.masterKey),
+    deviceName,
+    folder,
+    (api, keys, name) => api.join(code.invite, keys.vaultId, name),
+  );
+
+  static Future<Vault> _register(
+    ConfigStore store,
+    Uri server,
+    VaultKeys keys,
+    String deviceName,
+    String folder,
+    Future<({String deviceId, String token})> Function(Api, VaultKeys, String encName) register,
+  ) async {
+    if (store.load() != null) throw StateError('This device already belongs to a vault.');
+    final path = p.normalize(p.absolute(folder));
+    Directory(path).createSync(recursive: true);
+    final api = Api(server);
+    try {
+      await api.checkHealth();
+      final device = await register(api, keys, await keys.sealDeviceName(deviceName));
+      // Leftover state of another vault would be taken for deleted files.
+      store.delete();
+      final config = DeviceConfig(
+        server: server,
+        masterKey: keys.masterKey,
+        deviceId: device.deviceId,
+        token: device.token,
+        deviceName: deviceName,
+        folder: path,
+      );
+      store.save(config);
+      return Vault._(config, keys, store);
+    } finally {
+      api.close();
+    }
+  }
+
+  void close() => _api.close();
+
+  SyncEngine engine({void Function(SyncProgress)? onProgress}) =>
+      SyncEngine(config: config, keys: keys, statePath: _store.statePath, onProgress: onProgress);
+
+  Future<({PairingCode code, DateTime expiresAt})> createPairingCode() async {
+    final invite = await _api.createInvite();
+    return (
+      code: PairingCode(server: config.server, masterKey: keys.masterKey, invite: invite.invite),
+      expiresAt: invite.expiresAt,
+    );
+  }
+
+  Future<List<VaultDevice>> devices() async => [
+    for (final d in await _api.devices())
+      (
+        id: d.deviceId,
+        name: await keys.openDeviceName(d.encName),
+        createdAt: d.createdAt,
+        lastSeen: d.lastSeen,
+        isThis: d.deviceId == config.deviceId,
+      ),
+  ];
+
+  Future<void> removeDevice(String id) => _api.removeDevice(id);
+
+  /// Signs this device off and forgets the vault. The synced files stay where they are.
+  Future<void> leave() async {
+    try {
+      await _api.removeDevice(config.deviceId);
+    } on AuthException {
+      // Already removed from another device.
+    }
+    forget();
+  }
+
+  /// Forgets the vault without telling the server.
+  void forget() {
+    close();
+    _store.delete();
+  }
+
+  /// Forgets what was synced so far. The next sync compares everything again and deletes nothing.
+  void resetState() {
+    final state = SyncState(_store.statePath);
+    try {
+      state.reset();
+    } finally {
+      state.close();
+    }
+  }
+
+  /// All files known to the vault, deleted ones included.
+  List<Manifest> knownFiles() {
+    final state = SyncState(_store.statePath);
+    try {
+      return [for (final remote in state.remotes().values) remote.manifest]..sort((a, b) => a.path.compareTo(b.path));
+    } finally {
+      state.close();
+    }
+  }
+
+  /// The versions the server still holds, newest first.
+  Future<List<FileVersion>> history(String path) async {
+    final fileId = await keys.fileId(path);
+    return [
+      for (final v in await _api.history(fileId))
+        (rev: v.rev, manifest: Manifest.fromJson(await keys.openMeta(fileId, v.rev, v.meta)), createdAt: v.createdAt),
+    ];
+  }
+
+  /// Puts an older version back into the folder. The next sync sends it to the other devices.
+  Future<void> restore(FileVersion version) async {
+    final path = version.manifest.path;
+    if (version.manifest.deleted) throw ArgumentError('A deletion cannot be restored.');
+    if (!isValidPath(path, windows: Platform.isWindows)) throw FormatException('Unsafe path', path);
+    final folder = LocalFolder(config.folder);
+    if (!folder.exists) throw FolderMissingException();
+    final before = folder.stat(path);
+    final tmp = File(folder.absolute('$reservedPrefix-restore-${encodeBase64Url(randomBytes(9))}'));
+    try {
+      await fetchTo(tmp, version.manifest, _api, keys);
+      folder.replace(path, tmp, before);
+    } finally {
+      if (tmp.existsSync()) tmp.deleteSync();
+    }
+  }
+}

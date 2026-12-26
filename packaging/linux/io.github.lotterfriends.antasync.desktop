@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AnTaSync
+Comment=Ende-zu-Ende-verschlüsselte Dateisynchronisation
+Exec=@APP@
+Icon=io.github.lotterfriends.antasync
+Categories=Network;FileTransfer;Utility;
+Terminal=false
