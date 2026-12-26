@@ -52,6 +52,7 @@ Only the first device needs the setup token from the file `setup-token` in the d
 | `ANTASYNC_DATABASE_URL`                 | PostgreSQL or MySQL, see below                | SQLite              |
 | `ANTASYNC_HOMEPAGE`                     | `off` hides the homepage                      | `on`                |
 | `ANTASYNC_SETUP_TOKEN`                  | Your own setup token, at least 24 characters  | generated           |
+| `ANTASYNC_LOG_FILE`                     | Also write the messages of the server here    |                     |
 
 The server also delivers the homepage of the project from [`server/site`](server/site) at `/`, for example at
 https://antasync.de. The sync protocol is always below `/v1`. If your server should not show a page to visitors, set
@@ -66,6 +67,31 @@ is behind, and ask before they compare everything again.
 
 If someone asks you as the operator to delete their data, and no device of theirs is connected any more, run
 `antasync-server delete-vault <vaultId>`.
+
+### Web hosting with Plesk
+
+The server also runs as a Node.js app of Plesk (Phusion Passenger). It needs Node.js 26 there.
+
+1. Turn on **Node.js** for the domain. The application root is for example `httpdocs`, the startup file
+   `antasync-server.cjs`. As document root choose an empty folder below it, such as `httpdocs/public`, because the web
+   server delivers everything that is in the document root.
+2. Set these environment variables. The paths start at the application root, and **the data has to be outside of it**.
+   - `ANTASYNC_DATA=../antasync-data`
+   - `ANTASYNC_LOG_FILE=../antasync-logs/server.log`, because Plesk does not show the messages of an app
+3. Upload `antasync-server.cjs` to the application root and restart the app. Host, port and certificate are up to Plesk.
+
+**Updating by GitHub Actions:** once this is set up, every state of `main` that passed the tests is uploaded over FTP and
+the app is restarted. “Run workflow” on the workflow “CI” does the same by hand. Create the environment `production` in
+the settings of the repository, limit it to the branch `main`, and add:
+
+- the secret `FTP_PASSWORD`
+- the variables `FTP_HOST`, `FTP_USER`, `FTP_REMOTE_DIR` (the application root, for example `httpdocs`) and `APP_URL`
+  (for example `https://antasync.de`, to check that the server answers afterwards)
+- if needed `FTP_PORT`, `FTP_REMOTE_FILE` (another startup file), `FTP_VERIFY_CERT=false` (self-signed certificate) and
+  `FTP_INSECURE=true` (FTP without TLS)
+
+If GitHub does not offer environments for the repository, use variables and a secret of the repository instead. The
+previous server stays next to the new one as `antasync-server.cjs.prev`.
 
 ### PostgreSQL and MySQL
 
