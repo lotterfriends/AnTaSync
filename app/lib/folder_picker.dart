@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -8,11 +9,28 @@ String get folderPickerRoot => Platform.isAndroid ? '/storage/emulated/0' : '/';
 String get defaultFolder =>
     p.join(Platform.isAndroid ? folderPickerRoot : Platform.environment['HOME'] ?? '/', 'AnTaSync');
 
-/// Lets the user choose a folder below [root]. Works with plain paths on both platforms.
-Future<String?> pickFolder(BuildContext context, String initial, {String? root}) => Navigator.push(
-  context,
-  MaterialPageRoute<String>(builder: (_) => _FolderPicker(initial, root ?? folderPickerRoot), fullscreenDialog: true),
-);
+/// Lets the user choose a folder, below [root] if given. On Linux this is the dialog of the desktop,
+/// which knows no such limit, and Android's own dialog does not give out plain paths.
+Future<String?> pickFolder(BuildContext context, String initial, {String? root}) {
+  if (Platform.isLinux && root == null) {
+    return getDirectoryPath(initialDirectory: _existing(initial, folderPickerRoot), confirmButtonText: 'Use folder');
+  }
+  return Navigator.push(
+    context,
+    MaterialPageRoute<String>(builder: (_) => _FolderPicker(initial, root ?? folderPickerRoot), fullscreenDialog: true),
+  );
+}
+
+/// The closest folder at or above [path] that exists.
+String _existing(String path, String root) {
+  var dir = path;
+  while (dir != root && !Directory(dir).existsSync()) {
+    final parent = p.dirname(dir);
+    if (parent == dir) return root;
+    dir = parent;
+  }
+  return dir;
+}
 
 class _FolderPicker extends StatefulWidget {
   const _FolderPicker(this.initial, this.root);
@@ -25,17 +43,7 @@ class _FolderPicker extends StatefulWidget {
 }
 
 class _FolderPickerState extends State<_FolderPicker> {
-  late String _current = _existing(widget.initial);
-
-  String _existing(String path) {
-    var dir = path;
-    while (dir != widget.root && !Directory(dir).existsSync()) {
-      final parent = p.dirname(dir);
-      if (parent == dir) return widget.root;
-      dir = parent;
-    }
-    return dir;
-  }
+  late String _current = _existing(widget.initial, widget.root);
 
   List<String>? _children() {
     try {

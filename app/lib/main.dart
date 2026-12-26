@@ -7,6 +7,7 @@ import 'controller.dart';
 import 'desktop.dart';
 import 'home_page.dart';
 import 'setup_page.dart';
+import 'system_style.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -17,27 +18,35 @@ Future<void> main() async {
   runApp(AnTaSyncApp(controller: controller));
 }
 
-class AnTaSyncApp extends StatelessWidget {
+class AnTaSyncApp extends StatefulWidget {
   const AnTaSyncApp({super.key, required this.controller});
 
   final AppController controller;
 
-  static final _light = _theme(Brightness.light);
-  static final _dark = _theme(Brightness.dark);
+  @override
+  State<AnTaSyncApp> createState() => _AnTaSyncAppState();
+}
 
-  static ThemeData _theme(Brightness brightness) => ThemeData(
-    colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF00696E), brightness: brightness),
-  );
+class _AnTaSyncAppState extends State<AnTaSyncApp> {
+  late final _style = SystemStyle(widget.controller);
+
+  @override
+  void dispose() {
+    _style.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
+    listenable: Listenable.merge([widget.controller, _style]),
     builder: (context, _) => MaterialApp(
       title: 'AnTaSync',
-      theme: _light,
-      darkTheme: _dark,
-      themeMode: controller.themeMode,
-      home: controller.vault == null ? SetupPage(controller: controller) : HomePage(controller: controller),
+      theme: _style.light,
+      darkTheme: _style.dark,
+      themeMode: widget.controller.themeMode,
+      home: widget.controller.vault == null
+          ? SetupPage(controller: widget.controller)
+          : HomePage(controller: widget.controller),
     ),
   );
 }

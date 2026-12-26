@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:antasync_core/antasync_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -87,6 +89,9 @@ class DevicesPage extends StatelessWidget {
 
   final Vault vault;
 
+  void _pair(BuildContext context) =>
+      Navigator.push(context, MaterialPageRoute<void>(builder: (_) => PairingPage(vault: vault)));
+
   Future<void> _remove(BuildContext context, VaultDevice device, VoidCallback reload) async {
     final yes = await confirm(
       context,
@@ -107,12 +112,25 @@ class DevicesPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Devices')),
-    floatingActionButton: FloatingActionButton.extended(
-      onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => PairingPage(vault: vault))),
-      icon: const Icon(Icons.qr_code),
-      label: const Text('Pair a device'),
+    appBar: AppBar(
+      title: const Text('Devices'),
+      actions: [
+        if (Platform.isLinux)
+          FilledButton.icon(
+            onPressed: () => _pair(context),
+            icon: const Icon(Icons.qr_code),
+            label: const Text('Pair a device'),
+          ),
+        const SizedBox(width: 12),
+      ],
     ),
+    floatingActionButton: Platform.isLinux
+        ? null
+        : FloatingActionButton.extended(
+            onPressed: () => _pair(context),
+            icon: const Icon(Icons.qr_code),
+            label: const Text('Pair a device'),
+          ),
     body: Loader(
       load: vault.devices,
       builder: (context, devices, reload) => PageBody(
