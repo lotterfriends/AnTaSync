@@ -33,7 +33,13 @@ class SyncWorker {
       }
     }, onDone: status.close);
     final isolate = await Isolate.spawn(_main, (events.sendPort, store.directory), onError: events.sendPort);
-    return SyncWorker._(isolate, await ready.future, events, status.stream);
+    try {
+      return SyncWorker._(isolate, await ready.future, events, status.stream);
+    } on Object {
+      isolate.kill();
+      events.close();
+      rethrow;
+    }
   }
 
   void syncNow({bool allowMassDeletion = false}) => _commands.send(allowMassDeletion);

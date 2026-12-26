@@ -124,7 +124,10 @@ export function createApp(store: Store, setupToken: string, site?: Site): App {
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const url = new URL(req.url ?? '/', 'http://localhost');
+    const target = req.url ?? '/';
+    // Not resolved against a base: that would take the `x` of `//x` for a host, and fail for `//`.
+    const url = URL.parse(target.startsWith('/') ? `http://localhost${target}` : target);
+    if (!url) throw bad('url');
     const parts = url.pathname.split('/').slice(1);
     const route = `${req.method} ${url.pathname}`;
     if (parts[0] !== 'v1') {

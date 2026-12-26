@@ -195,7 +195,8 @@ repository.
 ## Limits
 
 - Empty folders, symbolic links and file permissions are not synced. A file that is updated keeps the permissions it has on
-  the device.
+  the device. If a link takes the place of a synced file or folder, the other devices keep what was there, and AnTaSync
+  tells you.
 - A device syncs one folder. It cannot be the whole home folder, because that contains the settings of AnTaSync with the
   key.
 - A device that was paired once knows the key. Locking it out stops new access, but cannot take the key back.

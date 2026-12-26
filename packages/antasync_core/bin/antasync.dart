@@ -251,6 +251,7 @@ void _printIssue(SyncIssue issue) {
     IssueKind.unreadable => 'Cannot be read',
     IssueKind.badName => 'Name is not supported',
     IssueKind.caseCollision => 'Name differs only in upper and lower case',
+    IssueKind.link => 'A symbolic link took its place, what is behind it is not synced',
     IssueKind.fileError => 'Error (${issue.detail})',
     IssueKind.damaged => 'Damaged or altered on the server, or from a newer version of AnTaSync',
   };

@@ -23,11 +23,22 @@ class ScanResult {
   /// Folders and files that could not be read. They must not be mistaken for deleted ones.
   final unreadable = <String>[];
 
+  /// Symbolic links. Neither they nor what is behind them is synced.
+  final links = <String>[];
+
   /// Files whose names cannot be handled.
   final badNames = <String>[];
 
   bool isUnreadable(String path) =>
       unreadable.any((entry) => entry.isEmpty || path == entry || path.startsWith('$entry/'));
+
+  /// The link at or above [path], or null.
+  String? linkAt(String path) {
+    for (final link in links) {
+      if (path == link || path.startsWith('$link/')) return link;
+    }
+    return null;
+  }
 }
 
 /// The synced folder. All paths are relative, with `/` between the parts.
@@ -95,7 +106,10 @@ class LocalFolder {
       final name = p.basename(entry.path);
       if (isIgnoredName(name)) continue;
       final path = dir.isEmpty ? name : '$dir/$name';
-      if (entry is Link) continue;
+      if (entry is Link) {
+        result.links.add(path);
+        continue;
+      }
       if (!isValidPath(path, windows: Platform.isWindows)) {
         result.badNames.add(path);
       } else if (entry is Directory) {
@@ -177,15 +191,26 @@ class LocalFolder {
     return stat(path) ?? (throw FileChangedException());
   }
 
-  /// Moves a local file, if both ends are still as expected.
+  /// Moves a local file, if both ends are still as expected. With [caseOnly], both are the same file here, and the
+  /// folders above it take over the new spelling, too.
   FileInfo move(String from, FileInfo expectedFrom, String to, FileInfo? expectedTo, {required bool caseOnly}) {
     _prepareParent(to);
     _expect(from, expectedFrom);
     if (!caseOnly) _expect(to, expectedTo);
     if (expectedTo != null) copyMode(to, File(absolute(from)));
     File(absolute(from)).renameSync(absolute(to));
-    if (!caseOnly) _removeEmptyParents(from);
+    caseOnly ? _respellParents(from, to) : _removeEmptyParents(from);
     return stat(to) ?? (throw FileChangedException());
+  }
+
+  void _respellParents(String from, String to) {
+    final before = p.posix.split(p.posix.dirname(from));
+    final after = p.posix.split(p.posix.dirname(to));
+    for (var i = 0; i < after.length; i++) {
+      if (before[i] == after[i]) continue;
+      final parent = p.joinAll([root, ...after.take(i)]);
+      Directory(p.join(parent, before[i])).renameSync(p.join(parent, after[i]));
+    }
   }
 
   /// Gives [target] the permissions of the file at [path], which it is about to replace.
