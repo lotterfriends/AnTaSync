@@ -86,6 +86,7 @@ Android SDK.
     cd app && flutter test
     packaging/linux/build.sh                      # dist/antasync-linux-x86_64.tar.gz
     cd app && flutter build apk --release
+    app/tool/test_android.sh                      # auf einem laufenden Emulator
 
 Ein Git-Tag wie `v0.1.0` baut auf GitHub ein Release mit beiden Paketen. Damit sich Android-Updates
 installieren lassen, müssen alle mit demselben Schlüssel signiert sein. Dafür im Repository die Secrets
