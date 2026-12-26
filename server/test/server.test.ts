@@ -240,8 +240,8 @@ test('uploads during the deletion of a vault leave no files behind', async () =>
   const { vaultId } = await newVault();
   const uploads = Array.from({ length: 30 }, () => store.putChunk(vaultId, id(), randomBytes(50)));
   const commits = Array.from({ length: 5 }, () => store.commit(vaultId, id(), 0, 'eA', []));
-  await store.deleteVault(vaultId);
-  await Promise.allSettled([...uploads, ...commits]);
+  // Whatever comes too late is refused.
+  await Promise.all([store.deleteVault(vaultId), Promise.allSettled([...uploads, ...commits])]);
   await store.cleanup(60_000, 60_000);
   assert.ok(!readdirSync(join(dir, 'chunks')).includes(vaultId));
 });
