@@ -9,8 +9,10 @@ import { after, before, test } from 'node:test';
 import { clientOf } from '../src/account.ts';
 import { createApp } from '../src/app.ts';
 import { normalizeEmail } from '../src/email.ts';
+import { Mail, parseMailUrl } from '../src/mail.ts';
 import { loadSite } from '../src/site.ts';
 import { Store } from '../src/store.ts';
+import { startMailSink, type MailSink } from './smtp.ts';
 
 const id = (): string => randomBytes(32).toString('base64url');
 const hex = (): string => randomBytes(16).toString('hex');
@@ -19,18 +21,15 @@ let dir: string;
 let store: Store;
 let server: Server;
 let base: string;
-const mails: { to: string; text: string }[] = [];
-let mailWorks = true;
+let sink: MailSink;
 
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'antasync-account-'));
   store = await Store.open(dir);
-  const sendMail = async (to: string, _subject: string, text: string): Promise<void> => {
-    if (!mailWorks) throw new Error('The mail server is down, as this test wants it');
-    mails.push({ to, text });
-  };
+  sink = await startMailSink();
+  const mail = new Mail(store, undefined, parseMailUrl(`smtp://127.0.0.1:${sink.port}`, 'mail@example.org'));
   const site = loadSite(dir, { homepage: true, admin: false, account: true });
-  server = createServer(createApp(store, 'setup-token-for-the-tests', { site, sendMail }).handler);
+  server = createServer(createApp(store, 'setup-token-for-the-tests', { site, mail }).handler);
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -38,6 +37,7 @@ before(async () => {
 after(async () => {
   server.closeAllConnections();
   server.close();
+  sink.stop();
   await store.close();
   rmSync(dir, { recursive: true });
 });
@@ -55,7 +55,7 @@ async function newUser(): Promise<{ email: string; vaultId: string; deviceId: st
 
 async function waitForMail(email: string): Promise<string> {
   for (let i = 0; i < 100; i++) {
-    const mail = mails.find(({ to }) => to === email);
+    const mail = sink.messages.find(({ to }) => to === email);
     if (mail) return /(\d{4}) (\d{4})/.exec(mail.text)!.slice(1).join('');
     await new Promise((done) => setTimeout(done, 10));
   }
@@ -99,7 +99,7 @@ test('an unknown address gets the same answer, but no mail', async () => {
   assert.equal((await call('POST', '/session', { email, code: '12345678' })).status, 400);
   assert.equal((await call('POST', '/code', { email: 'x' })).status, 400);
   await new Promise((done) => setTimeout(done, 50));
-  assert.ok(!mails.some(({ to }) => to === email));
+  assert.ok(!sink.messages.some(({ to }) => to === email));
 });
 
 test('without a valid session, nothing is shown', async () => {
@@ -186,17 +186,17 @@ test('nobody else can use up the codes of a user', async () => {
     for (let n = 0; n < 5; n++) await call('POST', '/session', { email, request, code: '00000000' });
   }
   assert.equal((await call('POST', '/code', { email }, '', attacker)).status, 429);
-  while (mails.filter(({ to }) => to === email).length < 5) await new Promise((done) => setTimeout(done, 10));
-  mails.length = 0;
+  while (sink.messages.filter(({ to }) => to === email).length < 5) await new Promise((done) => setTimeout(done, 10));
+  sink.messages.length = 0;
   await signIn(email);
 });
 
 test('a code that could not be sent does not count', async () => {
   const { email } = await newUser();
-  mailWorks = false;
+  sink.refusal = 'Refused, as this test wants it';
   for (let i = 0; i < 16; i++) await ask(email);
   await new Promise((done) => setTimeout(done, 100));
-  mailWorks = true;
+  sink.refusal = undefined;
   await signIn(email);
 });
 

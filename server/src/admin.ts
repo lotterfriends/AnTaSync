@@ -1,12 +1,14 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { SendMail } from './account.ts';
-import { EMAIL, MAX_EMAIL } from './email.ts';
+import { EMAIL, MAX_EMAIL, normalizeEmail } from './email.ts';
 import { bad, bearer, checkSameOrigin, HttpError, readJson, sameSecret, sendJson, SessionCookie, VAULT_ID } from './http.ts';
+import { cleanCode, newCode } from './invitation.ts';
+import { Mail, MailOffError, type MailServer } from './mail.ts';
 import { matchOtp, newOtpSecret, OTP_SECRET } from './otp.ts';
 import { isNewPasskey, isSignedBy, readClientData, type Passkey } from './passkey.ts';
-import type { Store, StoredPasskey, VaultChanges } from './store.ts';
+import { adminKey, seal, unseal } from './seal.ts';
+import type { Invitation, Store, StoredPasskey, VaultChanges } from './store.ts';
 
 export const MIN_ADMIN_PASSWORD = 16;
 const SESSION_HOURS = 12;
@@ -20,6 +22,8 @@ const PASSKEY_ID = /^[0-9a-f]{64}$/;
 const BINARY = /^[A-Za-z0-9_-]{1,8192}$/;
 const MAX_NAME = 200;
 const MAX_NOTE = 1000;
+const INVITATION_ID = /^[0-9a-f]{32}$/;
+const INVITATION_MS = 14 * 24 * 60 * 60 * 1000;
 /** Everything that is not text, except for line breaks. */
 const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f]/;
 
@@ -58,12 +62,46 @@ function changesFrom(body: Record<string, unknown>): VaultChanges {
     if (changes.email && !EMAIL.test(changes.email)) throw bad('email');
   }
   if ('note' in body) changes.note = words(body, 'note', MAX_NOTE);
-  if ('quota' in body) {
-    const quota = body['quota'];
-    if (quota !== null && !(Number.isSafeInteger(quota) && (quota as number) >= 0)) throw bad('quota');
-    changes.quota = quota as number | null;
-  }
+  if ('quota' in body) changes.quota = quotaFrom(body);
   return changes;
+}
+
+function quotaFrom(body: Record<string, unknown>): number | null {
+  const quota = body['quota'];
+  if (quota !== null && !(Number.isSafeInteger(quota) && (quota as number) >= 0)) throw bad('quota');
+  return quota as number | null;
+}
+
+function emailFrom(body: Record<string, unknown>): string {
+  const email = line(body, 'email', MAX_EMAIL);
+  if (!EMAIL.test(email)) throw bad('email');
+  return email;
+}
+
+function mailServerFrom(body: Record<string, unknown>): Omit<MailServer, 'password'> & { password: string | undefined } {
+  const { port, security, password } = body;
+  const host = line(body, 'host', 253).toLowerCase();
+  if (!/^[a-z0-9._:-]+$/.test(host)) throw bad('host');
+  if (!Number.isInteger(port) || (port as number) < 1 || (port as number) > 65535) throw bad('port');
+  if (security !== 'tls' && security !== 'starttls') throw bad('security');
+  if (password !== undefined && (typeof password !== 'string' || password.length > 1000)) throw bad('password');
+  const from = line(body, 'from', 500);
+  // `name@example.org`, or with a name in front: `AnTaSync <name@example.org>`.
+  if (!EMAIL.test(/^[^<>]*<([^<>]+)>$/.exec(from)?.[1] ?? from)) throw bad('from');
+  return { host, port: port as number, security, user: line(body, 'user', 500), password, from };
+}
+
+/** The message with the code. `origin` is the address of the server as the operator sees it. */
+function invitationText(origin: string, code: string, { name, expiresAt }: Invitation): string {
+  const until = new Date(expiresAt).toLocaleDateString('en-GB', { dateStyle: 'long', timeZone: 'UTC' });
+  return (
+    `Hello${name && ` ${name}`},\n\n` +
+    `you are invited to AnTaSync on ${new URL(origin).host}. It keeps the files of your devices in sync, encrypted so that ` +
+    'the server cannot read them.\n\n' +
+    `Open this page to install the app and start:\n${origin}/join/#${code}\n\n` +
+    `Your code is ${code}\nIt is only for you, works once, and until ${until}.\n\n` +
+    'If you do not know what this is about, ignore this message.\n'
+  );
 }
 
 /** `changed` is called after a vault was locked, unlocked or deleted, so that waiting devices learn about it. */
@@ -71,14 +109,13 @@ export function createAdmin(
   store: Store,
   password: string,
   changed: (vaultId: string) => void,
-  sendMail: SendMail | undefined,
+  mail: Mail,
 ): Admin {
   // Made from the password. Everything survives a restart, and a new password ends all sessions, switches off the one-time
   // codes and voids the passkeys. That locks out an intruder, and is the way back in for an operator who lost the phone.
-  const keyFor = (purpose: string): Buffer => createHash('sha256').update(`antasync admin ${purpose}\n${password}`).digest();
-  const sessionKey = keyFor('session');
-  const otpKey = keyFor('otp');
-  const passkeyKey = keyFor('passkey');
+  const sessionKey = adminKey(password, 'session');
+  const otpKey = adminKey(password, 'otp');
+  const passkeyKey = adminKey(password, 'passkey');
   const challengeKey = randomBytes(32);
   const cookie = new SessionCookie('antasync-admin', '/v1/admin');
   const sign = (key: Buffer, text: string): string => createHmac('sha256', key).update(text).digest('base64url');
@@ -112,24 +149,10 @@ export function createAdmin(
 
   let wrongCodes: number[] = [];
 
-  function sealOtp(secret: string): string {
-    const nonce = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', otpKey, nonce);
-    return Buffer.concat([nonce, cipher.update(secret), cipher.final(), cipher.getAuthTag()]).toString('base64url');
-  }
-
   /** The secret that is shared with the authenticator app, or undefined if codes are off. */
   async function otpSecret(): Promise<string | undefined> {
     const parts = await Promise.all(['admin-otp-1', 'admin-otp-2'].map((name) => store.setting(name)));
-    const sealed = Buffer.from(parts.join(''), 'base64url');
-    if (sealed.length === 0) return undefined;
-    try {
-      const decipher = createDecipheriv('aes-256-gcm', otpKey, sealed.subarray(0, 12), { authTagLength: 16 });
-      decipher.setAuthTag(sealed.subarray(-16));
-      return Buffer.concat([decipher.update(sealed.subarray(12, -16)), decipher.final()]).toString('utf8');
-    } catch {
-      return undefined; // From before the password was changed.
-    }
+    return unseal(otpKey, parts.join(''));
   }
 
   const stepValue = (step: number): string => String(step).padStart(12, '0');
@@ -210,6 +233,63 @@ export function createAdmin(
     done(res);
   }
 
+  // --- Email and invitations ----------------------------------------------------------------
+
+  /** Runs something that talks to the mail server. The operator needs its words to find out what is wrong. */
+  async function withMail(work: () => Promise<void>): Promise<void> {
+    try {
+      await work();
+    } catch (error) {
+      if (error instanceof MailOffError) throw new HttpError(409, 'mail-off');
+      throw new HttpError(502, 'mail-failed', { detail: (error as Error).message });
+    }
+  }
+
+  function sendInvitation(req: IncomingMessage, invitation: Invitation, code: string): Promise<void> {
+    // Only the browser knows the address of the server, because there can be a proxy in front.
+    const origin = req.headers.origin ?? '';
+    if (!/^https?:\/\//.test(origin)) throw bad('origin');
+    const text = invitationText(origin, code, invitation);
+    return withMail(() => mail.send(invitation.email, 'Your invitation to AnTaSync', text));
+  }
+
+  async function invite(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readJson(req);
+    const now = Date.now();
+    const invitation: Invitation = {
+      id: randomBytes(16).toString('hex'),
+      email: emailFrom(body),
+      name: line(body, 'name', MAX_NAME),
+      quota: quotaFrom(body),
+      createdAt: now,
+      expiresAt: now + INVITATION_MS,
+    };
+    const email = normalizeEmail(invitation.email);
+    if ((await store.listInvitations()).some((other) => normalizeEmail(other.email) === email)) {
+      throw new HttpError(409, 'already-invited');
+    }
+    const code = newCode();
+    await store.addInvitation(invitation, cleanCode(code)!);
+    try {
+      await sendInvitation(req, invitation, code);
+    } catch (error) {
+      await store.removeInvitation(invitation.id);
+      throw error;
+    }
+    done(res);
+  }
+
+  async function inviteAgain(req: IncomingMessage, res: ServerResponse, id: string): Promise<void> {
+    const known = (await store.listInvitations()).find((invitation) => invitation.id === id);
+    if (!known) throw new HttpError(404, 'not-found');
+    const code = newCode();
+    const expiresAt = Date.now() + INVITATION_MS;
+    // The code of the first message works until this one is on its way.
+    await sendInvitation(req, { ...known, expiresAt }, code);
+    if (!(await store.renewInvitation(id, cleanCode(code)!, expiresAt))) throw new HttpError(404, 'not-found');
+    done(res);
+  }
+
   // --- Requests -----------------------------------------------------------------------------
 
   return async (req, res, parts) => {
@@ -263,7 +343,7 @@ export function createAdmin(
       if (typeof secret !== 'string' || !OTP_SECRET.test(secret)) throw bad('secret');
       const step = typeof code === 'string' ? matchOtp(secret, code) : undefined;
       if (step === undefined) throw new HttpError(422, 'wrong-code');
-      const sealed = sealOtp(secret);
+      const sealed = seal(otpKey, secret);
       const settings = { 'admin-otp-1': sealed.slice(0, 64), 'admin-otp-2': sealed.slice(64), 'admin-otp-used': stepValue(step) };
       return changeAccess(req, res, settings);
     }
@@ -273,26 +353,41 @@ export function createAdmin(
     if (route === 'POST /passkeys') return addPasskey(req, res);
 
     if (route === 'GET /vaults') {
-      return sendJson(res, 200, { vaults: await store.describeVaults(), defaultQuota: store.defaultQuota, mail: sendMail !== undefined });
+      const [vaults, invitations, ready] = await Promise.all([store.describeVaults(), store.listInvitations(), mail.ready()]);
+      return sendJson(res, 200, { vaults, invitations, defaultQuota: store.defaultQuota, mail: ready });
     }
-    if (route === 'POST /mail') {
-      const email = line(await readJson(req), 'email', MAX_EMAIL);
-      if (!EMAIL.test(email)) throw bad('email');
-      if (!sendMail) throw new HttpError(409, 'mail-off');
-      try {
-        await sendMail(email, 'Test from AnTaSync', 'Your AnTaSync server can send email. Users can sign in on its page.\n');
-      } catch (error) {
-        // The operator needs the words of the mail server to find out what is wrong.
-        throw new HttpError(502, 'mail-failed', { detail: (error as Error).message });
-      }
+    if (route === 'GET /mail') return sendJson(res, 200, await mail.state());
+    if (route === 'PUT /mail') {
+      const server = mailServerFrom(await readJson(req));
+      await withMail(() => mail.change(server));
       return done(res);
     }
+    if (route === 'DELETE /mail') {
+      await mail.reset();
+      return done(res);
+    }
+    if (route === 'POST /mail/test') {
+      const email = emailFrom(await readJson(req));
+      await withMail(() =>
+        mail.send(email, 'Test from AnTaSync', 'Your AnTaSync server can send email. Users can sign in on its page.\n'),
+      );
+      return done(res);
+    }
+    if (route === 'POST /invitations') return invite(req, res);
 
     const [collection, id = ''] = parts;
     if (collection === 'passkeys' && parts.length === 2 && req.method === 'DELETE') {
       if (!PASSKEY_ID.test(id)) throw bad('id');
       if (!(await store.removePasskey(id))) throw new HttpError(404, 'not-found');
       return changeAccess(req, res);
+    }
+    if (collection === 'invitations' && parts.length === 2) {
+      if (!INVITATION_ID.test(id)) throw bad('id');
+      if (req.method === 'POST') return inviteAgain(req, res, id);
+      if (req.method === 'DELETE') {
+        if (!(await store.removeInvitation(id))) throw new HttpError(404, 'not-found');
+        return done(res);
+      }
     }
     if (collection === 'vaults' && parts.length === 2) {
       if (!VAULT_ID.test(id)) throw bad('vaultId');

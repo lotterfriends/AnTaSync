@@ -104,7 +104,7 @@ local machine, or explicit consent of the user) and do not follow redirects.
 | Request                               | Body                                   | Response                                                           |
 | ------------------------------------- | -------------------------------------- | ------------------------------------------------------------------ |
 | `GET /health`                         |                                        | `{name: "antasync", protocol: 1}`                                  |
-| `POST /vaults`                        | `{vaultId, deviceId, encName}`         | 201 `{deviceId, token}`. The bearer token is the setup token       |
+| `POST /vaults`                        | `{vaultId, deviceId, encName}`         | 201 `{deviceId, token}`. The bearer token is the setup token, or the code of an invitation. Such a code works once |
 | `POST /join`                          | `{invite, vaultId, deviceId, encName}` | 201 `{deviceId, token}`                                            |
 | `POST /invites`                       |                                        | 201 `{invite, expiresAt}`                                          |
 | `GET /devices`                        |                                        | `{devices: [{deviceId, encName, createdAt, lastSeen}]}`            |

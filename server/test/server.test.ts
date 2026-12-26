@@ -501,6 +501,33 @@ test('settings and passkeys of the operator', async () => {
   assert.equal(await store.removePasskey(added.id), false);
 });
 
+test('an invitation is good for one vault, until it expires', async () => {
+  const code = 'ABCDEFGHIJKLMNOPQRST';
+  const now = Date.now();
+  const invitation = { id: vault(), email: 'zoe@example.org', name: 'Zoë 🏠', quota: 5e12, createdAt: now, expiresAt: now - 1 };
+  await store.addInvitation(invitation, 'OLD');
+  assert.deepEqual((await store.listInvitations()).filter(({ id }) => id === invitation.id), [invitation]);
+  assert.equal(await store.createInvitedVault('OLD', vault(), vault(), 'eA'), null);
+  assert.equal(await store.renewInvitation(invitation.id, code, now + 60_000), true);
+  const vaultId = vault();
+  const made = await Promise.all([vaultId, vaultId, vaultId].map((id) => store.createInvitedVault(code, id, vault(), 'eA')));
+  assert.equal(made.filter(Boolean).length, 1);
+  const [info] = await store.describeVaults([vaultId]);
+  assert.deepEqual([info?.approved, info?.name, info?.email, info?.quota], [true, 'Zoë 🏠', 'zoe@example.org', 5e12]);
+  await store.deleteVault(vaultId);
+
+  await store.addInvitation({ ...invitation, id: vault(), quota: null, expiresAt: now - 40 * 24 * 60 * 60 * 1000 }, code);
+  await store.cleanup(1e12, 1e12);
+  assert.ok(!(await store.listInvitations()).some(({ email }) => email === invitation.email));
+
+  assert.equal(await store.sealed('test'), undefined);
+  await store.changeSealed('test', 'x'.repeat(5000));
+  await store.changeSealed('test', 'y'.repeat(5000));
+  assert.equal(await store.sealed('test'), 'y'.repeat(5000));
+  await store.changeSealed('test', undefined);
+  assert.equal(await store.sealed('test'), undefined);
+});
+
 test('a code from an email works once, and confirms the address', async () => {
   const { vaultId } = await newVault();
   const email = `${vault()}@example.org`;

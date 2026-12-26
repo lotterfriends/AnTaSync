@@ -11,6 +11,9 @@ server=$!
 # The app can only get this permission after it is installed, so keep trying.
 (while :; do
   adb shell appops set --uid io.github.lotterfriends.antasync MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1 || true
+  # The test asks for a link to be opened with this file, as only another app can do that.
+  adb shell "[ -e /sdcard/AnTaSyncLink ] && am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE \
+    -d 'antasync:https://sync.example.org/join/#ABCDE-FGHIJ-KLMNO-PQRST'" >/dev/null 2>&1 || true
   sleep 2
 done) &
 grant=$!
