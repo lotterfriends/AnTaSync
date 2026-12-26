@@ -120,7 +120,7 @@ section.fields { gap: 12px; justify-items: start; }
 #otp-setup svg { width: 200px; background: #fff; border-radius: 8px; }
 
 @media (max-width: 760px) {
-  header { flex-wrap: wrap; gap: 0 16px; padding-block: 10px; }
+  header { flex-wrap: wrap; gap: 10px 16px; padding-block: 12px; }
   #menu { gap: 8px; }
   #menu button { padding-inline: 12px; white-space: nowrap; }
   thead { display: none; }
