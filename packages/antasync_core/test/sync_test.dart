@@ -807,6 +807,7 @@ void main() {
     addTearDown(() => http.close(force: true));
     final signIn = await http.postUrl(managed.url.resolve('/v1/admin/session'));
     signIn.headers.set('authorization', 'Bearer $password');
+    signIn.write('{}');
     final signedIn = await signIn.close();
     await signedIn.drain<void>();
     final approve = await http.patchUrl(managed.url.resolve('/v1/admin/vaults/${a.vault.keys.vaultId}'));

@@ -1,7 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
-import qrcode from 'qrcode-generator';
 import { bad, bearer, HttpError, readJson, sameSecret, sendJson, VAULT_ID } from './http.ts';
 import { matchOtp, newOtpSecret, OTP_SECRET } from './otp.ts';
 import { isNewPasskey, isSignedBy, readClientData, type Passkey } from './passkey.ts';
@@ -243,6 +242,8 @@ export function createAdmin(store: Store, password: string, changed: (vaultId: s
       // Nothing is stored until a code shows that the app has the secret.
       const secret = newOtpSecret();
       const link = `otpauth://totp/AnTaSync:admin?secret=${secret}&issuer=AnTaSync`;
+      // Loaded when needed, like the database drivers: the rest of the server runs without installed packages.
+      const { default: qrcode } = await import('qrcode-generator');
       const qr = qrcode(0, 'M');
       qr.addData(link);
       qr.make();
