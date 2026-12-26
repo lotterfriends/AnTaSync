@@ -94,8 +94,10 @@ Under “Sign-in options” you can protect the page further:
 - **Passkeys** sign you in with fingerprint, face or PIN instead of the password. They need HTTPS and a server with a name, and
   belong to the name they were made under.
 - **One-time codes** from an authenticator app are then needed in addition to the password. After five wrong codes, codes are
-  refused for 15 minutes. If you lose the app, sign in with a passkey, or set another `ANTASYNC_ADMIN_PASSWORD`, which turns
-  the codes off.
+  refused for 15 minutes. If you lose the app, sign in with a passkey, or set another password.
+
+Another `ANTASYNC_ADMIN_PASSWORD` ends all sessions, turns the codes off and removes the passkeys. Set them up again afterwards.
+Do this as well if someone else may have been on the page.
 
 Name, email and address are only for you. The apps do not get them, and unlike the files they are **not encrypted** on the server.
 They are personal data, so mention them in your privacy policy. Without the password, the page does not exist and new vaults

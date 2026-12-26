@@ -109,7 +109,13 @@ test('a new vault waits for approval, and can be locked again', async () => {
   assert.equal((await admin('PATCH', `/vaults/${vaultId}`, { approved: false })).status, 204);
   assert.equal((await waiting).status, 403);
 
-  assert.equal((await device('DELETE', '/vault', token, { vaultId })).status, 204, 'leaving is always possible');
+  // Leaving is always possible.
+  const joining = { vaultId, deviceId: hex(), encName: 'eA', invite: (await store.createInvite(vaultId, 60_000))!.invite };
+  const second = ((await (await device('POST', '/join', '-', joining)).json()) as { token: string }).token;
+  const [first] = await store.listDevices(vaultId);
+  assert.equal((await device('DELETE', `/devices/${first!.deviceId}`, second)).status, 403, 'but not removing others');
+  assert.equal((await device('DELETE', `/devices/${joining.deviceId}`, second)).status, 204);
+  assert.equal((await device('DELETE', '/vault', token, { vaultId })).status, 204);
   assert.equal(await find(vaultId), undefined);
 });
 
@@ -243,6 +249,16 @@ test('a passkey signs in on its own page, and each answer only once', async () =
   assert.equal(await use(answer(client('get', await challenge()), authenticator(5, 'evil.example'))), 401);
   assert.equal(await use(good), 204);
   assert.equal(await use(good), 401);
+
+  // Another password voids it, so that nobody keeps a way in.
+  const other = createServer(createApp(store, SETUP, undefined, 'another-password-here').handler);
+  await new Promise<void>((done) => other.listen(0, '127.0.0.1', done));
+  const url = `http://127.0.0.1:${(other.address() as AddressInfo).port}/v1/admin`;
+  assert.equal(((await (await fetch(`${url}/session`)).json()) as { passkeys: boolean }).passkeys, false);
+  const { challenge: theirs } = (await (await fetch(`${url}/challenge`)).json()) as { challenge: string };
+  const refused = await fetch(`${url}/session/passkey`, { method: 'POST', body: JSON.stringify(answer(client('get', theirs))) });
+  assert.equal(refused.status, 401);
+  other.close();
 
   const { passkeys } = (await (await admin('GET', '/security')).json()) as { passkeys: { id: string; name: string; lastUsed: number }[] };
   assert.equal(passkeys.length, 1);

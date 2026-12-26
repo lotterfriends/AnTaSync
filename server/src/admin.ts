@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { bad, bearer, checkSameOrigin, HttpError, readJson, sameSecret, sendJson, SessionCookie, VAULT_ID } from './http.ts';
 import { matchOtp, newOtpSecret, OTP_SECRET } from './otp.ts';
 import { isNewPasskey, isSignedBy, readClientData, type Passkey } from './passkey.ts';
-import type { Store, VaultChanges } from './store.ts';
+import type { Store, StoredPasskey, VaultChanges } from './store.ts';
 
 export const MIN_ADMIN_PASSWORD = 16;
 const SESSION_HOURS = 12;
@@ -68,11 +68,12 @@ function changesFrom(body: Record<string, unknown>): VaultChanges {
 
 /** `changed` is called after a vault was locked, unlocked or deleted, so that waiting devices learn about it. */
 export function createAdmin(store: Store, password: string, changed: (vaultId: string) => void): Admin {
-  // Made from the password. Sessions survive a restart, and a new password ends them. It also switches off the one-time
-  // codes, which is the way back in for an operator who lost the phone.
+  // Made from the password. Everything survives a restart, and a new password ends all sessions, switches off the one-time
+  // codes and voids the passkeys. That locks out an intruder, and is the way back in for an operator who lost the phone.
   const keyFor = (purpose: string): Buffer => createHash('sha256').update(`antasync admin ${purpose}\n${password}`).digest();
   const sessionKey = keyFor('session');
   const otpKey = keyFor('otp');
+  const passkeyKey = keyFor('passkey');
   const challengeKey = randomBytes(32);
   const cookie = new SessionCookie('antasync-admin', '/v1/admin');
   const sign = (key: Buffer, text: string): string => createHmac('sha256', key).update(text).digest('base64url');
@@ -163,12 +164,19 @@ export function createAdmin(store: Store, password: string, changed: (vaultId: s
     return true;
   }
 
+  const macFor = ({ credentialId, publicKey, origin }: Passkey): string =>
+    sign(passkeyKey, `${credentialId}.${publicKey.toString('base64url')}.${origin}`);
+
+  /** Those that were added under the current password. The others do not count. */
+  const validPasskeys = async (): Promise<StoredPasskey[]> =>
+    (await store.listPasskeys()).filter((passkey) => sameSecret(passkey.mac, macFor(passkey)));
+
   async function signInWithPasskey(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body = await readJson(req);
     const credentialId = binary(body, 'credentialId').toString('base64url');
     const clientData = binary(body, 'clientData');
     const client = readClientData(clientData, 'webauthn.get');
-    const passkey = (await store.listPasskeys()).find((known) => known.credentialId === credentialId);
+    const passkey = (await validPasskeys()).find((known) => known.credentialId === credentialId);
     const valid =
       client !== undefined &&
       passkey !== undefined &&
@@ -191,7 +199,9 @@ export function createAdmin(store: Store, password: string, changed: (vaultId: s
     };
     const name = line(body, 'name', MAX_NAME);
     if (!isNewPasskey(passkey, binary(body, 'authenticatorData')) || !useChallenge(client.challenge)) throw bad('passkey');
-    if (!(await store.addPasskey(passkey, name))) throw new HttpError(409, 'passkey-exists');
+    const valid = new Set((await validPasskeys()).map(({ id }) => id));
+    for (const { id } of await store.listPasskeys()) if (!valid.has(id)) await store.removePasskey(id);
+    if (!(await store.addPasskey(passkey, name, macFor(passkey)))) throw new HttpError(409, 'passkey-exists');
     done(res);
   }
 
@@ -202,7 +212,7 @@ export function createAdmin(store: Store, password: string, changed: (vaultId: s
     checkSameOrigin(req);
 
     if (route === 'GET /session') {
-      return sendJson(res, 200, { signedIn: await signedIn(req), passkeys: (await store.listPasskeys()).length > 0 });
+      return sendJson(res, 200, { signedIn: await signedIn(req), passkeys: (await validPasskeys()).length > 0 });
     }
     if (route === 'POST /session') {
       const given = bearer(req);
@@ -225,7 +235,7 @@ export function createAdmin(store: Store, password: string, changed: (vaultId: s
     if (!(await signedIn(req))) throw new HttpError(401, 'unauthorized');
 
     if (route === 'GET /security') {
-      const passkeys = (await store.listPasskeys()).map(({ publicKey, ...rest }) => rest);
+      const passkeys = (await validPasskeys()).map(({ publicKey, mac, ...rest }) => rest);
       return sendJson(res, 200, { otp: (await otpSecret()) !== undefined, passkeys });
     }
     if (route === 'POST /otp') {

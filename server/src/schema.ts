@@ -88,7 +88,7 @@ export async function createSchema(db: Database): Promise<void> {
   // The passkeys of the operator. `id` is the hash of the id that the browser uses, which can be longer than a key may be.
   await db.run(`CREATE TABLE IF NOT EXISTS passkeys (
     id ${id} PRIMARY KEY, credential_id ${text} NOT NULL, public_key ${text} NOT NULL, origin ${text} NOT NULL,
-    name ${words}, created_at ${int} NOT NULL, last_used ${int}
+    mac ${id} NOT NULL, name ${words}, created_at ${int} NOT NULL, last_used ${int}
   ) ${table}`);
   // Codes that were sent by email. `id` is the hash of the address.
   await db.run(`CREATE TABLE IF NOT EXISTS email_codes (
