@@ -11,6 +11,7 @@ import { Store } from './store.ts';
 
 const HOUR = 60 * 60 * 1000;
 const RECOVERY_INVITE_TTL = HOUR;
+const GB = 1e9;
 
 function fail(message: string): never {
   console.error(message);
@@ -54,6 +55,22 @@ async function printInvite(store: Store, requested: string | undefined): Promise
   if (!vaultId || !vaults.includes(vaultId)) fail(`Name one of these vaults: ${vaults.join(', ') || '(none)'}`);
   const created = await store.createInvite(vaultId, RECOVERY_INVITE_TTL);
   console.log(`Invite for vault ${vaultId}, valid once within the next hour:\n${created!.invite}`);
+}
+
+/** Shows what the vaults take up, or gives one a limit of its own. A running server follows at once. */
+async function changeQuota(store: Store, vaultId: string | undefined, limit: string | undefined): Promise<void> {
+  if (vaultId) {
+    const gigabytes = limit === 'default' ? null : Number(limit || NaN);
+    if (gigabytes !== null && !(gigabytes >= 0 && gigabytes <= 1e6)) {
+      fail('Add the limit in GB, 0 for no limit, or "default".');
+    }
+    const bytes = gigabytes === null ? null : Math.round(gigabytes * GB);
+    if (!(await store.setQuota(vaultId, bytes))) fail(`There is no vault ${vaultId}.`);
+  }
+  for (const id of vaultId ? [vaultId] : await store.listVaults()) {
+    const { used, limit } = await store.usage(id);
+    console.log(`${id}  ${(used / GB).toFixed(3)} GB of ${limit === null ? 'unlimited' : `${limit / GB} GB`}`);
+  }
 }
 
 function serve(store: Store): void {
@@ -103,9 +120,10 @@ function serve(store: Store): void {
 
 /** Opens the store, and gives a database that is starting at the same time half a minute to get ready. */
 async function openStore(): Promise<Store> {
+  const defaultQuota = Math.round(numberFromEnv('ANTASYNC_QUOTA_GB', 1) * GB);
   for (let left = 15; ; left--) {
     try {
-      return await Store.open(dataDir, env['ANTASYNC_DATABASE_URL']);
+      return await Store.open(dataDir, env['ANTASYNC_DATABASE_URL'], defaultQuota);
     } catch (error) {
       const { code, message } = error as NodeJS.ErrnoException;
       // 57P03: PostgreSQL is starting up.
@@ -118,7 +136,7 @@ async function openStore(): Promise<Store> {
 }
 
 async function main(): Promise<void> {
-  const [command = 'serve', argument] = process.argv.slice(2);
+  const [command = 'serve', argument, limit] = process.argv.slice(2);
   if (command === 'serve') {
     serve(await openStore());
   } else if (command === 'invite') {
@@ -132,10 +150,14 @@ async function main(): Promise<void> {
     await store.close();
     if (!deleted) fail(`There is no vault ${argument}.`);
     console.log(`Deleted vault ${argument} with everything in it.`);
+  } else if (command === 'quota') {
+    const store = await openStore();
+    await changeQuota(store, argument, limit);
+    await store.close();
   } else if (command === 'setup-token') {
     console.log(loadSetupToken());
   } else {
-    fail('Usage: antasync-server [serve | setup-token | invite [vaultId] | delete-vault vaultId]');
+    fail('Usage: antasync-server [serve | setup-token | invite [vaultId] | delete-vault vaultId | quota [vaultId GB|default]]');
   }
 }
 
