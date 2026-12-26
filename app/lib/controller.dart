@@ -8,7 +8,9 @@ import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'autostart.dart';
 import 'background.dart';
+import 'desktop.dart';
 
 Future<ConfigStore> openConfigStore() async => Platform.isAndroid
     ? ConfigStore(p.join((await getApplicationSupportDirectory()).path, 'antasync'))
@@ -66,7 +68,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // On Android the system may freeze the app at any time once it is out of sight. WorkManager
-    // takes over then. On Linux syncing goes on without a window.
+    // takes over then. On a PC syncing goes on without a window.
     if (!Platform.isAndroid || vault == null) return;
     if (state == AppLifecycleState.resumed) {
       unawaited(_start());
@@ -130,12 +132,13 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     }
     vault = null;
     await cancelBackgroundSync();
-    if (Platform.isLinux) autostart = false;
+    if (isDesktop) autostart = false;
     notifyListeners();
   }
 
   Future<void> quit() async {
     await _stop();
+    if (Platform.isWindows) await TrayIcon.remove();
     exit(0);
   }
 
@@ -173,30 +176,11 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
   set themeMode(ThemeMode value) => _set('theme', value.name);
 
-  File get _autostartFile {
-    final env = Platform.environment;
-    final config = env['XDG_CONFIG_HOME'] ?? p.join(env['HOME']!, '.config');
-    return File(p.join(config, 'autostart', 'io.github.lotterfriends.antasync.desktop'));
-  }
-
-  /// Whether AnTaSync starts with the desktop session, without a window. Linux only.
-  bool get autostart => _autostartFile.existsSync();
+  /// Whether AnTaSync starts with the desktop session, without a window. On a PC only.
+  bool get autostart => autostartEnabled;
 
   set autostart(bool value) {
-    if (value) {
-      // Quoting rules of the Desktop Entry Specification.
-      final program = Platform.resolvedExecutable
-          .replaceAllMapped(RegExp(r'[\\"`$]'), (m) => '\\${m[0]}')
-          .replaceAll(r'\', r'\\')
-          .replaceAll('%', '%%');
-      _autostartFile
-        ..parent.createSync(recursive: true)
-        ..writeAsStringSync(
-          '[Desktop Entry]\nType=Application\nName=AnTaSync\nExec="$program" --background\nX-GNOME-Autostart-enabled=true\n',
-        );
-    } else if (_autostartFile.existsSync()) {
-      _autostartFile.deleteSync();
-    }
+    autostartEnabled = value;
     notifyListeners();
   }
 }

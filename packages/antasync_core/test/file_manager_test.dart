@@ -105,7 +105,7 @@ void main() {
     final root = vault.config.folder;
     return {
       for (final f in Directory(root).listSync(recursive: true).whereType<File>())
-        p.relative(f.path, from: root): f.readAsStringSync(),
+        p.split(p.relative(f.path, from: root)).join('/'): f.readAsStringSync(),
     };
   }
 

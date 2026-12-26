@@ -79,8 +79,8 @@ class LocalFolder {
     } on PathNotFoundException {
       return false;
     } on FileSystemException catch (e) {
-      // A file has taken the place of the folder above.
-      return e.osError?.errorCode != _notADirectory;
+      // A file has taken the place of the folder above. Windows reports that as a missing path.
+      return Platform.isWindows || e.osError?.errorCode != _notADirectory;
     }
   }
 
