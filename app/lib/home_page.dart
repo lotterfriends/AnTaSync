@@ -4,6 +4,7 @@ import 'package:antasync_core/antasync_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'controller.dart';
+import 'desktop.dart';
 import 'devices_page.dart';
 import 'files_view.dart';
 import 'folder_picker.dart';
@@ -51,7 +52,7 @@ class _HomePageState extends State<HomePage> {
       body: SafeArea(
         child: Row(
           children: [
-            if (Platform.isLinux)
+            if (isDesktop)
               _Sidebar(destinations: destinations, selected: _selected, onSelected: select)
             else
               NavigationRail(

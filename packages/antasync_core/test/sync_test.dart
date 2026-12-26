@@ -11,7 +11,7 @@ import 'package:test/test.dart';
 
 import 'support.dart';
 
-final _isRoot = (Process.runSync('id', ['-u']).stdout as String).trim() == '0';
+final _isRoot = !Platform.isWindows && (Process.runSync('id', ['-u']).stdout as String).trim() == '0';
 
 void main() {
   late TestServer server;
@@ -374,7 +374,7 @@ void main() {
     expect((report.deleted, report.issues.single.path), (0, 'docs/x'));
     await b.sync();
     expect(b.read('docs/x'), '1');
-  }, skip: _isRoot ? 'root may read everything' : false);
+  }, skip: Platform.isWindows || _isRoot ? 'needs file permissions that keep the user out' : false);
 
   test('a new version keeps the permissions of the file', () async {
     final (a, b) = await pair();
@@ -394,7 +394,7 @@ void main() {
     expect({for (final name in modes.keys) name: a.file(name).statSync().mode & 0x1ff}, modes);
     await a.vault.restore((await a.vault.history('secret')).last);
     expect(a.file('secret').statSync().mode & 0x1ff, modes['secret']);
-  });
+  }, testOn: '!windows');
 
   test('a folder with the settings in it is refused, also through a link', () async {
     final home = Directory.systemTemp.createTempSync('antasync-home-');
@@ -524,7 +524,9 @@ void main() {
     await engine.sync();
     engine.close();
     expect(File(p.join(home.path, 'files', 'a')).readAsStringSync(), '1');
-    expect(FileStat.statSync(p.join(store.directory, 'config.json')).modeString(), 'rw-------');
+    if (!Platform.isWindows) {
+      expect(FileStat.statSync(p.join(store.directory, 'config.json')).modeString(), 'rw-------');
+    }
   });
 
   test('random changes on three devices always end in the same state', () async {
