@@ -195,7 +195,7 @@ class _SetupPageState extends State<SetupPage> {
               const SizedBox(height: 16),
               _field(_recoveryKey, 'Wiederherstellungsschlüssel', secret: true),
               const SizedBox(height: 16),
-              _field(_invite, 'Einladung', help: 'Auf dem Server erzeugen: node src/main.ts invite', secret: true),
+              _field(_invite, 'Einladung', help: 'Auf dem Server erzeugen: node antasync-server.cjs invite', secret: true),
             ],
           },
           const SizedBox(height: 16),

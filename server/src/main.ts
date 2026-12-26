@@ -95,4 +95,4 @@ const store = new Store(dataDir);
 if (command === 'serve') serve(store);
 else if (command === 'invite') printInvite(store, argument);
 else if (command === 'setup-token') console.log(loadSetupToken());
-else fail('Usage: main.ts [serve | setup-token | invite [vaultId]]');
+else fail('Usage: antasync-server [serve | setup-token | invite [vaultId]]');

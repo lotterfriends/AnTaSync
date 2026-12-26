@@ -160,7 +160,7 @@ Future<void> _setUp(String command, ArgResults args, ConfigStore store) async {
       final url = server();
       checkTls(url);
       final key = await decodeRecoveryKey(_ask('Wiederherstellungsschlüssel'));
-      final invite = _ask('Einladung (auf dem Server: node src/main.ts invite)').trim();
+      final invite = _ask('Einladung (auf dem Server: node antasync-server.cjs invite)').trim();
       await Vault.join(
         store,
         code: PairingCode(server: url, masterKey: key, invite: invite),
