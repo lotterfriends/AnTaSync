@@ -8,6 +8,16 @@ import 'package:antasync_core/antasync_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+/// Only counts, instead of starting a real sync that would go on after the test.
+class _Controller extends AppController {
+  _Controller(super.store);
+
+  int syncs = 0;
+
+  @override
+  void syncNow({bool allowMassDeletion = false}) => syncs++;
+}
+
 void main() {
   testWidgets('the storage on the server is shown, and older versions can be deleted', (tester) async {
     tester.view.physicalSize = const Size(400, 1600);
@@ -42,7 +52,7 @@ void main() {
           folder: '${home.path}/files',
         ),
       );
-    final controller = AppController(store);
+    final controller = _Controller(store);
     controller.vault = await tester.runAsync<Vault?>(() => Vault.open(store));
 
     Future<void> waitFor(Finder finder) async {
@@ -60,6 +70,7 @@ void main() {
     await tester.tap(find.text('Delete'));
     await waitFor(find.text('600 MB of 1.0 GB used'));
     expect(find.text('Make room'), findsNothing);
+    expect(controller.syncs, 1, reason: 'what did not fit may do so now');
 
     // Ends the timers of idle connections.
     controller.vault!.close();
