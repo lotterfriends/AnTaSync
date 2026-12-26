@@ -57,8 +57,22 @@ MySQL. Both have to be from the same time.
 
 ### PostgreSQL and MySQL
 
-By default the server keeps its database in an SQLite file, which is enough for a household. To use a database server
-instead, create an empty database and name it in `ANTASYNC_DATABASE_URL`. The tables are created at the first start.
+By default the server keeps its database in an SQLite file. **Stay with it unless you have a reason not to.** A database
+server does not make syncing faster for a few devices: SQLite answers from within the server, without a connection to
+another program, and the contents of the files are not in the database anyway. What limits the speed is mostly the
+network and the disk.
+
+PostgreSQL or MySQL are worth it if
+
+- many devices sync at the same time. With SQLite the server handles one query after the other, with a database server
+  several at once.
+- you already run a database server, with its own backups and monitoring, and want everything in one place.
+
+Between the two there is no difference for AnTaSync. Take the one you know. The apps and the command line always use
+SQLite for their own state, whatever the server uses.
+
+To use a database server, create an empty database and name it in `ANTASYNC_DATABASE_URL`. The tables are created at the
+first start.
 
     ANTASYNC_DATABASE_URL=postgres://user:password@db.example.org/antasync?sslmode=verify-full
     ANTASYNC_DATABASE_URL=mysql://user:password@db.example.org/antasync?ssl={"rejectUnauthorized":true}
