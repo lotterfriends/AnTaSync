@@ -13,7 +13,7 @@ import 'manifest.dart';
 import 'state.dart';
 
 /// Why a file, or the whole sync, needs attention.
-enum IssueKind { unreadable, badName, caseCollision, link, fileError, damaged }
+enum IssueKind { unreadable, badName, caseCollision, link, fileError, damaged, quota }
 
 typedef SyncIssue = ({IssueKind kind, String path, String detail});
 
@@ -37,6 +37,9 @@ class SyncBusyException implements Exception {}
 class FolderMissingException implements Exception {}
 
 class SyncCancelledException implements Exception {}
+
+/// The file does not fit into the vault any more.
+class QuotaException implements Exception {}
 
 /// So many files are gone at once that it looks like an accident. Nothing was deleted elsewhere.
 class MassDeletionException implements Exception {
@@ -68,6 +71,9 @@ class SyncEngine {
   late final bool _caseInsensitive = _folder.detectCaseInsensitive();
   bool _cancelled = false;
   bool _lastPass = false;
+
+  /// Encrypted bytes that uploads under way have yet to send.
+  int _pendingBytes = 0;
 
   DateTime? get lastSync => _state.lastSync;
 
@@ -503,9 +509,14 @@ class SyncEngine {
           report.issues.add((kind: IssueKind.fileError, path: task.path, detail: e.osError?.message ?? e.message));
         } on DecryptionException {
           report.issues.add((kind: IssueKind.damaged, path: task.path, detail: ''));
+        } on QuotaException {
+          // Smaller files may still fit, and everything else goes on.
+          report.issues.add((kind: IssueKind.quota, path: task.path, detail: ''));
         } on ApiException catch (e, trace) {
           // Another device was faster, or the version is already gone. Fetch the news and look again.
-          if (e.status == 409 || e.status == 422 || e.status == 404) {
+          if (e.code == 'quota-exceeded') {
+            report.issues.add((kind: IssueKind.quota, path: task.path, detail: ''));
+          } else if (e.status == 409 || e.status == 422 || e.status == 404) {
             settled = false;
             // Still missing after several looks: the server has lost it.
             if (_lastPass && e.status == 404) {
@@ -632,18 +643,38 @@ class SyncEngine {
     final baseRev = remote?.rev ?? 0;
     final positions = <String, int>{for (var i = 0; i < chunks.length; i++) chunks[i]: i * chunkSize};
     final ids = positions.keys.toList();
+    var pending = 0;
     final file = await File(_folder.absolute(path)).open();
     try {
+      int sealedSize(String id) => min(chunkSize, local.size - positions[id]!) + sealOverhead;
+      final missing = <String>[];
+      int? free;
       for (var start = 0; start < ids.length; start += 1000) {
-        for (final id in await _api.missingChunks(ids.sublist(start, min(start + 1000, ids.length)))) {
-          _checkCancelled();
-          final position = positions[id] ?? (throw ApiException(200, 'not-antasync'));
-          final plaintext = await readChunk(file, position);
-          if (await keys.chunkId(plaintext) != id) throw FileChangedException();
-          await _api.putChunk(id, await keys.sealChunk(id, plaintext));
-        }
+        _checkCancelled();
+        final answer = await _api.missingChunks(ids.sublist(start, min(start + 1000, ids.length)));
+        if (!answer.missing.every(positions.containsKey)) throw ApiException(200, 'not-antasync');
+        missing.addAll(answer.missing);
+        free = answer.free;
+      }
+      pending = missing.fold(0, (sum, id) => sum + sealedSize(id));
+      // Looked at first, because half a file would take up the rest of the room until the server cleans up. Metadata
+      // take up some as well: 62 bytes for each chunk, and a bit for the path.
+      final metadata = 1000 + path.length * 4 + chunks.length * 64;
+      if (free != null && missing.isNotEmpty && pending + metadata > free - _pendingBytes) {
+        pending = 0;
+        throw QuotaException();
+      }
+      _pendingBytes += pending;
+      for (final id in missing) {
+        _checkCancelled();
+        final plaintext = await readChunk(file, positions[id]!);
+        if (await keys.chunkId(plaintext) != id) throw FileChangedException();
+        await _api.putChunk(id, await keys.sealChunk(id, plaintext));
+        pending -= sealedSize(id);
+        _pendingBytes -= sealedSize(id);
       }
     } finally {
+      _pendingBytes -= pending;
       await file.close();
     }
     if (_folder.stat(path) != local) throw FileChangedException();

@@ -114,7 +114,9 @@ local machine, or explicit consent of the user) and do not follow redirects.
 | `GET /files/:fileId`                  |                                        | `{fileId, rev, seq, meta}`: the current version                    |
 | `PUT /files/:fileId`                  | `{baseRev, meta, chunks}`              | `{rev, seq}`                                                       |
 | `GET /files/:fileId/history`          |                                        | `{versions: [{rev, meta, createdAt}]}`, newest first               |
-| `POST /chunks/missing`                | `{ids}`, at most 10,000                | `{missing: [id]}`                                                  |
+| `DELETE /history`                     |                                        | 204. Deletes all versions but the current ones, see below          |
+| `GET /usage`                          |                                        | `{used, old, limit}` in bytes, see below                           |
+| `POST /chunks/missing`                | `{ids}`, at most 10,000                | `{missing: [id], free}`                                            |
 | `PUT /chunks/:id`                     | encrypted chunk                        | 204                                                                |
 | `GET /chunks/:id`                     |                                        | encrypted chunk                                                    |
 
@@ -132,13 +134,29 @@ Errors have the form `{error: "<code>"}`:
 | 409    | `rolled-back`    | The cursor comes from a history that the server no longer has    |
 | 413    | `too-large`      |                                                                  |
 | 422    | `missing-chunks` | `missing` names chunks that still have to be uploaded            |
-| 507    | `storage-full`   |                                                                  |
+| 507    | `quota-exceeded` | The vault has reached its storage limit                          |
+| 507    | `storage-full`   | The disk of the server is full                                   |
 
 ### Deleting a vault
 
 `DELETE /vault` erases the devices, invites, files, versions and chunks of the vault at once and for good. Any device
 of the vault may do this. `vaultId` has to be its own vault, as a safeguard against stray requests. From then on every
 token of the vault answers with 401. Clients should ask the user for an explicit confirmation, and keep local files.
+
+### Storage limit
+
+The operator can limit what a vault takes up. All its encrypted chunks and the metadata of all versions count, also older
+versions and chunks that no version uses yet. `GET /usage` returns `used`, `limit` (null if there is none) and `old`, the
+part of `used` that belongs to older versions only. `free` in the answer to `POST /chunks/missing` is what still fits, or
+null.
+
+When there is no room, uploads and commits get `quota-exceeded`. Versions without chunks and with a `meta` of at most
+16 KiB are always accepted, so that deletions get through. A client should compare the size of the missing chunks with
+`free` before it uploads any: the chunks of an unfinished upload count until the server removes them. It should go on with
+other files and with downloads, and tell the user.
+
+A deletion alone makes no room, because the older versions stay for the retention time. `DELETE /history` deletes them at
+once and for good, for all files. Clients should ask the user first.
 
 ### Following changes
 

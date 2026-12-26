@@ -751,6 +751,46 @@ void main() {
     expect(devices[0].contents.keys.where((k) => k.startsWith('.')), isEmpty);
   });
 
+  test('a full vault holds up only what does not fit, and deleting makes room', () async {
+    final (a, b) = await pair();
+    server.setQuota(a.vault.keys.vaultId, 50000);
+    a.write('first', 'x' * 30000);
+    expect((await a.sync()).issues, isEmpty);
+    a.write('big', 'y' * 30000);
+    a.write('small', 'z');
+    b.write('other', 'from B');
+    await b.sync();
+    final report = await a.sync();
+    expect(report.issues.map((i) => (i.kind, i.path)), [(IssueKind.quota, 'big')]);
+    expect(a.read('other'), 'from B');
+    final full = await a.vault.usage();
+    expect(full.limit, 50000);
+    expect(full.used, lessThan(35000), reason: 'nothing of the big file was uploaded');
+
+    a.delete('first');
+    expect((await a.sync()).issues.single.kind, IssueKind.quota);
+    expect((await a.vault.usage()).old, greaterThan(30000));
+    await a.vault.deleteOldVersions();
+    expect((await a.vault.usage()).old, 0);
+    expect((await a.sync()).issues, isEmpty);
+    await b.sync();
+    expect(b.contents, a.contents);
+    expect(b.contents.keys, unorderedEquals(['big', 'small', 'other']));
+  });
+
+  test('large files uploaded together do not leave parts of themselves in a full vault', () async {
+    final a = await TestDevice.first(server, 'A');
+    server.setQuota(a.vault.keys.vaultId, 14 * 1000 * 1000);
+    for (var i = 0; i < 4; i++) {
+      final random = Random(i);
+      final words = Uint32List.fromList([for (var n = 0; n < 9 * 250 * 1000; n++) random.nextInt(1 << 32)]);
+      a.file('f$i').writeAsBytesSync(words.buffer.asUint8List());
+    }
+    final report = await a.sync();
+    expect(report.uploaded, 1);
+    expect(report.issues, hasLength(3));
+  });
+
   test('deleting the data on the server keeps the files and signs out every device', () async {
     final a = await TestDevice.first(server, 'A');
     final b = await a.pair('B');
