@@ -70,7 +70,8 @@ your own user, without root.
 - **Files** shows the synced folder and what is still on its way. Open, add, rename, move and delete files there, or
   bring back older versions. Changes made with any other program are synced just the same.
 - **Sync** has the settings. “Change” next to the folder syncs another one, and moves your files there if you like.
-  “Appearance” switches between light, dark and the setting of the system.
+  “Appearance” switches between light, dark and the setting of the system. Colors, accent color and font come from
+  the desktop, or on Android 12 and later from the wallpaper.
 - The **tray icon** shows the state of the sync and opens the app or the folder. Closing the window does not stop
   syncing, “Quit” does.
 

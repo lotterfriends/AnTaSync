@@ -51,17 +51,58 @@ class _HomePageState extends State<HomePage> {
       body: SafeArea(
         child: Row(
           children: [
-            NavigationRail(
-              selectedIndex: _selected,
-              onDestinationSelected: select,
-              labelType: NavigationRailLabelType.all,
-              destinations: [
-                for (final (icon, label) in destinations)
-                  NavigationRailDestination(icon: Icon(icon), label: Text(label)),
-              ],
-            ),
+            if (Platform.isLinux)
+              _Sidebar(destinations: destinations, selected: _selected, onSelected: select)
+            else
+              NavigationRail(
+                selectedIndex: _selected,
+                onDestinationSelected: select,
+                labelType: NavigationRailLabelType.all,
+                destinations: [
+                  for (final (icon, label) in destinations)
+                    NavigationRailDestination(icon: Icon(icon), label: Text(label)),
+                ],
+              ),
             const VerticalDivider(width: 1),
             Expanded(child: page),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The list at the side that file managers and settings have on the desktop.
+class _Sidebar extends StatelessWidget {
+  const _Sidebar({required this.destinations, required this.selected, required this.onSelected});
+
+  final List<(IconData, String)> destinations;
+  final int selected;
+  final ValueChanged<int> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: colors.surfaceContainer,
+      child: SizedBox(
+        width: 200,
+        child: ListView(
+          padding: const EdgeInsets.all(8),
+          children: [
+            for (final (i, (icon, label)) in destinations.indexed)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 2),
+                child: ListTile(
+                  dense: true,
+                  leading: Icon(icon, size: 20),
+                  title: Text(label, style: Theme.of(context).textTheme.bodyMedium),
+                  selected: i == selected,
+                  selectedTileColor: colors.secondaryContainer,
+                  shape: const RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(6))),
+                  onTap: () => onSelected(i),
+                ),
+              ),
           ],
         ),
       ),
