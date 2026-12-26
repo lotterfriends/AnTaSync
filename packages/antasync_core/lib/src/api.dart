@@ -48,6 +48,9 @@ typedef ChangePage = ({List<RemoteChange> changes, int cursor, bool more, int he
 typedef RemoteVersion = ({int rev, String meta, DateTime createdAt});
 typedef RemoteDevice = ({String deviceId, String encName, DateTime createdAt, DateTime lastSeen});
 
+/// In bytes. [old] is the part of [used] that belongs to older versions. Without a [limit] it is null.
+typedef StorageUsage = ({int used, int old, int? limit});
+
 /// Speaks the protocol of docs/PROTOCOL.md. Knows nothing about keys or plaintext.
 class Api {
   Api(this.server, [this._token]) {
@@ -206,10 +209,18 @@ class Api {
     ];
   }
 
-  Future<List<String>> missingChunks(List<String> ids) async {
+  /// With the bytes that still fit into the vault, or null if there is no limit.
+  Future<({List<String> missing, int? free})> missingChunks(List<String> ids) async {
     final res = await _json('POST', '/chunks/missing', json: {'ids': ids});
-    return (res['missing'] as List<Object?>).cast<String>();
+    return (missing: (res['missing'] as List<Object?>).cast<String>(), free: res['free'] as int?);
   }
+
+  Future<StorageUsage> usage() async {
+    final res = await _json('GET', '/usage');
+    return (used: res['used'] as int, old: res['old'] as int, limit: res['limit'] as int?);
+  }
+
+  Future<void> deleteOldVersions() => _send('DELETE', '/history', timeout: const Duration(minutes: 10));
 
   Future<void> putChunk(String id, Uint8List sealed) =>
       _send('PUT', '/chunks/$id', bytes: sealed, timeout: const Duration(minutes: 10));

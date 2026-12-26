@@ -218,6 +218,7 @@ class StatusView extends StatelessWidget {
             subtitle: const Text('Bring back older and deleted files'),
             onTap: () => _open(context, FilesPage(controller: controller)),
           ),
+          _StorageTile(vault: vault, lastSync: status.lastSync, onRoomMade: controller.syncNow),
           const Divider(),
           if (Platform.isAndroid)
             SwitchListTile(
@@ -328,6 +329,99 @@ class _DeleteServerDataDialogState extends State<_DeleteServerDataDialog> {
           child: const Text('Delete everything'),
         ),
       ],
+    );
+  }
+}
+
+/// What the vault takes up on the server, and a way to make room.
+class _StorageTile extends StatefulWidget {
+  const _StorageTile({required this.vault, required this.lastSync, required this.onRoomMade});
+
+  final Vault vault;
+  final DateTime? lastSync;
+
+  /// What did not fit may do so now.
+  final VoidCallback onRoomMade;
+
+  @override
+  State<_StorageTile> createState() => _StorageTileState();
+}
+
+class _StorageTileState extends State<_StorageTile> {
+  StorageUsage? _usage;
+  String? _error;
+  bool _deleting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(_StorageTile old) {
+    super.didUpdateWidget(old);
+    if (old.lastSync != widget.lastSync || old.vault != widget.vault) _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final usage = await widget.vault.usage();
+      if (mounted) setState(() => _usage = usage);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.status == 404 ? 'Update the server to see this.' : describeError(e));
+    } on Exception catch (e) {
+      if (mounted) setState(() => _error = describeError(e));
+    }
+  }
+
+  Future<void> _deleteOldVersions(int bytes) async {
+    final yes = await confirm(
+      context,
+      title: 'Delete older versions?',
+      text:
+          'This makes ${formatSize(bytes)} of room on the server. Older versions and deleted files can then no longer '
+          'be restored, on any device. Your current files stay.',
+      action: 'Delete',
+    );
+    if (!yes || !mounted) return;
+    setState(() => _deleting = true);
+    try {
+      await widget.vault.deleteOldVersions();
+      widget.onRoomMade();
+    } on Exception catch (e) {
+      if (mounted) showMessage(context, describeError(e));
+    }
+    await _load();
+    if (mounted) setState(() => _deleting = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final usage = _usage;
+    final limit = usage?.limit;
+    return ListTile(
+      leading: const Icon(Icons.cloud_outlined),
+      title: const Text('Storage on the server'),
+      subtitle: usage == null
+          ? Text(_error ?? '…')
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 6,
+              children: [
+                Text(
+                  '${formatSize(usage.used)}${limit == null ? '' : ' of ${formatSize(limit)}'} used'
+                  '${usage.old == 0 ? '' : ', ${formatSize(usage.old)} of it by older versions and deleted files'}',
+                ),
+                if (limit != null) LinearProgressIndicator(value: (usage.used / limit).clamp(0, 1)),
+              ],
+            ),
+      trailing: usage == null || usage.old == 0
+          ? null
+          : TextButton(
+              onPressed: _deleting ? null : () => _deleteOldVersions(usage.old),
+              child: const Text('Make room'),
+            ),
     );
   }
 }

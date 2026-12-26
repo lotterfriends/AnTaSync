@@ -17,7 +17,7 @@ The server can read neither contents nor file names.
 - Changes reach your other devices within seconds while AnTaSync is running there. On Android it syncs about
   every 15 minutes in the background.
 - If a file was changed on two devices, both versions are kept.
-- Older and deleted versions can be restored for 30 days.
+- Older and deleted versions can be restored for 30 days, unless you delete them earlier to make room.
 - Large files travel in chunks of 4 MiB. Only changed chunks are transferred, and interrupted transfers
   continue where they stopped.
 - If many files are suddenly missing, for example because a drive is not mounted, AnTaSync asks before it
@@ -49,6 +49,7 @@ Only the first device needs the setup token from the file `setup-token` in the d
 | `ANTASYNC_HOST`, `ANTASYNC_PORT`        | Address and port                              | `127.0.0.1`, `8484` |
 | `ANTASYNC_TLS_CERT`, `ANTASYNC_TLS_KEY` | Certificate and key, if there is no proxy     |                     |
 | `ANTASYNC_RETENTION_DAYS`               | How long old versions are kept                | `30`                |
+| `ANTASYNC_QUOTA_GB`                     | Storage limit for each vault, `0` for none    | `1`                 |
 | `ANTASYNC_DATABASE_URL`                 | PostgreSQL or MySQL, see below                | SQLite              |
 | `ANTASYNC_HOMEPAGE`                     | `off` hides the homepage                      | `on`                |
 | `ANTASYNC_SETUP_TOKEN`                  | Your own setup token, at least 24 characters  | generated           |
@@ -60,6 +61,22 @@ https://antasync.de. The sync protocol is always below `/v1`. If your server sho
 
 If you have to name yourself as the operator, put your own pages into the folder `legal` in the data folder, as
 `imprint.html` and `privacy.html`. The homepage then links to them. They are read when the server starts.
+
+**Storage limit:** each user has a vault, and each vault may take up 1 GB, or what `ANTASYNC_QUOTA_GB` says. Older versions
+and deleted files count until they expire. Everyone sees in the app under **Sync** how much is used, and can delete the older
+versions there to make room. When a vault is full, new content stays on the device until there is room. Deletions, downloads
+and other devices go on as usual.
+
+To see what the vaults take up, or to give one of them another limit (in GB, `0` for none, or `default`), run this. The server
+may be running meanwhile, and follows at once:
+
+    antasync-server quota
+    antasync-server quota <vaultId> 5
+
+**If you update a server from before there was a limit,** it applies to the vaults that are already there as well. At the
+start, the server names those that are over it. They keep everything, but get no new content until you raise their limit.
+
+Whoever has the setup token can create more than one vault, so keep it to yourself if the limit matters.
 
 For a backup, stop the server and copy the data folder, together with a dump of the database if you use PostgreSQL or
 MySQL. Both have to be from the same time. Also stop the server while you restore one. The devices notice that the server
@@ -151,6 +168,8 @@ All packages are on the page of the [latest release](https://github.com/lotterfr
 - **Sync** has the settings. “Change” next to the folder syncs another one, and moves your files there if you like.
   “Appearance” switches between light, dark and the setting of the system. Colors, accent color and font come from
   the system, or on Android 12 and later from the wallpaper.
+- “Storage on the server”, also under **Sync**, shows how much room is left. “Make room” deletes older versions and deleted
+  files on the server for good. The commands are `antasync storage` and `antasync delete-old-versions`.
 - “Delete all data on the server”, also under **Sync**, erases your vault on the server for good and for all devices.
   The files in the synced folders stay. The command is `antasync delete-server-data`.
 - The **icon in the tray**, or in the menu bar of macOS, shows the state of the sync and opens the app or the folder.

@@ -13,6 +13,9 @@ const chunkSize = 4 * 1024 * 1024;
 const _nonceLength = 12;
 const _tagLength = 16;
 
+/// How much longer something gets by encrypting it.
+const sealOverhead = _nonceLength + _tagLength;
+
 /// Data did not decrypt: it was altered, or belongs to another key, file or revision.
 class DecryptionException implements Exception {
   DecryptionException(this.what);

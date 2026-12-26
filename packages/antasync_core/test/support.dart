@@ -40,6 +40,16 @@ class TestServer {
     await _process.exitCode;
   }
 
+  /// Limits a vault while the server runs, as its operator would.
+  void setQuota(String vaultId, int bytes) {
+    final result = Process.runSync(
+      Platform.environment['NODE'] ?? 'node',
+      [p.normalize(p.absolute('../../server/src/main.ts')), 'quota', vaultId, '${bytes / 1e9}'],
+      environment: {'ANTASYNC_DATA': dataDir.path},
+    );
+    if (result.exitCode != 0) throw StateError('${result.stderr}');
+  }
+
   Future<void> restart() async => _process = await _spawn(url.port, dataDir);
 }
 
