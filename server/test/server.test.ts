@@ -201,6 +201,39 @@ test('cleanup keeps current versions and drops old ones with their chunks', asyn
   assert.deepEqual((await store.history(vaultId, file)).map((v) => v.rev), [2]);
 });
 
+test('a file without versioning only keeps the current version, and its last content after a deletion', async () => {
+  const { vaultId, token } = await newVault();
+  const [file, shared, ...chunks] = Array.from({ length: 6 }, id) as [string, string, ...string[]];
+  for (const chunk of [shared, ...chunks]) await store.putChunk(vaultId, chunk, randomBytes(1000));
+  const commit = (baseRev: number, chunks: string[], versioned?: unknown) =>
+    call('PUT', `/files/${file}`, token, { baseRev, meta: 'eA', chunks, versioned });
+  const revs = async () => (await store.history(vaultId, file)).map((v) => v.rev);
+  const held = () => Promise.all([shared, ...chunks].map((chunk) => store.hasChunk(vaultId, chunk)));
+
+  await commit(0, [shared, chunks[0]!]);
+  await commit(1, [shared, chunks[1]!]);
+  assert.deepEqual(await revs(), [2, 1]);
+  assert.equal((await commit(2, [], 'no')).status, 400);
+
+  assert.deepEqual((await commit(2, [shared, chunks[1]!], false)).json, { rev: 3, seq: 3, versioned: false });
+  assert.deepEqual(await revs(), [3]);
+  assert.deepEqual(await held(), [true, false, true, true, true]);
+  const { used } = await store.usage(vaultId);
+  await commit(3, [shared, chunks[2]!]);
+  assert.deepEqual(await revs(), [4], 'a client that does not know about it changes nothing');
+  assert.deepEqual(await held(), [true, false, false, true, true]);
+  assert.equal((await store.usage(vaultId)).used, used - 1000, 'the room is free at once');
+
+  await commit(4, []);
+  await commit(5, []);
+  assert.deepEqual(await revs(), [6, 4], 'the last content can be restored');
+  assert.ok(await store.hasChunk(vaultId, chunks[2]!));
+
+  await commit(6, [chunks[3]!], true);
+  await commit(7, [shared]);
+  assert.deepEqual(await revs(), [8, 7, 6, 4], 'versions are kept again');
+});
+
 test('of concurrent commits on the same version exactly one wins, and the others take turns', async () => {
   const { vaultId, token } = await newVault();
   const chunks = Array.from({ length: 20 }, id);
@@ -311,7 +344,7 @@ test('data from version 0.1, without the marks, is taken over', async (t) => {
     await own.putChunk(vaultId, id(), randomBytes(50));
   });
   const db = new DatabaseSync(join(folder, 'antasync.db'));
-  db.exec('DROP TABLE info; DROP TABLE epochs; DROP TABLE deleted_vaults; ALTER TABLE vaults DROP COLUMN quota');
+  db.exec('DROP TABLE info; DROP TABLE epochs; DROP TABLE deleted_vaults; ALTER TABLE vaults DROP COLUMN quota; ALTER TABLE files DROP COLUMN versioned');
   for (const column of ['approved', 'name', 'email', 'email_confirmed', 'address']) db.exec(`ALTER TABLE vaults DROP COLUMN ${column}`);
   db.close();
   rmSync(join(folder, 'instance'));

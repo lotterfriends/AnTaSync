@@ -210,8 +210,18 @@ class Api {
     return (fileId: fileId, rev: res['rev'] as int, seq: res['seq'] as int, meta: res['meta'] as String);
   }
 
-  Future<void> commit(String fileId, {required int baseRev, required String meta, required List<String> chunks}) =>
-      _json('PUT', '/files/$fileId', json: {'baseRev': baseRev, 'meta': meta, 'chunks': chunks});
+  /// Without [versioned], the server goes on keeping older versions of the file, or not, as before. False if the server
+  /// is too old to know about that.
+  Future<bool> commit(
+    String fileId, {
+    required int baseRev,
+    required String meta,
+    required List<String> chunks,
+    bool? versioned,
+  }) async {
+    final json = {'baseRev': baseRev, 'meta': meta, 'chunks': chunks, 'versioned': ?versioned};
+    return (await _json('PUT', '/files/$fileId', json: json))['versioned'] == versioned;
+  }
 
   Future<List<RemoteVersion>> history(String fileId) async {
     final res = await _json('GET', '/files/$fileId/history');

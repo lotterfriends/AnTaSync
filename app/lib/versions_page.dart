@@ -56,7 +56,11 @@ class _FilesPageState extends State<FilesPage> {
                       itemBuilder: (context, i) => ListTile(
                         leading: Icon(shown[i].deleted ? Icons.delete_outline : Icons.insert_drive_file_outlined),
                         title: Text(shown[i].path),
-                        subtitle: Text(shown[i].deleted ? 'Deleted by ${shown[i].device}' : formatSize(shown[i].size)),
+                        subtitle: Text(
+                          shown[i].deleted
+                              ? 'Deleted by ${shown[i].device}'
+                              : '${formatSize(shown[i].size)}${shown[i].versioned ? '' : ', without older versions'}',
+                        ),
                         onTap: () => Navigator.push(
                           context,
                           MaterialPageRoute<void>(
@@ -100,13 +104,46 @@ class _HistoryPageState extends State<HistoryPage> {
     }
   }
 
+  Future<void> _setVersioned(bool versioned, VoidCallback reload) async {
+    if (!versioned) {
+      final yes = await confirm(
+        context,
+        title: 'Keep only the current version?',
+        text:
+            'This deletes the older versions of this file on the server for good, and keeps no new ones. It saves room '
+            'for files that change very often. It applies to all your devices.',
+        action: 'Delete older versions',
+      );
+      if (!yes || !mounted) return;
+    }
+    setState(() => _busy = true);
+    try {
+      await widget.controller.vault!.setVersioned(widget.path, versioned);
+      widget.controller.syncNow();
+      if (mounted) reload();
+    } on Exception catch (e) {
+      if (mounted) showMessage(context, describeError(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(widget.path)),
     body: Loader(
       load: () => widget.controller.vault!.history(widget.path),
-      builder: (context, versions, _) => PageBody(
+      builder: (context, versions, reload) => PageBody(
         children: [
+          if (versions.firstOrNull?.manifest case Manifest(deleted: false, :final versioned)) ...[
+            SwitchListTile(
+              title: const Text('Keep older versions'),
+              subtitle: const Text('Turn this off for files that change very often'),
+              value: versioned,
+              onChanged: _busy ? null : (value) => _setVersioned(value, reload),
+            ),
+            const Divider(),
+          ],
           for (final (i, version) in versions.indexed)
             ListTile(
               title: Text(formatTime(version.createdAt)),
