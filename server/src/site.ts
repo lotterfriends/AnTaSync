@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { extname } from 'node:path';
+import { extname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { readSiteFiles } from './site-files.ts';
 
@@ -16,6 +17,9 @@ const TYPES: Record<string, string> = {
 };
 const COMPRESSED = new Set(['.png', '.webp', '.woff2']);
 
+/** Pages that differ from server to server, because they name its operator. Path → text of the link to it. */
+const LEGAL_PAGES = { '/imprint.html': 'Legal notice', '/privacy.html': 'Privacy' };
+
 const SECURITY_HEADERS = {
   'content-security-policy':
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -26,10 +30,31 @@ const SECURITY_HEADERS = {
 /** Answers the request if `path` belongs to the homepage. Returns false if it does not. */
 export type Site = (req: IncomingMessage, res: ServerResponse, path: string) => boolean;
 
-export function loadSite(): Site {
+function readIfExists(file: string): Buffer | undefined {
+  try {
+    return readFileSync(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+/** The operator's own legal pages come from `legalDir`. The homepage links to those that exist. */
+export function loadSite(legalDir: string): Site {
+  const contents = new Map<string, Buffer>();
+  for (const [path, base64] of Object.entries(readSiteFiles())) contents.set(path, Buffer.from(base64, 'base64'));
+  let links = '';
+  for (const [path, label] of Object.entries(LEGAL_PAGES)) {
+    const page = readIfExists(join(legalDir, path));
+    if (!page) continue;
+    contents.set(path, page);
+    links += `<a href="${path}">${label}</a>`;
+  }
+  const home = contents.get('/index.html')!.toString('utf8');
+  contents.set('/index.html', Buffer.from(home.replace('<!-- legal pages -->', links)));
+
   const files = new Map(
-    Object.entries(readSiteFiles()).map(([path, base64]) => {
-      const body = Buffer.from(base64, 'base64');
+    [...contents].map(([path, body]) => {
       const extension = extname(path);
       const compressible = !COMPRESSED.has(extension);
       const headers = {
