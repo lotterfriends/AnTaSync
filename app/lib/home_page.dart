@@ -218,7 +218,7 @@ class StatusView extends StatelessWidget {
             subtitle: const Text('Bring back older and deleted files'),
             onTap: () => _open(context, FilesPage(controller: controller)),
           ),
-          _StorageTile(vault: vault, lastSync: status.lastSync),
+          _StorageTile(vault: vault, lastSync: status.lastSync, onRoomMade: controller.syncNow),
           const Divider(),
           if (Platform.isAndroid)
             SwitchListTile(
@@ -335,10 +335,13 @@ class _DeleteServerDataDialogState extends State<_DeleteServerDataDialog> {
 
 /// What the vault takes up on the server, and a way to make room.
 class _StorageTile extends StatefulWidget {
-  const _StorageTile({required this.vault, required this.lastSync});
+  const _StorageTile({required this.vault, required this.lastSync, required this.onRoomMade});
 
   final Vault vault;
   final DateTime? lastSync;
+
+  /// What did not fit may do so now.
+  final VoidCallback onRoomMade;
 
   @override
   State<_StorageTile> createState() => _StorageTileState();
@@ -385,6 +388,7 @@ class _StorageTileState extends State<_StorageTile> {
     setState(() => _deleting = true);
     try {
       await widget.vault.deleteOldVersions();
+      widget.onRoomMade();
     } on Exception catch (e) {
       if (mounted) showMessage(context, describeError(e));
     }

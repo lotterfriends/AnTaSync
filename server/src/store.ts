@@ -45,18 +45,31 @@ export class DeviceExistsError extends Error {}
 /** The vault has no room for what should be stored. */
 export class QuotaError extends Error {}
 
-/** In bytes. `old` is the part of `used` that goes away with the older versions, `limit` is null without a limit. */
+/** In bytes. `old` is the part of `used` that `deleteOldVersions` removes, `limit` is null without a limit. */
 export interface Usage {
   used: number;
   old: number;
   limit: number | null;
 }
 
+/** Roughly what a version and its reference to a chunk take up in the database, besides the metadata. */
+const VERSION_BYTES = 200;
+const REFERENCE_BYTES = 150;
+
 /**
- * A version without chunks and with no more metadata than this is stored even if the vault is full. The server cannot
- * tell deletions from other versions, and they have to get through, because they are the way to make room.
+ * Commits get through in a full vault, because deleting and renaming have to, and the content they refer to is already
+ * stored and counted. They only end when the versions alone take up a tenth of the limit, or this much in a small vault.
  */
-const ALWAYS_ALLOWED_META = 16 * 1024;
+const MIN_VERSION_ROOM = 16e6;
+
+/** Chunks that no version refers to can belong to a running upload for this long, even if the user wants to make room. */
+const UPLOAD_GRACE_MS = 60 * 60 * 1000;
+
+/** What a vault takes up, in bytes: its chunks, and its versions in the database. */
+interface Size {
+  chunks: number;
+  versions: number;
+}
 
 const newToken = (): string => randomBytes(32).toString('base64url');
 const placeholders = (count: number, one = '?'): string => Array(count).fill(one).join(', ');
@@ -104,7 +117,9 @@ export class Store {
   /** Stands for this run of the server. A restored backup never knows the epochs that came after it. */
   readonly #epoch = randomBytes(16).toString('hex');
   /** The bytes that each vault takes up, as far as needed since the last cleanup. */
-  readonly #used = new Map<string, Promise<{ bytes: number }>>();
+  readonly #used = new Map<string, Promise<Size>>();
+  /** What is being written right now. Kept apart, so that counting anew does not lose it. */
+  readonly #writing = new Map<string, Size>();
   /** For vaults without a limit of their own. In bytes, 0 for no limit. */
   readonly #defaultQuota: number;
 
@@ -337,63 +352,104 @@ export class Store {
     return Number(row?.['quota'] ?? this.#defaultQuota) || null;
   }
 
-  /** Counts everything stored for a vault: chunks, also those of older versions and unfinished uploads, and metadata. */
-  #usedBy(vaultId: string): Promise<{ bytes: number }> {
+  /** Counts everything stored for a vault, also older versions and chunks of unfinished uploads. */
+  #usedBy(vaultId: string): Promise<Size> {
     const known = this.#used.get(vaultId);
     if (known) return known;
     const counted = (async () => {
       const [chunks] = await this.#db.all('SELECT SUM(size) AS bytes FROM chunks WHERE vault_id = ?', vaultId);
-      const [meta] = await this.#db.all('SELECT SUM(LENGTH(meta)) AS bytes FROM versions WHERE vault_id = ?', vaultId);
-      return { bytes: Number(chunks?.['bytes'] ?? 0) + Number(meta?.['bytes'] ?? 0) };
+      return { chunks: Number(chunks?.['bytes'] ?? 0), versions: await this.#versionBytes(vaultId, '') };
     })();
     this.#used.set(vaultId, counted);
     counted.catch(() => this.#used.delete(vaultId));
     return counted;
   }
 
-  /**
-   * Adds `bytes` to what the vault takes up, or throws a `QuotaError`. The result takes them off again. If everything is
-   * counted anew at the same moment, a running upload may be missing in it until the next cleanup.
-   */
-  async #reserve(vaultId: string, bytes: number, always = false): Promise<() => void> {
+  /** `condition` is SQL about the version `v`. */
+  async #versionBytes(vaultId: string, condition: string): Promise<number> {
+    const [versions] = await this.#db.all(
+      `SELECT COUNT(*) AS n, SUM(LENGTH(v.meta)) AS bytes FROM versions v WHERE v.vault_id = ? ${condition}`,
+      vaultId,
+    );
+    const [references] = await this.#db.all(
+      `SELECT COUNT(*) AS n FROM version_chunks c
+       JOIN versions v ON v.vault_id = c.vault_id AND v.file_id = c.file_id AND v.rev = c.rev
+       WHERE v.vault_id = ? ${condition}`,
+      vaultId,
+    );
+    return (
+      Number(versions?.['bytes'] ?? 0) +
+      Number(versions?.['n'] ?? 0) * VERSION_BYTES +
+      Number(references?.['n'] ?? 0) * REFERENCE_BYTES
+    );
+  }
+
+  /** Does `work`, which adds `bytes` to the vault, or throws a `QuotaError`. `work` tells whether it did add them. */
+  async #within<T>(vaultId: string, kind: keyof Size, bytes: number, work: () => Promise<[T, boolean]>): Promise<T> {
     const limit = await this.#limit(vaultId);
     const used = await this.#usedBy(vaultId);
     // Nothing may wait between looking and adding.
-    if (!always && bytes > 0 && limit !== null && used.bytes + bytes > limit) throw new QuotaError();
-    used.bytes += bytes;
-    return () => void (used.bytes -= bytes);
+    const writing = this.#writing.get(vaultId) ?? { chunks: 0, versions: 0 };
+    if (limit !== null && bytes > 0) {
+      const versions = used.versions + writing.versions;
+      const fits = used.chunks + writing.chunks + versions + bytes <= limit;
+      const allowed = kind === 'versions' && versions + bytes <= Math.max(limit / 10, MIN_VERSION_ROOM);
+      if (!fits && !allowed) throw new QuotaError();
+    }
+    writing[kind] += bytes;
+    this.#writing.set(vaultId, writing);
+    let added = false;
+    try {
+      const [result, done] = await work();
+      added = done;
+      return result;
+    } finally {
+      writing[kind] -= bytes;
+      if (writing.chunks === 0 && writing.versions === 0) this.#writing.delete(vaultId);
+      // If it was counted anew in between, this may be in it twice until the next cleanup, but never not at all.
+      if (added) this.#used.get(vaultId)?.then((size) => (size[kind] += bytes), () => {});
+    }
+  }
+
+  async #total(vaultId: string): Promise<number> {
+    const used = await this.#usedBy(vaultId);
+    const writing = this.#writing.get(vaultId);
+    return used.chunks + used.versions + (writing?.chunks ?? 0) + (writing?.versions ?? 0);
   }
 
   /** The bytes that still fit into the vault, or null without a limit. */
   async free(vaultId: string): Promise<number | null> {
     const limit = await this.#limit(vaultId);
-    return limit === null ? null : Math.max(0, limit - (await this.#usedBy(vaultId)).bytes);
+    return limit === null ? null : Math.max(0, limit - (await this.#total(vaultId)));
   }
 
   async usage(vaultId: string): Promise<Usage> {
     const [chunks] = await this.#db.all(
       `SELECT SUM(size) AS bytes FROM chunks WHERE vault_id = ?
-       AND EXISTS (SELECT 1 FROM version_chunks c WHERE c.vault_id = chunks.vault_id AND c.chunk_id = chunks.id)
+       AND (touched_at <= ?
+         OR EXISTS (SELECT 1 FROM version_chunks c WHERE c.vault_id = chunks.vault_id AND c.chunk_id = chunks.id))
        AND NOT EXISTS (
          SELECT 1 FROM version_chunks c
          JOIN versions v ON v.vault_id = c.vault_id AND v.file_id = c.file_id AND v.rev = c.rev
          WHERE c.vault_id = chunks.vault_id AND c.chunk_id = chunks.id AND v.superseded_at IS NULL
        )`,
       vaultId,
+      Date.now() - UPLOAD_GRACE_MS,
     );
-    const [meta] = await this.#db.all(
-      'SELECT SUM(LENGTH(meta)) AS bytes FROM versions WHERE vault_id = ? AND superseded_at IS NOT NULL',
-      vaultId,
-    );
+    const versions = await this.#versionBytes(vaultId, 'AND v.superseded_at IS NOT NULL');
     return {
-      used: (await this.#usedBy(vaultId)).bytes,
-      old: Number(chunks?.['bytes'] ?? 0) + Number(meta?.['bytes'] ?? 0),
+      used: await this.#total(vaultId),
+      old: Number(chunks?.['bytes'] ?? 0) + versions,
       limit: await this.#limit(vaultId),
     };
   }
 
-  /** Drops all versions but the current ones before their time, with the chunks that only they needed. */
-  async deleteOldVersions(vaultId: string): Promise<void> {
+  /**
+   * Drops all versions but the current ones before their time, with the chunks that only they needed, and what uploads
+   * left behind that were never finished.
+   */
+  async deleteOldVersions(vaultId: string, uploadGraceMs = UPLOAD_GRACE_MS): Promise<void> {
+    const now = Date.now();
     const chunkIds = await this.#db.transaction(async (tx) => {
       // No commit may supersede another version in between.
       await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
@@ -406,8 +462,12 @@ export class Store {
       await tx.run('DELETE FROM versions WHERE vault_id = ? AND superseded_at IS NOT NULL', vaultId);
       return rows.map((row) => String(row['chunk_id']));
     });
-    // Without the usual grace period. If a device wants to use one of them right now, its commit is told what is missing.
-    for (const chunkId of chunkIds) await this.#removeUnused(vaultId, chunkId, Date.now());
+    // Without a grace period. If a device wants to use one of them right now, its commit is told what is missing.
+    for (const chunkId of chunkIds) await this.#removeUnused(vaultId, chunkId, now);
+    const before = now - uploadGraceMs;
+    for (const row of await this.#db.all(`SELECT id FROM chunks WHERE vault_id = ? AND ${UNUSED}`, vaultId, before)) {
+      await this.#removeUnused(vaultId, String(row['id']), before);
+    }
     this.#used.delete(vaultId);
   }
 
@@ -479,16 +539,11 @@ export class Store {
     meta: string,
     chunkIds: string[],
   ): Promise<CommitResult> {
-    const always = chunkIds.length === 0 && meta.length <= ALWAYS_ALLOWED_META;
-    const release = await this.#reserve(vaultId, meta.length, always);
-    let stored = false;
-    try {
+    const bytes = VERSION_BYTES + meta.length + new Set(chunkIds).size * REFERENCE_BYTES;
+    return this.#within(vaultId, 'versions', bytes, async () => {
       const result = await this.#commit(vaultId, fileId, baseRev, meta, chunkIds);
-      stored = result.status === 'ok';
-      return result;
-    } finally {
-      if (!stored) release();
-    }
+      return [result, result.status === 'ok'];
+    });
   }
 
   #commit(vaultId: string, fileId: string, baseRev: number, meta: string, chunkIds: string[]): Promise<CommitResult> {
@@ -617,40 +672,48 @@ export class Store {
       await mkdir(dir, { recursive: true, mode: 0o700 });
       await this.#lockChunk(vaultId, chunkId, async () => {
         const [stored] = await this.#db.all('SELECT size FROM chunks WHERE vault_id = ? AND id = ?', vaultId, chunkId);
-        const release = await this.#reserve(vaultId, data.length - Number(stored?.['size'] ?? 0));
-        let known: boolean | undefined;
-        try {
-          await rename(tmp, target);
-          // Without this, a power failure could lose the file although its content is on the disk. The folders above may
-          // be new as well.
-          for (const changed of [dir, dirname(dir), this.#chunkDir]) await syncDir(changed);
-          const now = Date.now();
-          const updated = await this.#db.run(
-            'UPDATE chunks SET size = ?, touched_at = ? WHERE vault_id = ? AND id = ?',
-            data.length,
-            now,
-            vaultId,
-            chunkId,
-          );
-          known = updated > 0;
-          if (known) return;
-          await this.#db.run(
-            'INSERT INTO chunks (vault_id, id, size, touched_at) VALUES (?, ?, ?, ?)',
-            vaultId,
-            chunkId,
-            data.length,
-            now,
-          );
-        } catch (error) {
-          release();
-          // For example because the vault was just deleted. No file may stay behind without a row.
-          known ??= await this.hasChunk(vaultId, chunkId).catch(() => true);
-          if (!known) await unlink(target).catch(() => {});
-          throw error;
-        }
+        const growth = data.length - Number(stored?.['size'] ?? 0);
+        await this.#within(vaultId, 'chunks', growth, async () => {
+          await this.#placeChunk(vaultId, chunkId, tmp, target, data.length);
+          return [undefined, true];
+        });
       });
     } catch (error) {
       await unlink(tmp).catch(() => {});
+      throw error;
+    }
+  }
+
+  /** Moves an uploaded file to its place, and notes the chunk. The caller holds its lock. */
+  async #placeChunk(vaultId: string, chunkId: string, tmp: string, target: string, size: number): Promise<void> {
+    let known: boolean | undefined;
+    try {
+      await rename(tmp, target);
+      // Without this, a power failure could lose the file although its content is on the disk. The folders above may
+      // be new as well.
+      const dir = dirname(target);
+      for (const changed of [dir, dirname(dir), this.#chunkDir]) await syncDir(changed);
+      const now = Date.now();
+      const updated = await this.#db.run(
+        'UPDATE chunks SET size = ?, touched_at = ? WHERE vault_id = ? AND id = ?',
+        size,
+        now,
+        vaultId,
+        chunkId,
+      );
+      known = updated > 0;
+      if (known) return;
+      await this.#db.run(
+        'INSERT INTO chunks (vault_id, id, size, touched_at) VALUES (?, ?, ?, ?)',
+        vaultId,
+        chunkId,
+        size,
+        now,
+      );
+    } catch (error) {
+      // For example because the vault was just deleted. No file may stay behind without a row.
+      known ??= await this.hasChunk(vaultId, chunkId).catch(() => true);
+      if (!known) await unlink(target).catch(() => {});
       throw error;
     }
   }
