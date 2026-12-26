@@ -74,7 +74,7 @@ The server also runs as a Node.js app of Plesk (Phusion Passenger). It needs Nod
 
 1. Turn on **Node.js** for the domain. The application root is for example `httpdocs`, the startup file
    `antasync-server.cjs`. As document root choose an empty folder below it, such as `httpdocs/public`, because the web
-   server delivers everything that is in the document root.
+   server delivers everything that is in the document root, and the placeholder page of the web host would hide the homepage.
 2. Set these environment variables. The paths start at the application root, and **the data has to be outside of it**.
    - `ANTASYNC_DATA=../antasync-data`
    - `ANTASYNC_LOG_FILE=../antasync-logs/server.log`, because Plesk does not show the messages of an app
