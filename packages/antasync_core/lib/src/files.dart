@@ -18,13 +18,21 @@ extension FileInfoMatch on FileInfo {
 class FileChangedException implements Exception {}
 
 class ScanResult {
+  ScanResult({required this.ignoreCase});
+
+  /// Whether `a` and `A` are the same file here.
+  final bool ignoreCase;
+
   final files = <String, FileInfo>{};
 
   /// Folders and files that could not be read. They must not be mistaken for deleted ones.
   final unreadable = <String>[];
 
-  /// Symbolic links. Neither they nor what is behind them is synced.
-  final links = <String>[];
+  /// The folders, with their paths by [key].
+  final folders = <String, String>{};
+
+  /// Symbolic links, with their paths by [key]. Neither they nor what is behind them is synced.
+  final links = <String, String>{};
 
   /// Files whose names cannot be handled.
   final badNames = <String>[];
@@ -32,12 +40,23 @@ class ScanResult {
   bool isUnreadable(String path) =>
       unreadable.any((entry) => entry.isEmpty || path == entry || path.startsWith('$entry/'));
 
+  /// The same for all spellings that mean the same file here.
+  String key(String path) => ignoreCase ? path.toLowerCase() : path;
+
   /// The link at or above [path], or null.
   String? linkAt(String path) {
-    for (final link in links) {
-      if (path == link || path.startsWith('$link/')) return link;
+    if (links.isEmpty) return null;
+    for (final part in withParents(path)) {
+      if (links[key(part)] case final link?) return link;
     }
     return null;
+  }
+}
+
+/// [path] and the folders above it, from the inside out.
+Iterable<String> withParents(String path) sync* {
+  for (var part = path; part != '.'; part = p.posix.dirname(part)) {
+    yield part;
   }
 }
 
@@ -88,8 +107,8 @@ class LocalFolder {
   static const _ownerOnly = 7 << 6;
   static const _allModes = 0xfff;
 
-  Future<ScanResult> scan() async {
-    final result = ScanResult();
+  Future<ScanResult> scan({required bool ignoreCase}) async {
+    final result = ScanResult(ignoreCase: ignoreCase);
     await _scan('', result);
     return result;
   }
@@ -107,12 +126,13 @@ class LocalFolder {
       if (isIgnoredName(name)) continue;
       final path = dir.isEmpty ? name : '$dir/$name';
       if (entry is Link) {
-        result.links.add(path);
+        result.links[result.key(path)] = path;
         continue;
       }
       if (!isValidPath(path, windows: Platform.isWindows)) {
         result.badNames.add(path);
       } else if (entry is Directory) {
+        result.folders[result.key(path)] = path;
         await _scan(path, result);
       } else {
         final info = stat(path);
@@ -191,25 +211,34 @@ class LocalFolder {
     return stat(path) ?? (throw FileChangedException());
   }
 
-  /// Moves a local file, if both ends are still as expected. With [caseOnly], both are the same file here, and the
-  /// folders above it take over the new spelling, too.
+  /// Moves a local file, if both ends are still as expected. With [caseOnly], both are the same file here.
   FileInfo move(String from, FileInfo expectedFrom, String to, FileInfo? expectedTo, {required bool caseOnly}) {
     _prepareParent(to);
     _expect(from, expectedFrom);
     if (!caseOnly) _expect(to, expectedTo);
     if (expectedTo != null) copyMode(to, File(absolute(from)));
-    File(absolute(from)).renameSync(absolute(to));
-    caseOnly ? _respellParents(from, to) : _removeEmptyParents(from);
+    if (caseOnly) {
+      respell(from, to);
+    } else {
+      File(absolute(from)).renameSync(absolute(to));
+      _removeEmptyParents(from);
+    }
     return stat(to) ?? (throw FileChangedException());
   }
 
-  void _respellParents(String from, String to) {
-    final before = p.posix.split(p.posix.dirname(from));
-    final after = p.posix.split(p.posix.dirname(to));
-    for (var i = 0; i < after.length; i++) {
-      if (before[i] == after[i]) continue;
-      final parent = p.joinAll([root, ...after.take(i)]);
-      Directory(p.join(parent, before[i])).renameSync(p.join(parent, after[i]));
+  /// Changes the spelling of a file or folder, where both names mean the same.
+  void respell(String from, String to) {
+    // Linux and Android ignore the wish if it is done in one step. Under the name in between, nothing is synced. If the
+    // app is killed right then, everything that is on the server comes back from there.
+    final between = p.join(p.dirname(absolute(to)), '$reservedPrefix-respell-${encodeBase64Url(randomBytes(9))}');
+    final isFolder = FileSystemEntity.isDirectorySync(absolute(from));
+    void rename(String a, String b) => isFolder ? Directory(a).renameSync(b) : File(a).renameSync(b);
+    rename(absolute(from), between);
+    try {
+      rename(between, absolute(to));
+    } on FileSystemException {
+      rename(between, absolute(from));
+      rethrow;
     }
   }
 

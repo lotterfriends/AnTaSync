@@ -110,6 +110,18 @@ class TestDevice {
     }
   }
 
+  /// Renames a file or folder, also if only the case changes. Linux needs two steps for that.
+  void rename(String from, String to) {
+    final between = p.join(home.path, 'between');
+    if (FileSystemEntity.isDirectorySync(file(from).path)) {
+      Directory(file(from).path).renameSync(between);
+      Directory(between).renameSync(file(to).path);
+    } else {
+      file(from).renameSync(between);
+      File(between).renameSync(file(to).path);
+    }
+  }
+
   void delete(String path) => file(path).deleteSync();
 
   /// Everything in the folder, hidden leftovers included.
