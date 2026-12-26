@@ -557,8 +557,17 @@ export class Store {
     return Number(row?.['quota'] ?? this.defaultQuota) || null;
   }
 
-  /** Counts everything stored for a vault, also older versions and chunks of unfinished uploads. */
-  #usedBy(vaultId: string): Promise<Size> {
+  /** Everything stored for a vault, also older versions and chunks of unfinished uploads. */
+  async #usedBy(vaultId: string): Promise<Size> {
+    for (;;) {
+      const counting = this.#count(vaultId);
+      const size = await counting;
+      // Otherwise something was deleted meanwhile, and what is written is not added to this one any more.
+      if (this.#used.get(vaultId) === counting) return size;
+    }
+  }
+
+  #count(vaultId: string): Promise<Size> {
     const known = this.#used.get(vaultId);
     if (known) return known;
     const counted = (async () => {
@@ -609,10 +618,12 @@ export class Store {
       added = done;
       return result;
     } finally {
+      // If it is being counted anew, this may be in it twice until the next cleanup, but never not at all. A failed count
+      // starts over with the next upload. Nothing may wait between adding it here and taking it off there.
+      const size = added && this.#used.has(vaultId) ? await this.#usedBy(vaultId).catch(() => undefined) : undefined;
+      if (size) size[kind] += bytes;
       writing[kind] -= bytes;
       if (writing.chunks === 0 && writing.versions === 0) this.#writing.delete(vaultId);
-      // If it was counted anew in between, this may be in it twice until the next cleanup, but never not at all.
-      if (added) this.#used.get(vaultId)?.then((size) => (size[kind] += bytes), () => {});
     }
   }
 
