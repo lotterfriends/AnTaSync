@@ -146,6 +146,27 @@ void main() {
     }
   });
 
+  test('partial downloads survive a restart', () async {
+    final (a, b) = await pair();
+    final data = Uint8List.fromList(List.generate(chunkSize + 9, (_) => Random().nextInt(256)));
+    a.file('f').writeAsBytesSync(data);
+    await a.sync();
+    final fileId = await a.vault.keys.fileId('f');
+    b.file('.antasync-tmp/$fileId-1')
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(data.sublist(0, chunkSize));
+    // The server can no longer deliver the first chunk, so it has to come from the partial file.
+    final first = a.vault.knownFiles().single.chunks.first;
+    Directory(server.dataDir.path)
+        .listSync(recursive: true)
+        .whereType<File>()
+        .singleWhere((f) => p.basename(f.path) == first)
+        .deleteSync();
+    await b.sync();
+    expect(b.file('f').readAsBytesSync(), data);
+    expect(b.file('.antasync-tmp').parent.listSync().map((e) => p.basename(e.path)), ['f']);
+  });
+
   test('a renamed folder is moved, not downloaded again', () async {
     final (a, b) = await pair();
     a.write('alt/foto.jpg', 'inhalt');
