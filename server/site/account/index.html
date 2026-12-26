@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your files – AnTaSync</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#00696e">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/manage.css">
+<script type="module" src="/account/script.js"></script>
+</head>
+<body>
+<header>
+  <p class="brand"><img src="/icon.svg" alt="" width="36" height="36">AnTaSync</p>
+  <div id="menu" hidden><button id="sign-out" type="button">Sign out</button></div>
+</header>
+
+<main>
+<noscript><p>This page needs JavaScript.</p></noscript>
+
+<div id="login" hidden>
+  <form id="ask" class="fields">
+    <h1>Sign in</h1>
+    <p>Enter the email address that the operator of this server has for you. You get a code there.</p>
+    <label>Email <input type="email" name="email" maxlength="254" autocomplete="email" required></label>
+    <p class="error" role="alert"></p>
+    <div class="buttons start"><button class="primary">Send code</button></div>
+  </form>
+  <form id="enter" class="fields" hidden>
+    <h1>Enter the code</h1>
+    <p>If <strong></strong> is known here, a message with a code is on its way. It can take a minute. Look in the spam folder too.</p>
+    <label>Code <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\s*[0-9]{4}\s?[0-9]{4}\s*" title="8 digits" required></label>
+    <p class="error" role="alert"></p>
+    <div class="buttons start"><button class="primary">Sign in</button><button name="back" type="button">Back</button></div>
+  </form>
+</div>
+
+<div id="account" hidden>
+  <div class="title"><h1>Your files</h1><p id="email"></p></div>
+  <p class="error" role="alert"></p>
+  <p id="none" hidden>Nothing on this server belongs to this address any more.</p>
+  <label id="choice" class="fields narrow" hidden>Vault <select></select></label>
+
+  <div id="vault" hidden>
+    <section class="panel" id="files">
+      <p id="waiting">The operator of this server has to approve you before you can use it.</p>
+      <form id="unlock" class="fields narrow">
+        <p>Your files are encrypted. Enter your recovery key to open them in this browser. It is not sent to the server, and is forgotten when you close or reload the page.</p>
+        <label>Recovery key <input type="password" name="key" autocomplete="off" spellcheck="false" required></label>
+        <p class="error" role="alert"></p>
+        <div class="buttons start"><button class="primary">Open files</button></div>
+        <p class="seen">Only do this if you trust whoever runs this server: they decide what this page does. The app does not have this risk.</p>
+      </form>
+      <div id="browser" hidden>
+        <p class="error" role="alert"></p>
+        <p id="damaged" class="error"></p>
+        <nav id="trail" aria-label="Folder"></nav>
+        <ul class="list" id="entries"></ul>
+        <p id="no-files">There are no files yet.</p>
+        <p id="progress" role="status"></p>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Storage</h2>
+      <progress max="1" aria-label="Storage in use"></progress>
+      <p id="usage"></p>
+    </section>
+
+    <section class="panel">
+      <h2>Devices</h2>
+      <ul class="list" id="devices"></ul>
+    </section>
+
+    <section class="panel">
+      <h2>What the operator noted down about you</h2>
+      <dl class="facts"><dt>Name</dt><dd id="name"></dd><dt>Address</dt><dd id="address"></dd><dt>Vault</dt><dd><code id="vault-id"></code></dd></dl>
+    </section>
+
+    <section class="panel">
+      <h2>Delete everything</h2>
+      <p>Erases your files, their older versions, your devices and the notes above from this server for good. The files on your devices stay there.</p>
+      <button id="delete" class="danger" type="button">Delete all data on the server</button>
+    </section>
+  </div>
+</div>
+</main>
+
+<dialog id="preview" aria-labelledby="preview-title">
+  <div class="fields">
+    <h2 id="preview-title"></h2>
+    <div id="content"></div>
+    <div class="buttons"><button name="close" type="button">Close</button></div>
+  </div>
+</dialog>
+</body>
+</html>
