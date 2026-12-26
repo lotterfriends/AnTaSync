@@ -5,6 +5,7 @@ import { createServer as createHttpsServer } from 'node:https';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createApp } from './app.ts';
+import { logToFile } from './log.ts';
 import { loadSite } from './site.ts';
 import { Store } from './store.ts';
 
@@ -22,6 +23,14 @@ function numberFromEnv(name: string, fallback: number): number {
 }
 
 const env = process.env;
+if (env['ANTASYNC_LOG_FILE']) {
+  const file = resolve(env['ANTASYNC_LOG_FILE']);
+  try {
+    logToFile(file);
+  } catch (error) {
+    fail(`Could not write the log file ${file}: ${(error as Error).message}`);
+  }
+}
 const dataDir = resolve(env['ANTASYNC_DATA'] ?? 'data');
 mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 
