@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { mkdir, open, rename, rm, unlink, type FileHandle } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { openDatabase, type Database, type Queries } from './database.ts';
 import { createSchema } from './schema.ts';
 
@@ -47,6 +47,21 @@ const placeholders = (count: number, one = '?'): string => Array(count).fill(one
 
 function* batches<T>(items: T[]): Generator<T[]> {
   for (let i = 0; i < items.length; i += BATCH) yield items.slice(i, i + BATCH);
+}
+
+/** Makes sure that the entries of a folder survive a power failure, as far as the system and the disk allow it. */
+async function syncDir(path: string): Promise<void> {
+  // Windows cannot do this for folders.
+  if (process.platform === 'win32') return;
+  const dir = await open(path);
+  try {
+    await dir.sync();
+  } catch (error) {
+    // Some network drives do not offer it either.
+    if (!['EINVAL', 'ENOTSUP', 'ENOSYS'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+  } finally {
+    await dir.close();
+  }
 }
 
 const digest = (token: string): Buffer => createHash('sha256').update(token).digest();
@@ -457,9 +472,13 @@ export class Store {
       } finally {
         await file.close();
       }
-      await mkdir(join(target, '..'), { recursive: true, mode: 0o700 });
+      const dir = dirname(target);
+      await mkdir(dir, { recursive: true, mode: 0o700 });
       await this.#lockChunk(vaultId, chunkId, async () => {
         await rename(tmp, target);
+        // Without this, a power failure could lose the file although its content is on the disk. The folders above may be
+        // new as well.
+        for (const changed of [dir, dirname(dir), this.#chunkDir]) await syncDir(changed);
         const now = Date.now();
         const known = await this.#db.run(
           'UPDATE chunks SET size = ?, touched_at = ? WHERE vault_id = ? AND id = ?',

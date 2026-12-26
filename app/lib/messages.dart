@@ -52,7 +52,8 @@ String statusTitle(SyncStatus status) => switch (status.phase) {
 String describeIssue(SyncIssue issue) => switch (issue.kind) {
   IssueKind.unreadable => 'Cannot be read',
   IssueKind.badName => 'Name is not supported',
-  IssueKind.caseCollision => 'Another file differs only in upper and lower case',
+  IssueKind.caseCollision => 'Another file or folder differs only in upper and lower case',
+  IssueKind.link => 'A symbolic link took its place, what is behind it is not synced',
   IssueKind.fileError => issue.detail,
   IssueKind.damaged => 'Damaged or altered on the server, or from a newer version of the app',
 };

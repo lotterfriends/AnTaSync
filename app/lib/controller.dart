@@ -32,11 +32,24 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     if (vault != null) unawaited(_start());
   }
 
-  Future<void> _enqueue(Future<void> Function() action) => _queue = _queue.then((_) => action());
+  Future<void> _enqueue(Future<void> Function() action) {
+    final result = _queue.then((_) => action());
+    // Whoever waits for the result gets the error. The next one in line starts anyway.
+    _queue = result.catchError((Object _) {});
+    return result;
+  }
 
+  /// Does not throw: if the sync cannot start, that is its status.
   Future<void> _start() => _enqueue(() async {
     if (_worker != null || vault == null) return;
-    final worker = _worker = await SyncWorker.start(store);
+    final SyncWorker worker;
+    try {
+      worker = _worker = await SyncWorker.start(store);
+    } on Object catch (error) {
+      status = SyncStatus(SyncPhase.needsAttention, problem: SyncProblem.damagedData, detail: '$error');
+      notifyListeners();
+      return;
+    }
     worker.status.listen((update) {
       if (_worker != worker) return;
       status = update;
@@ -62,7 +75,15 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  void syncNow({bool allowMassDeletion = false}) => _worker?.syncNow(allowMassDeletion: allowMassDeletion);
+  void syncNow({bool allowMassDeletion = false}) {
+    final worker = _worker;
+    if (worker == null) {
+      // It could not start the last time.
+      unawaited(_start());
+    } else {
+      worker.syncNow(allowMassDeletion: allowMassDeletion);
+    }
+  }
 
   /// Takes over a vault that was just created or joined.
   Future<void> adopt(Vault newVault) async {

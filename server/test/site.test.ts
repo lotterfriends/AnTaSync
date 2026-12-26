@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
+import { createServer, get, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -91,4 +91,22 @@ test('the legal pages of the operator are linked if they exist', async () => {
   assert.match(home, /<a href="\/imprint\.html">/);
   assert.doesNotMatch(home, /privacy\.html/);
   assert.equal(await (await fetch(`${base}/imprint.html`)).text(), 'Operator');
+});
+
+test('unusual request targets are no server errors', async () => {
+  // Without fetch, which would tidy them up.
+  const status = (path: string) =>
+    new Promise<number | undefined>((resolve, reject) => {
+      const { port } = new URL(withSite);
+      get({ host: '127.0.0.1', port, path }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      }).on('error', reject);
+    });
+  assert.equal(await status('//'), 404);
+  assert.equal(await status('//v1/health'), 404);
+  assert.equal(await status('//['), 404);
+  assert.equal(await status('http://['), 400);
+  assert.equal(await status('*'), 400);
+  assert.equal(await status('http://antasync.de/v1/health'), 200);
 });
