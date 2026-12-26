@@ -1,5 +1,5 @@
 name: antasync
-description: AnTaSync for Linux and Android.
+description: AnTaSync for Linux, Windows, macOS and Android.
 publish_to: 'none'
 version: 0.1.0+1
 
@@ -9,6 +9,7 @@ environment:
 dependencies:
   antasync_core:
     path: ../packages/antasync_core
+  ffi: ^2.1.4
   file_selector: ^1.1.0
   flutter:
     sdk: flutter

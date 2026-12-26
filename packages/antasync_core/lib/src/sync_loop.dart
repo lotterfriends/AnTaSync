@@ -148,7 +148,8 @@ class SyncLoop {
 
   void _startWatching() {
     if (_watch != null || !Directory(_folder).existsSync()) return;
-    _watch = DirectoryWatcher(_folder).events.listen(
+    final watcher = DirectoryWatcher(_folder);
+    _watch = watcher.events.listen(
       (event) {
         if (p.split(p.relative(event.path, from: _folder)).any(isIgnoredName)) return;
         // Restarting the timer lets a file that is still being written settle down.
@@ -162,5 +163,7 @@ class SyncLoop {
       },
       cancelOnError: true,
     );
+    // Changes in the time until then are not reported.
+    unawaited(watcher.ready.then((_) => syncNow(), onError: (Object _) {}));
   }
 }

@@ -1,6 +1,6 @@
 # AnTaSync
 
-Keeps files in sync between Linux PCs and Android devices, end-to-end encrypted, through your own server.
+Keeps files in sync between Linux, Windows, macOS and Android, end-to-end encrypted, through your own server.
 The server can read neither contents nor file names.
 
 > **Early version (0.1).** The encryption uses established algorithms, but nobody independent has reviewed
@@ -9,7 +9,7 @@ The server can read neither contents nor file names.
 | Part                       | Folder                                               | Technology                               |
 | -------------------------- | ---------------------------------------------------- | ---------------------------------------- |
 | Server                     | [`server`](server)                                   | Node.js 26; SQLite, PostgreSQL or MySQL  |
-| App for Linux and Android  | [`app`](app)                                         | Flutter                                  |
+| App for Linux, Windows, macOS and Android | [`app`](app)                          | Flutter                                  |
 | Sync engine and command line | [`packages/antasync_core`](packages/antasync_core) | Dart                                     |
 
 ## What it does
@@ -142,25 +142,34 @@ Keep the password, for example in the file `.env` next to it, because every late
 3. **All devices lost:** run `node antasync-server.cjs invite` on the server and choose “Recover” in the app. You
    need the recovery key for this.
 
-### Linux
+All packages are on the page of the [latest release](https://github.com/lotterfriends/AnTaSync/releases/latest).
 
-Unpack `antasync-linux-x86_64.tar.gz` and run `./install.sh`. It sets up the app and the `antasync` command for
-your own user, without root.
+### On a PC
 
 - **Files** shows the synced folder and what is still on its way. Open, add, rename, move and delete files there, or
   bring back older versions. Changes made with any other program are synced just the same.
 - **Sync** has the settings. “Change” next to the folder syncs another one, and moves your files there if you like.
   “Appearance” switches between light, dark and the setting of the system. Colors, accent color and font come from
-  the desktop, or on Android 12 and later from the wallpaper.
+  the system, or on Android 12 and later from the wallpaper.
 - “Delete all data on the server”, also under **Sync**, erases your vault on the server for good and for all devices.
   The files in the synced folders stay. The command is `antasync delete-server-data`.
-- The **tray icon** shows the state of the sync and opens the app or the folder. Closing the window does not stop
-  syncing, “Quit” does.
+- The **icon in the tray**, or in the menu bar of macOS, shows the state of the sync and opens the app or the folder.
+  Closing the window does not stop syncing, “Quit” does.
 
-The tray icon needs `libayatana-appindicator3` (`libayatana-appindicator3-1` on Debian and Ubuntu,
-`libayatana-appindicator` on Arch, `libayatana-appindicator-gtk3` on Fedora), and GNOME also needs the extension
-“AppIndicator and KStatusNotifierItem Support”. Without them everything else works, and starting AnTaSync again
-brings the window back.
+### Linux
+
+For x86-64, on Ubuntu 22.04, Debian 12 or anything as recent. There are three packages, take one of them:
+
+| Package                                                      | How to use it                                                 |
+| ------------------------------------------------------------ | ------------------------------------------------------------- |
+| `antasync-linux-x86_64.AppImage`, for most distributions     | `chmod +x` the file and start it. Needs GTK 3.                |
+| `antasync-linux-x86_64.deb`, for Debian, Ubuntu and relatives | `sudo apt install ./antasync-linux-x86_64.deb`                |
+| `antasync-linux-x86_64.tar.gz`, without root                 | Unpack it and run `./install.sh`                              |
+
+The last two also contain the command `antasync`. None of them updates itself.
+
+On GNOME the tray icon needs the extension “AppIndicator and KStatusNotifierItem Support”, which Ubuntu brings along.
+Without it everything else works, and starting AnTaSync again brings the window back.
 
 Without a graphical interface:
 
@@ -169,6 +178,32 @@ Without a graphical interface:
     antasync pair
     antasync folder ~/Sync --move                 # sync another folder; stop the service before
 
+### Windows
+
+Needs Windows 10 or 11 with 64 bit. Run `antasync-windows-x64-setup.exe`. It installs AnTaSync for your own user, without
+administrator rights. A newer version installs over the old one.
+
+The installer is not signed. Windows therefore shows “Windows protected your PC”: choose “More info”, then “Run anyway”.
+If Smart App Control is on, it blocks the installer without this choice.
+
+Windows does not allow some names, such as `a:b.txt`, `what?.txt` or `con.txt`. Files with such names stay on the other
+devices, and AnTaSync lists them.
+
+### macOS
+
+Needs macOS 12 or later. `antasync-macos.dmg` is for Apple and Intel processors. Open it and drag AnTaSync into
+“Applications”.
+
+The app is not notarized by Apple. macOS therefore blocks the first start:
+
+1. Open AnTaSync and close the message.
+2. Open **System Settings > Privacy & Security**, scroll down to “Security” and choose “Open Anyway”. The button is there
+   for about an hour.
+3. Confirm with your password.
+
+You may have to do this again after an update. macOS asks once whether AnTaSync may access the local network. It needs that
+if your server is in your own network.
+
 ### Android
 
 Needs Android 11 or later. The app asks for “All files access”, because it syncs any folder of the shared
@@ -176,18 +211,24 @@ storage you choose.
 
 ## Building and testing
 
-You need Node.js 26, Flutter 3.50, for Linux `clang cmake ninja-build libgtk-3-dev`, and for Android the
-Android SDK.
+You need Node.js 26 and Flutter 3.50. In addition
+
+- for Linux `clang cmake ninja-build libgtk-3-dev squashfs-tools libayatana-appindicator3-1`,
+- for Windows Visual Studio with C++ and Inno Setup 6,
+- for macOS Xcode,
+- for Android the Android SDK.
 
     cd server && npm ci && npm test && npm run typecheck && npm run build
     cd packages/antasync_core && dart test        # starts the real server
     cd app && flutter test
-    packaging/linux/build.sh                      # dist/antasync-linux-x86_64.tar.gz
+    packaging/linux/build.sh                      # .AppImage, .deb and .tar.gz in dist/
+    packaging/windows/build.sh                    # the installer, in the Git Bash on Windows
+    packaging/macos/build.sh                      # the .dmg, on a Mac
     cd app && flutter build apk --release
     app/tool/test_android.sh                      # on a running emulator
 
-Creating a release with a tag such as `v0.1.0` on GitHub builds the server, the Linux package and the APK and
-attaches them. If you only push the tag, a draft release is created.
+Creating a release with a tag such as `v0.1.0` on GitHub builds the server and the packages for Linux, Windows, macOS and
+Android and attaches them. They get their version from the tag. If you only push the tag, a draft release is created.
 Android only installs an update if it is signed with the same key as before. For that, add the secrets
 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` to the
 repository.
