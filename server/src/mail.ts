@@ -9,7 +9,7 @@ export async function openMail(url: string, from: string): Promise<SendMail> {
   // Without TLS, anyone on the way could read the code. On this computer there is no way, and the certificate of the mail
   // server is hardly ever made for this name.
   const security = protocol === 'smtp:' ? { requireTLS: !local, ignoreTLS: local } : {};
-  const transport = createTransport({ url, ...security, connectionTimeout: 20_000 });
+  const transport = createTransport({ url, ...security, connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 30_000 });
   return async (to, subject, text) => {
     await transport.sendMail({ from, to, subject, text, headers: { 'Auto-Submitted': 'auto-generated' } });
   };

@@ -86,7 +86,8 @@ punctuation, no spaces), restart the server, and open `/admin` on it, for exampl
 - approve new users. Once the password is set, a new vault cannot sync until you let it in. The app shows its user the
   beginning of the vault id, so that you can tell who is who. Vaults that already exist stay approved.
 - lock a user, by taking the approval back. The data stays on the server.
-- note down name, email and address, and change the storage limit.
+- note down name, email and anything else, and change the storage limit.
+- send a test email, to see whether the page for users can work, and if not, what the mail server says.
 - delete a user with everything on the server.
 
 Under “Sign-in options” you can protect the page further:
@@ -99,7 +100,7 @@ Under “Sign-in options” you can protect the page further:
 Another `ANTASYNC_ADMIN_PASSWORD` ends all sessions, turns the codes off and removes the passkeys. Set them up again afterwards.
 Do this as well if someone else may have been on the page.
 
-Name, email and address are only for you. The apps do not get them, and unlike the files they are **not encrypted** on the server.
+Name, email and notes are only for you. The apps do not get them, and unlike the files they are **not encrypted** on the server.
 They are personal data, so mention them in your privacy policy. Without the password, the page does not exist and new vaults
 are approved at once. Vaults that still wait at that point keep waiting.
 
