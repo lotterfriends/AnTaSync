@@ -1,151 +1,151 @@
-# AnTaSync-Protokoll, Version 1
+# AnTaSync protocol, version 1
 
-Dieses Dokument beschreibt alles, was ein Client braucht, um an einem Tresor teilzunehmen.
-`docs/test-vectors.json` enthält Testvektoren dazu.
+This document describes everything a client needs to take part in a vault. `docs/test-vectors.json` contains
+matching test vectors.
 
-## Begriffe
+## Terms
 
-- **Tresor (Vault):** die Menge der synchronisierten Dateien. Er gehört zu genau einem Hauptschlüssel.
-- **Hauptschlüssel:** 32 zufällige Bytes. Er entsteht auf dem ersten Gerät und erreicht den Server nie.
-- **Gerät:** hat ein eigenes Zugriffstoken und kann einzeln entfernt werden.
-- **Block (Chunk):** 4 MiB (4 194 304 Byte) Klartext einer Datei, der letzte Block ist kürzer. Eine leere Datei hat keine Blöcke.
-- **Revision:** zählt je Datei ab 1 hoch.
+- **Vault:** the set of synced files. It belongs to exactly one master key.
+- **Master key:** 32 random bytes. It is created on the first device and never reaches the server.
+- **Device:** has its own access token and can be removed individually.
+- **Chunk:** 4 MiB (4,194,304 bytes) of a file's plaintext. The last chunk is shorter. An empty file has no
+  chunks.
+- **Revision:** counts up from 1 for each file.
 
-`b64u(x)` ist Base64url ohne `=`. `‖` hängt Bytes aneinander. Texte sind UTF-8.
+`b64u(x)` is Base64url without `=`. `‖` concatenates bytes. Text is UTF-8.
 
-## Schlüssel
+## Keys
 
-Alle Schlüssel entstehen mit HKDF-SHA256 aus dem Hauptschlüssel, mit `salt = "antasync/v1"`, dem Label als `info`:
+All keys are derived from the master key with HKDF-SHA256, with `salt = "antasync/v1"` and the label as `info`:
 
-| Label         | Länge | Verwendung                                            |
-| ------------- | ----- | ----------------------------------------------------- |
-| `vault-id`    | 16    | Tresor-ID, als 32 Hex-Zeichen (klein). Kein Geheimnis |
-| `path-id`     | 32    | HMAC-SHA256: Pfad → Datei-ID                          |
-| `chunk-id`    | 32    | HMAC-SHA256: Blockinhalt → Block-ID                   |
-| `chunk-key`   | 32    | HMAC-SHA256: Block-ID → Schlüssel des Blocks          |
-| `metadata`    | 32    | AES-256-GCM für Metadaten                             |
-| `device-name` | 32    | AES-256-GCM für Gerätenamen                           |
+| Label         | Length | Use                                                       |
+| ------------- | ------ | --------------------------------------------------------- |
+| `vault-id`    | 16     | Vault id, as 32 lowercase hex characters. Not a secret    |
+| `path-id`     | 32     | HMAC-SHA256: path → file id                               |
+| `chunk-id`    | 32     | HMAC-SHA256: chunk content → chunk id                     |
+| `chunk-key`   | 32     | HMAC-SHA256: chunk id → key of the chunk                  |
+| `metadata`    | 32     | AES-256-GCM for metadata                                  |
+| `device-name` | 32     | AES-256-GCM for device names                              |
 
-## Verschlüsselung
+## Encryption
 
-`seal(key, plaintext, aad) = nonce ‖ AES-256-GCM(key, nonce, plaintext, aad)` mit zufälliger Nonce von
-12 Byte. Das Tag (16 Byte) steht am Ende des Chiffretexts.
+`seal(key, plaintext, aad) = nonce ‖ AES-256-GCM(key, nonce, plaintext, aad)` with a random nonce of 12 bytes.
+The tag (16 bytes) is at the end of the ciphertext.
 
-**Datei-ID:** `b64u(HMAC(path-id, pfad))`, 43 Zeichen.
+**File id:** `b64u(HMAC(path-id, path))`, 43 characters.
 
-**Block:**
+**Chunk:**
 
-    id      = HMAC(chunk-id, klartext)              Block-ID in URLs und Listen: b64u(id)
-    key     = HMAC(chunk-key, id)
-    körper  = seal(key, klartext, aad = id)         id hier als 32 rohe Bytes
+    id    = HMAC(chunk-id, plaintext)              chunk id in URLs and lists: b64u(id)
+    key   = HMAC(chunk-key, id)
+    body  = seal(key, plaintext, aad = id)         id is the 32 raw bytes here
 
-Nach dem Entschlüsseln muss der Client die Block-ID aus dem Klartext neu berechnen und vergleichen.
+After decrypting, the client must compute the chunk id from the plaintext again and compare it.
 
-**Metadaten einer Version:**
+**Metadata of a version:**
 
-    meta = b64u(seal(metadata, json, aad = "antasync/v1/meta" ‖ 0x00 ‖ dateiId ‖ 0x00 ‖ revision))
+    meta = b64u(seal(metadata, json, aad = "antasync/v1/meta" ‖ 0x00 ‖ fileId ‖ 0x00 ‖ revision))
 
-`dateiId` ist die 43-Zeichen-Form, `revision` eine Dezimalzahl. Das JSON:
+`fileId` is the 43-character form, `revision` a decimal number. The JSON:
 
 ```json
 {
-  "path": "Dokumente/brief.txt",
+  "path": "Documents/letter.txt",
   "size": 1234,
   "modified": 1766725200000,
-  "chunks": ["<Block-ID>", "…"],
+  "chunks": ["<chunk id>", "…"],
   "device": "Laptop",
   "deleted": true
 }
 ```
 
-- `path` ist relativ, trennt mit `/`, und wird Byte für Byte verglichen (keine Unicode-Normalisierung).
-- `modified` sind Millisekunden seit 1970 (UTC).
-- `deleted` steht nur bei gelöschten Dateien. Dann ist `size` 0 und `chunks` leer.
+- `path` is relative, separated by `/`, and compared byte by byte (no Unicode normalisation).
+- `modified` is in milliseconds since 1970 (UTC).
+- `deleted` is only present for deleted files. Then `size` is 0 and `chunks` is empty.
 
-Nach dem Entschlüsseln muss der Client prüfen:
+After decrypting, the client must check:
 
-1. Die Datei-ID zu `path` ist die, unter der die Metadaten kamen.
-2. Die Revision ist nicht kleiner als die höchste, die er für diese Datei schon kennt.
-3. Kein Teil von `path` ist leer, `.` oder `..`, und `path` enthält kein Nullbyte.
-4. Die Summe der Blocklängen ist `size`.
+1. The file id of `path` is the one the metadata came under.
+2. The revision is not lower than the highest one it already knows for this file.
+3. No part of `path` is empty, `.` or `..`, and `path` contains no null byte.
+4. The chunk lengths add up to `size`.
 
-**Gerätename:** `encName = b64u(seal(device-name, name, aad = "antasync/v1/device-name"))`
+**Device name:** `encName = b64u(seal(device-name, name, aad = "antasync/v1/device-name"))`
 
-## Kopplung
+## Pairing
 
-Ein Gerät im Tresor holt mit `POST /v1/invites` eine Einladung (15 Minuten gültig, einmal verwendbar) und
-zeigt als QR-Code oder Text:
+A device in the vault gets an invite with `POST /v1/invites` (valid for 15 minutes, usable once) and shows, as a
+QR code or text:
 
-    "antasync1:" + b64u(JSON {"s": Serveradresse, "k": b64u(Hauptschlüssel), "i": Einladung})
+    "antasync1:" + b64u(JSON {"s": server address, "k": b64u(master key), "i": invite})
 
-Das neue Gerät leitet die Tresor-ID aus `k` ab und meldet sich mit `POST /v1/join` an. Der Code enthält den
-Hauptschlüssel. Clients dürfen ihn deshalb nie aus einem Link oder einer anderen App übernehmen, ohne
-dass der Nutzer das selbst auslöst.
+The new device derives the vault id from `k` and registers with `POST /v1/join`. The code contains the master
+key. Clients must therefore never accept it from a link or another app unless the user started that themselves.
 
-**Wiederherstellungsschlüssel:** Base32 (RFC 4648, ohne `=`) von
-`Hauptschlüssel ‖ erste 2 Byte von SHA-256(Hauptschlüssel)`, in Gruppen zu 5 Zeichen mit `-` getrennt.
+**Recovery key:** Base32 (RFC 4648, without `=`) of `master key ‖ first 2 bytes of SHA-256(master key)`, in
+groups of 5 characters separated by `-`.
 
-## Server-API
+## Server API
 
-Alle Pfade beginnen mit `/v1`. Außer bei `health` und `join` steht im Kopf `Authorization: Bearer <Token>`.
-Körper sind JSON, außer bei Blöcken. Clients sprechen nur HTTPS (Ausnahme: der eigene Rechner, oder
-eine ausdrückliche Zustimmung des Nutzers) und folgen keinen Weiterleitungen.
+All paths start with `/v1`. Except for `health` and `join`, requests carry the header
+`Authorization: Bearer <token>`. Bodies are JSON, except for chunks. Clients only use HTTPS (exceptions: the
+local machine, or explicit consent of the user) and do not follow redirects.
 
-| Anfrage                         | Körper                          | Antwort                                                   |
-| ------------------------------- | ------------------------------- | --------------------------------------------------------- |
-| `GET /health`                   |                                 | `{name: "antasync", protocol: 1}`                         |
-| `POST /vaults`                  | `{vaultId, encName}`            | 201 `{deviceId, token}`. Token im Kopf: Einrichtungstoken |
-| `POST /join`                    | `{invite, vaultId, encName}`    | 201 `{deviceId, token}`                                   |
-| `POST /invites`                 |                                 | 201 `{invite, expiresAt}`                                 |
-| `GET /devices`                  |                                 | `{devices: [{deviceId, encName, createdAt, lastSeen}]}`   |
-| `DELETE /devices/:deviceId`     |                                 | 204                                                       |
-| `GET /changes?since=N&wait=S`   |                                 | `{changes: [{fileId, rev, seq, meta}], cursor, more, head}` |
-| `GET /files/:fileId`            |                                 | `{fileId, rev, seq, meta}`: aktuelle Version              |
-| `PUT /files/:fileId`            | `{baseRev, meta, chunks}`       | `{rev, seq}`                                              |
-| `GET /files/:fileId/history`    |                                 | `{versions: [{rev, meta, createdAt}]}`, neueste zuerst    |
-| `POST /chunks/missing`          | `{ids}`, höchstens 10 000       | `{missing: [id]}`                                         |
-| `PUT /chunks/:id`               | verschlüsselter Block           | 204                                                       |
-| `GET /chunks/:id`               |                                 | verschlüsselter Block                                     |
+| Request                       | Body                         | Response                                                    |
+| ----------------------------- | ---------------------------- | ----------------------------------------------------------- |
+| `GET /health`                 |                              | `{name: "antasync", protocol: 1}`                           |
+| `POST /vaults`                | `{vaultId, encName}`         | 201 `{deviceId, token}`. The bearer token is the setup token |
+| `POST /join`                  | `{invite, vaultId, encName}` | 201 `{deviceId, token}`                                     |
+| `POST /invites`               |                              | 201 `{invite, expiresAt}`                                   |
+| `GET /devices`                |                              | `{devices: [{deviceId, encName, createdAt, lastSeen}]}`     |
+| `DELETE /devices/:deviceId`   |                              | 204                                                         |
+| `GET /changes?since=N&wait=S` |                              | `{changes: [{fileId, rev, seq, meta}], cursor, more, head}` |
+| `GET /files/:fileId`          |                              | `{fileId, rev, seq, meta}`: the current version             |
+| `PUT /files/:fileId`          | `{baseRev, meta, chunks}`    | `{rev, seq}`                                                |
+| `GET /files/:fileId/history`  |                              | `{versions: [{rev, meta, createdAt}]}`, newest first        |
+| `POST /chunks/missing`        | `{ids}`, at most 10,000      | `{missing: [id]}`                                           |
+| `PUT /chunks/:id`             | encrypted chunk              | 204                                                         |
+| `GET /chunks/:id`             |                              | encrypted chunk                                             |
 
-Fehler haben die Form `{error: "<code>"}`:
+Errors have the form `{error: "<code>"}`:
 
-| Status | Code              | Bedeutung                                                         |
-| ------ | ----------------- | ----------------------------------------------------------------- |
-| 400    | `bad-request`     | Anfrage fehlerhaft, `detail` nennt das Feld                       |
-| 401    | `unauthorized`    | Token unbekannt oder Gerät entfernt                               |
-| 403    | `invalid-invite`  | Einladung unbekannt, benutzt, abgelaufen oder für anderen Tresor  |
-| 404    | `not-found`       |                                                                   |
-| 409    | `conflict`        | `baseRev` ist nicht aktuell, `rev` nennt die aktuelle Revision    |
-| 409    | `vault-exists`    |                                                                   |
-| 413    | `too-large`       |                                                                   |
-| 422    | `missing-chunks`  | `missing` nennt Blöcke, die noch hochgeladen werden müssen        |
-| 507    | `storage-full`    |                                                                   |
+| Status | Code             | Meaning                                                              |
+| ------ | ---------------- | -------------------------------------------------------------------- |
+| 400    | `bad-request`    | Malformed request, `detail` names the field                          |
+| 401    | `unauthorized`   | Unknown token, or the device was removed                             |
+| 403    | `invalid-invite` | The invite is unknown, used, expired or belongs to another vault     |
+| 404    | `not-found`      |                                                                      |
+| 409    | `conflict`       | `baseRev` is not current, `rev` names the current revision           |
+| 409    | `vault-exists`   |                                                                      |
+| 413    | `too-large`      |                                                                      |
+| 422    | `missing-chunks` | `missing` names chunks that still have to be uploaded                |
+| 507    | `storage-full`   |                                                                      |
 
-### Änderungen verfolgen
+### Following changes
 
-Jede neue Version bekommt eine im Tresor fortlaufende Nummer `seq`. `GET /changes` liefert je Datei nur die
-aktuelle Version, geordnet nach `seq`. Der Client merkt sich `cursor` und fragt damit weiter, bei
-`more: true` sofort. Mit `wait` (Sekunden, höchstens 50) hält der Server eine leere Antwort zurück, bis sich
-etwas ändert. Ist `head` kleiner als der gemerkte `cursor`, hat der Server einen älteren Stand als früher.
-Der Client muss dann anhalten und nachfragen.
+Every new version gets a number `seq` that counts up within the vault. `GET /changes` returns only the current
+version of each file, ordered by `seq`. The client remembers `cursor` and continues from there, immediately if
+`more` is `true`. With `wait` (seconds, at most 50) the server holds back an empty response until something
+changes. If `head` is lower than the remembered `cursor`, the server has an older state than before. The client
+must then stop and ask.
 
-Einen Ordner auflisten heißt: alle Änderungen ab 0 holen und nach `path` filtern.
+Listing a folder means fetching all changes since 0 and filtering by `path`.
 
-### Eine Datei schreiben
+### Writing a file
 
-1. Datei in Blöcke teilen und die Block-IDs berechnen.
-2. `POST /chunks/missing`, dann die fehlenden Blöcke mit `PUT /chunks/:id` hochladen. Nicht verwendete Blöcke
-   löscht der Server frühestens nach 24 Stunden.
-3. `PUT /files/:fileId` mit `baseRev` = der Revision, auf der die Änderung aufbaut (0 für eine neue Datei).
-   `meta` wird für die Revision `baseRev + 1` verschlüsselt. `chunks` nennt die Block-IDs unverschlüsselt,
-   damit der Server weiß, was er behalten muss.
-4. Bei 409 die aktuelle Version holen und abgleichen. War der Inhalt schon der eigene (die Antwort auf den
-   ersten Versuch ging verloren), ist nichts zu tun. Sonst ist es ein Konflikt.
+1. Split the file into chunks and compute the chunk ids.
+2. Call `POST /chunks/missing`, then upload the missing chunks with `PUT /chunks/:id`. The server deletes unused
+   chunks after 24 hours at the earliest.
+3. Call `PUT /files/:fileId` with `baseRev` = the revision the change builds on (0 for a new file). `meta` is
+   encrypted for revision `baseRev + 1`. `chunks` lists the chunk ids unencrypted, so that the server knows what
+   to keep.
+4. On 409, fetch the current version and compare. If its content is already your own (the response to the first
+   attempt got lost), there is nothing to do. Otherwise it is a conflict.
 
-Eine gelöschte Datei behält ihre Revisionen. Wird sie neu angelegt, zählt `baseRev` von der Löschung weiter.
+A deleted file keeps its revisions. If it is created again, `baseRev` continues from the deletion.
 
-### Konflikte
+### Conflicts
 
-Kein Client darf eine Änderung überschreiben, die er nicht kannte. Die AnTaSync-Clients behalten bei
-Änderungen auf beiden Seiten die Version des Servers unter dem alten Namen und legen die eigene als
-`name (Konflikt <Gerät> <Zeit>).ext` daneben. Eine Änderung schlägt eine Löschung.
+No client may overwrite a change it did not know about. When both sides changed, the AnTaSync clients keep the
+server's version under the old name and put their own next to it as `name (conflict <device> <time>).ext`. A
+change beats a deletion.

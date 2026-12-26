@@ -16,4 +16,4 @@ cp "$here/icon.svg" "$data/icons/hicolor/scalable/apps/$id.svg"
 cp "$here/antasync.service" "$HOME/.config/systemd/user/"
 ln -sf "$target/cli/bin/antasync" "$HOME/.local/bin/antasync"
 
-echo "Installiert. AnTaSync steht im Anwendungsmenü, das Kommando ist ~/.local/bin/antasync."
+echo "Installed. AnTaSync is in the application menu, the command is ~/.local/bin/antasync."

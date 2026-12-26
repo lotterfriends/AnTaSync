@@ -12,14 +12,14 @@ class PairingPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Gerät koppeln')),
+    appBar: AppBar(title: const Text('Pair a device')),
     body: Loader(
       load: vault.createPairingCode,
       builder: (context, pairing, reload) {
         final code = pairing.code.encode();
         return PageBody(
           children: [
-            const Text('Installiere AnTaSync auf dem anderen Gerät, wähle dort „Koppeln“ und scanne diesen Code.'),
+            const Text('Install AnTaSync on the other device, choose “Pair” there and scan this code.'),
             const SizedBox(height: 16),
             Center(
               child: Container(
@@ -29,11 +29,11 @@ class PairingPage extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 16),
-            Text('Gültig bis ${formatTime(pairing.expiresAt)}, für ein Gerät.', textAlign: TextAlign.center),
+            Text('Valid until ${formatTime(pairing.expiresAt)}, for one device.', textAlign: TextAlign.center),
             const SizedBox(height: 8),
             const Text(
-              'Der Code enthält den Schlüssel zu deinen Dateien. Zeig ihn niemandem und schick ihn nicht über '
-              'E-Mail oder Chat.',
+              'The code contains the key to your files. Show it to no one, and do not send it by '
+              'email or chat.',
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
@@ -44,12 +44,12 @@ class PairingPage extends StatelessWidget {
                 TextButton.icon(
                   onPressed: () async {
                     await Clipboard.setData(ClipboardData(text: code));
-                    if (context.mounted) showMessage(context, 'Kopiert. Leere danach die Zwischenablage.');
+                    if (context.mounted) showMessage(context, 'Copied. Clear the clipboard afterwards.');
                   },
                   icon: const Icon(Icons.copy),
-                  label: const Text('Als Text kopieren'),
+                  label: const Text('Copy as text'),
                 ),
-                TextButton.icon(onPressed: reload, icon: const Icon(Icons.refresh), label: const Text('Neuer Code')),
+                TextButton.icon(onPressed: reload, icon: const Icon(Icons.refresh), label: const Text('New code')),
               ],
             ),
           ],
@@ -90,11 +90,11 @@ class DevicesPage extends StatelessWidget {
   Future<void> _remove(BuildContext context, VaultDevice device, VoidCallback reload) async {
     final yes = await confirm(
       context,
-      title: '${device.name} aussperren?',
+      title: 'Lock out ${device.name}?',
       text:
-          'Das Gerät kann ab sofort nichts mehr laden oder ändern. Dateien und Schlüssel, die es schon hat, '
-          'behält es.',
-      action: 'Aussperren',
+          'From now on the device cannot load or change anything. It keeps the files and keys it already '
+          'has.',
+      action: 'Lock out',
     );
     if (!yes) return;
     try {
@@ -107,7 +107,7 @@ class DevicesPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Geräte')),
+    appBar: AppBar(title: const Text('Devices')),
     body: Loader(
       load: vault.devices,
       builder: (context, devices, reload) => PageBody(
@@ -115,12 +115,12 @@ class DevicesPage extends StatelessWidget {
           for (final device in devices)
             ListTile(
               leading: const Icon(Icons.devices),
-              title: Text(device.isThis ? '${device.name} (dieses Gerät)' : device.name),
-              subtitle: Text('Zuletzt verbunden ${formatTime(device.lastSeen)}'),
+              title: Text(device.isThis ? '${device.name} (this device)' : device.name),
+              subtitle: Text('Last connected ${formatTime(device.lastSeen)}'),
               trailing: device.isThis
                   ? null
                   : IconButton(
-                      tooltip: 'Aussperren',
+                      tooltip: 'Lock out',
                       icon: const Icon(Icons.block),
                       onPressed: () => _remove(context, device, reload),
                     ),

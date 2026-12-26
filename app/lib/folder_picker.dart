@@ -54,7 +54,7 @@ class _FolderPickerState extends State<_FolderPicker> {
       setState(() => _current = path);
     } on FileSystemException catch (e) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Ordner nicht angelegt: ${e.osError?.message ?? e.message}')));
+          .showSnackBar(SnackBar(content: Text('Could not create the folder:  ${e.osError?.message ?? e.message}')));
     }
   }
 
@@ -63,9 +63,9 @@ class _FolderPickerState extends State<_FolderPicker> {
     final children = _children();
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Ordner wählen'),
+        title: const Text('Choose a folder'),
         actions: [
-          IconButton(onPressed: _create, tooltip: 'Neuer Ordner', icon: const Icon(Icons.create_new_folder_outlined)),
+          IconButton(onPressed: _create, tooltip: 'New folder', icon: const Icon(Icons.create_new_folder_outlined)),
         ],
       ),
       body: SafeArea(
@@ -75,7 +75,7 @@ class _FolderPickerState extends State<_FolderPicker> {
               leading: const Icon(Icons.folder_open),
               title: Text(_current),
               trailing: IconButton(
-                tooltip: 'Eine Ebene nach oben',
+                tooltip: 'Up one level',
                 icon: const Icon(Icons.arrow_upward),
                 onPressed: _current == folderPickerRoot ? null : () => setState(() => _current = p.dirname(_current)),
               ),
@@ -83,9 +83,9 @@ class _FolderPickerState extends State<_FolderPicker> {
             const Divider(height: 1),
             Expanded(
               child: children == null
-                  ? const Center(child: Text('Dieser Ordner ist nicht lesbar.'))
+                  ? const Center(child: Text('This folder cannot be read.'))
                   : children.isEmpty
-                  ? const Center(child: Text('Keine Unterordner'))
+                  ? const Center(child: Text('No subfolders'))
                   : ListView(
                       children: [
                         for (final name in children)
@@ -103,7 +103,7 @@ class _FolderPickerState extends State<_FolderPicker> {
                 width: double.infinity,
                 child: FilledButton(
                   onPressed: () => Navigator.pop(context, _current),
-                  child: const Text('Diesen Ordner verwenden'),
+                  child: const Text('Use this folder'),
                 ),
               ),
             ),
@@ -137,7 +137,7 @@ class _NameDialogState extends State<_NameDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Neuer Ordner'),
+    title: const Text('New folder'),
     content: TextField(
       controller: _name,
       autofocus: true,
@@ -145,8 +145,8 @@ class _NameDialogState extends State<_NameDialog> {
       onSubmitted: (_) => _submit(),
     ),
     actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
-      FilledButton(onPressed: _submit, child: const Text('Anlegen')),
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      FilledButton(onPressed: _submit, child: const Text('Create')),
     ],
   );
 }

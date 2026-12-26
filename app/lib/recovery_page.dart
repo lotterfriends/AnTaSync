@@ -21,13 +21,13 @@ class _RecoveryPageState extends State<RecoveryPage> {
   Widget build(BuildContext context) => PopScope(
     canPop: _saved,
     child: Scaffold(
-      appBar: AppBar(title: const Text('Wiederherstellungsschlüssel'), automaticallyImplyLeading: !widget.firstTime),
+      appBar: AppBar(title: const Text('Recovery key'), automaticallyImplyLeading: !widget.firstTime),
       body: PageBody(
         children: [
           const Text(
-            'Mit diesem Schlüssel kommst du wieder an deine Dateien, wenn alle Geräte verloren sind. Bewahre ihn '
-            'zum Beispiel im Passwortmanager auf. Wer ihn hat, kann deine Dateien lesen. Niemand kann ihn dir '
-            'ersetzen, auch der Server nicht.',
+            'This key gets you back to your files if all devices are lost. Keep it in a safe place, such as a '
+            'password manager. Anyone who has it can read your files. Nobody can replace it for you, not even '
+            'the server.',
           ),
           const SizedBox(height: 16),
           Card(
@@ -44,10 +44,10 @@ class _RecoveryPageState extends State<RecoveryPage> {
             child: TextButton.icon(
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: widget.recoveryKey));
-                if (context.mounted) showMessage(context, 'Kopiert. Leere danach die Zwischenablage.');
+                if (context.mounted) showMessage(context, 'Copied. Clear the clipboard afterwards.');
               },
               icon: const Icon(Icons.copy),
-              label: const Text('Kopieren'),
+              label: const Text('Copy'),
             ),
           ),
           if (widget.firstTime) ...[
@@ -55,10 +55,10 @@ class _RecoveryPageState extends State<RecoveryPage> {
               value: _saved,
               onChanged: (value) => setState(() => _saved = value!),
               controlAffinity: ListTileControlAffinity.leading,
-              title: const Text('Ich habe den Schlüssel sicher aufbewahrt.'),
+              title: const Text('I have stored the key safely.'),
             ),
             const SizedBox(height: 16),
-            FilledButton(onPressed: _saved ? () => Navigator.pop(context) : null, child: const Text('Weiter')),
+            FilledButton(onPressed: _saved ? () => Navigator.pop(context) : null, child: const Text('Continue')),
           ],
         ],
       ),

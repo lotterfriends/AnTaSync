@@ -12,16 +12,16 @@ void main() {
     addTearDown(tester.view.reset);
     final controller = AppController(ConfigStore('${Directory.systemTemp.path}/antasync-does-not-exist'));
     await tester.pumpWidget(AnTaSyncApp(controller: controller));
-    expect(find.text('AnTaSync einrichten'), findsOneWidget);
+    expect(find.text('Set up AnTaSync'), findsOneWidget);
 
-    await tester.tap(find.text('Verbinden'));
+    await tester.tap(find.text('Connect'));
     await tester.pumpAndSettle();
-    expect(find.text('Das ist kein vollständiger Kopplungscode.'), findsOneWidget);
+    expect(find.text('This is not a complete pairing code.'), findsOneWidget);
 
-    await tester.tap(find.text('Neu'));
+    await tester.tap(find.text('New'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Tresor anlegen'));
+    await tester.tap(find.text('Create vault'));
     await tester.pumpAndSettle();
-    expect(find.text('Die Adresse des Servers stimmt nicht.'), findsOneWidget);
+    expect(find.text('The server address is not valid.'), findsOneWidget);
   });
 }

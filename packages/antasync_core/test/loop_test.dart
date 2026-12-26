@@ -21,16 +21,16 @@ void main() {
       server.dataDir.deleteSync(recursive: true);
     });
     final a = await TestDevice.first(server, 'PC');
-    final b = await a.pair('Handy');
+    final b = await a.pair('Phone');
     final workerA = await SyncWorker.start(a.store);
     final workerB = await SyncWorker.start(b.store);
     SyncStatus? last;
     workerA.status.listen((s) => last = s);
 
-    a.write('neu.txt', 'hallo');
-    await eventually(() => b.contents['neu.txt'] == 'hallo');
-    b.write('Ordner/antwort.txt', 'auch hallo');
-    await eventually(() => a.contents['Ordner/antwort.txt'] == 'auch hallo');
+    a.write('new.txt', 'hello');
+    await eventually(() => b.contents['new.txt'] == 'hello');
+    b.write('Folder/reply.txt', 'hello too');
+    await eventually(() => a.contents['Folder/reply.txt'] == 'hello too');
 
     await server.stop();
     a.write('offline.txt', 'x');

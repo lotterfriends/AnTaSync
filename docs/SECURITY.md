@@ -1,41 +1,39 @@
-# Sicherheit
+# Security
 
-## Wovor AnTaSync schützt
+## What AnTaSync protects against
 
-Der Server, sein Betreiber und jeder, der seine Festplatte oder Backups bekommt, sollen Dateien weder lesen
-noch unbemerkt verändern können.
+The server, whoever runs it, and anyone who gets hold of its disk or backups should be able neither to read
+files nor to change them unnoticed.
 
-- Der Hauptschlüssel (256 Bit, zufällig) entsteht auf dem ersten Gerät. Er geht nur per Kopplungscode an
-  weitere Geräte, nie an den Server. Es gibt kein Passwort, das man erraten könnte.
-- Inhalte, Dateinamen, Ordner, Zeiten und Gerätenamen sind mit AES-256-GCM verschlüsselt.
-- Verschlüsselte Metadaten sind an Datei und Revision gebunden, Blöcke an ihren Inhalt. Vertauschte, veränderte
-  oder alte Versionen weist der Client ab.
-- Dateipfade vom Server können nicht aus dem synchronisierten Ordner hinausführen, auch nicht über
-  symbolische Links.
-- Zugriffstoken speichert der Server nur als SHA-256-Hash.
+- The master key (256 bits, random) is created on the first device. It only goes to other devices, through a
+  pairing code, and never to the server. There is no password that could be guessed.
+- Contents, file names, folders, times and device names are encrypted with AES-256-GCM.
+- Encrypted metadata is bound to its file and revision, chunks are bound to their content. Clients reject
+  swapped, altered or outdated versions.
+- File paths from the server cannot lead out of the synced folder, not even through symbolic links.
+- The server stores access tokens only as SHA-256 hashes.
 
-## Was der Server trotzdem sieht
+## What the server still sees
 
-- Anzahl der Dateien, ungefähre Größen, Zeitpunkte von Änderungen und IP-Adressen.
-- Ob zwei Dateien desselben Tresors gleiche Blöcke enthalten. Zwischen verschiedenen Tresoren geht das nicht.
+- The number of files, their approximate sizes, the times of changes, and IP addresses.
+- Whether two files of the same vault contain equal chunks. This does not work across vaults.
 
-## Was er tun kann
+## What the server can do
 
-- Daten löschen oder nicht ausliefern. Deshalb: Synchronisation ist kein Backup.
-- Einem **neu** gekoppelten Gerät einen alten Stand zeigen. Geräte, die einen neueren Stand kennen, bemerken es.
+- Delete data or refuse to deliver it. This is why sync is not a backup.
+- Show an old state to a **newly** paired device. Devices that know a newer state notice it.
 
-## Was außerhalb des Schutzes liegt
+## What is out of scope
 
-- **Die Geräte selbst.** Dort liegen die Dateien unverschlüsselt, und daneben der Schlüssel: unter Linux in
-  `~/.config/antasync/config.json` (nur für den Benutzer lesbar), auf Android im privaten Speicher der App,
-  ausgenommen von Backups. Festplatte und Handy sollten verschlüsselt sein.
-- **Ausgesperrte Geräte** verlieren den Zugang zum Server, kennen aber den Schlüssel. Wer ein Gerät mitsamt
-  Schlüssel an jemanden verloren hat, der auch an die Serverdaten kommt, sollte einen neuen Tresor anlegen.
-- **Kopplungscode und Wiederherstellungsschlüssel.** Wer den Wiederherstellungsschlüssel und die Serverdaten
-  hat, kann alles lesen.
-- **Verbindungen ohne TLS.** Die Dateien bleiben verschlüsselt, aber das Zugriffstoken ist mitlesbar. Die
-  Clients warnen davor.
+- **The devices themselves.** The files are stored there unencrypted, and the key next to them: on Linux in
+  `~/.config/antasync/config.json` (readable only by the user), on Android in the private storage of the app,
+  excluded from backups. Disk and phone should be encrypted.
+- **Devices that were locked out** lose access to the server but still know the key. If a device and its key
+  fell into the hands of someone who can also get at the server data, create a new vault.
+- **Pairing code and recovery key.** Anyone with the recovery key and the server data can read everything.
+- **Connections without TLS.** The files stay encrypted, but the access token can be read on the way. The
+  clients warn about this.
 
-## Eine Lücke melden
+## Reporting a vulnerability
 
-Bitte nicht als öffentliches Issue, sondern über „Report a vulnerability“ im Reiter „Security“ des Repositorys.
+Please do not open a public issue. Use “Report a vulnerability” in the “Security” tab of the repository.

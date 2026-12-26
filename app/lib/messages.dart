@@ -5,26 +5,25 @@ import 'package:material_ui/material_ui.dart';
 
 /// What went wrong, for the user.
 String describeError(Object error) => switch (error) {
-  OfflineException() => 'Der Server ist nicht erreichbar.',
-  AuthException() => 'Der Server hat den Zugriff abgelehnt.',
-  ApiException(code: 'invalid-invite') =>
-    'Die Einladung ist abgelaufen, schon benutzt oder gehört zu einem anderen Tresor.',
-  ApiException(code: 'not-antasync') || ApiException(status: 404) => 'Unter dieser Adresse läuft kein AnTaSync-Server.',
-  ApiException(code: 'protocol-mismatch') => 'App und Server passen nicht zusammen. Bitte beide aktualisieren.',
-  ApiException(code: 'storage-full') => 'Der Speicher des Servers ist voll.',
-  ApiException(:final status, :final code) => 'Der Server meldet einen Fehler ($status $code).',
-  DecryptionException() => 'Die Daten auf dem Server sind beschädigt oder wurden verändert.',
-  FolderMissingException() => 'Der Ordner ist nicht da.',
-  FileSystemException(:final path) => 'Kein Zugriff auf ${path ?? 'die Datei'}.',
+  OfflineException() => 'The server cannot be reached.',
+  AuthException() => 'The server refused access.',
+  ApiException(code: 'invalid-invite') => 'The invite has expired, was already used or belongs to another vault.',
+  ApiException(code: 'not-antasync') || ApiException(status: 404) => 'There is no AnTaSync server at this address.',
+  ApiException(code: 'protocol-mismatch') => 'The app and the server do not match. Please update both.',
+  ApiException(code: 'storage-full') => 'The server is out of storage.',
+  ApiException(:final status, :final code) => 'The server reports an error ($status $code).',
+  DecryptionException() => 'The data on the server is damaged or was tampered with.',
+  FolderMissingException() => 'The folder is not there.',
+  FileSystemException(:final path) => 'No access to ${path ?? 'the file'}.',
   _ => '$error',
 };
 
 String describeIssue(SyncIssue issue) => switch (issue.kind) {
-  IssueKind.unreadable => 'Ordner nicht lesbar',
-  IssueKind.badName => 'Name wird nicht unterstützt',
-  IssueKind.caseCollision => 'Eine Datei unterscheidet sich nur in Groß- und Kleinschreibung',
+  IssueKind.unreadable => 'Folder cannot be read',
+  IssueKind.badName => 'Name is not supported',
+  IssueKind.caseCollision => 'Another file differs only in upper and lower case',
   IssueKind.fileError => issue.detail,
-  IssueKind.damaged => 'Auf dem Server beschädigt oder verändert',
+  IssueKind.damaged => 'Damaged or altered on the server',
 };
 
 String formatTime(DateTime time) {
@@ -33,18 +32,18 @@ String formatTime(DateTime time) {
   final clock = '${two(local.hour)}:${two(local.minute)}';
   final now = DateTime.now();
   final today = local.year == now.year && local.month == now.month && local.day == now.day;
-  return today ? 'heute, $clock' : '${two(local.day)}.${two(local.month)}.${local.year}, $clock';
+  return today ? 'today, $clock' : '${local.year}-${two(local.month)}-${two(local.day)}, $clock';
 }
 
 String formatSize(int bytes) {
   var value = bytes.toDouble();
-  for (final unit in ['Byte', 'KB', 'MB', 'GB']) {
+  for (final unit in ['bytes', 'KB', 'MB', 'GB']) {
     if (value < 1000) {
-      return '${value.toStringAsFixed(unit == 'Byte' || value >= 100 ? 0 : 1).replaceAll('.', ',')} $unit';
+      return '${value.toStringAsFixed(unit == 'bytes' || value >= 100 ? 0 : 1)} $unit';
     }
     value /= 1000;
   }
-  return '${value.toStringAsFixed(1).replaceAll('.', ',')} TB';
+  return '${value.toStringAsFixed(1)} TB';
 }
 
 void showMessage(BuildContext context, String text) =>
@@ -62,7 +61,7 @@ Future<bool> confirm(
         title: Text(title),
         content: Text(text),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Abbrechen')),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
           FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(action)),
         ],
       ),
@@ -116,7 +115,7 @@ class _LoaderState<T> extends State<Loader<T>> {
             spacing: 16,
             children: [
               Text(describeError(snapshot.error!), textAlign: TextAlign.center),
-              FilledButton.tonal(onPressed: _reload, child: const Text('Noch einmal versuchen')),
+              FilledButton.tonal(onPressed: _reload, child: const Text('Try again')),
             ],
           ),
         );
