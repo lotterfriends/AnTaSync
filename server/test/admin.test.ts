@@ -20,12 +20,18 @@ let store: Store;
 let server: Server;
 let base: string;
 let cookie: string;
+let mailError: string | undefined;
+const mails: string[] = [];
+const sendMail = async (to: string): Promise<void> => {
+  if (mailError) throw new Error(mailError);
+  mails.push(to);
+};
 
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'antasync-admin-'));
   // Always SQLite: the other tests may be using the database server. They cover the queries there.
   store = await Store.open(dir, undefined, 1000);
-  server = createServer(createApp(store, SETUP, { site: loadSite(dir, { homepage: false, admin: true, account: false }), adminPassword: PASSWORD }).handler);
+  server = createServer(createApp(store, SETUP, { site: loadSite(dir, { homepage: false, admin: true, account: false }), adminPassword: PASSWORD, sendMail }).handler);
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const res = await signIn(PASSWORD);
@@ -119,28 +125,28 @@ test('a new vault waits for approval, and can be locked again', async () => {
   assert.equal(await find(vaultId), undefined);
 });
 
-test('name, address and storage can be changed one by one', async () => {
+test('name, note and storage can be changed one by one', async () => {
   const { vaultId } = await newVault();
   const { lastSeen, createdAt, ...rest } = await find(vaultId);
   assert.ok(lastSeen >= createdAt);
-  assert.deepEqual(rest, { vaultId, approved: false, name: '', email: '', emailConfirmed: null, address: '', devices: 1, used: 0, quota: null });
+  assert.deepEqual(rest, { vaultId, approved: false, name: '', email: '', emailConfirmed: null, note: '', devices: 1, used: 0, quota: null });
 
-  const address = 'Musterstraße 1\n12345 Köln 🏠';
-  await admin('PATCH', `/vaults/${vaultId}`, { name: ' Jörg Müller ', address: address.replace('\n', '\r\n') });
+  const note = 'Musterstraße 1\n12345 Köln 🏠';
+  await admin('PATCH', `/vaults/${vaultId}`, { name: ' Jörg Müller ', note: note.replace('\n', '\r\n') });
   await admin('PATCH', `/vaults/${vaultId}`, { quota: 5000, email: 'joerg@example.org' });
   const changed = await find(vaultId);
-  assert.deepEqual([changed.name, changed.address, changed.quota, changed.approved], ['Jörg Müller', address, 5000, false]);
+  assert.deepEqual([changed.name, changed.note, changed.quota, changed.approved], ['Jörg Müller', note, 5000, false]);
   assert.equal(changed.email, 'joerg@example.org');
   assert.equal((await store.usage(vaultId)).limit, 5000);
 
-  await admin('PATCH', `/vaults/${vaultId}`, { quota: null, address: '' });
+  await admin('PATCH', `/vaults/${vaultId}`, { quota: null, note: '' });
   assert.equal((await store.usage(vaultId)).limit, 1000);
-  assert.deepEqual([(await find(vaultId)).name, (await find(vaultId)).address], ['Jörg Müller', '']);
+  assert.deepEqual([(await find(vaultId)).name, (await find(vaultId)).note], ['Jörg Müller', '']);
 });
 
 test('invalid changes are refused as a whole', async () => {
   const { vaultId } = await newVault();
-  const wrong = [{ quota: -1 }, { quota: 1.5 }, { quota: '5' }, { approved: 1 }, { email: 'x' }, { email: 'a b@c' }, { name: 'a\nb' }, { name: 'a\u0000' }, { address: 'a'.repeat(1001) }];
+  const wrong = [{ quota: -1 }, { quota: 1.5 }, { quota: '5' }, { approved: 1 }, { email: 'x' }, { email: 'a b@c' }, { name: 'a\nb' }, { name: 'a\u0000' }, { note: 'a'.repeat(1001) }];
   for (const change of wrong) {
     assert.equal((await admin('PATCH', `/vaults/${vaultId}`, { name: 'x', ...change })).status, 400, JSON.stringify(change));
   }
@@ -274,4 +280,17 @@ test('codes are those of RFC 6238', () => {
   assert.equal(otpCode(secret, otpStep(59_000)), '287082');
   assert.equal(otpCode(secret, otpStep(1111111109_000)), '081804');
   assert.equal(otpCode(secret, otpStep(20000000000_000)), '353130');
+});
+
+test('a test email shows what the mail server says', async () => {
+  assert.equal((await fetch(`${base}/v1/admin/mail`, { method: 'POST', body: '{"email":"a@example.org"}' })).status, 401);
+  assert.equal((await admin('POST', '/mail', { email: 'nobody' })).status, 400);
+  assert.equal((await admin('POST', '/mail', { email: 'a@example.org' })).status, 204);
+  assert.deepEqual(mails, ['a@example.org']);
+  mailError = 'Invalid login: 535 5.7.8 Error: authentication failed';
+  const res = await admin('POST', '/mail', { email: 'a@example.org' });
+  mailError = undefined;
+  assert.equal(res.status, 502);
+  assert.deepEqual(await res.json(), { error: 'mail-failed', detail: 'Invalid login: 535 5.7.8 Error: authentication failed' });
+  assert.equal(((await (await admin('GET', '/vaults')).json()) as { mail: boolean }).mail, true);
 });

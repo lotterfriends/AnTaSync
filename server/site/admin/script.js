@@ -5,9 +5,11 @@ const users = $('#users');
 const editor = $('#edit');
 const remover = $('#delete');
 const security = $('#security');
+const mail = $('#mail');
 const canUsePasskeys = 'PublicKeyCredential' in window && !/^[\d.]+$|:/.test(location.hostname);
 
 let defaultQuota = 0;
+let hasMail = false;
 /** The user that a dialog is open for. */
 let current;
 
@@ -34,7 +36,8 @@ async function request(method, path, body, headers = {}) {
     throw new Failure('The server cannot be reached.');
   }
   if (!res.ok) {
-    const { error } = await res.json().catch(() => ({}));
+    const { error, detail } = await res.json().catch(() => ({}));
+    if (error === 'mail-failed') throw new Failure(`The mail server did not accept it: ${detail}`);
     if (error in MESSAGES) throw new Failure(MESSAGES[error], error);
   }
   if (res.status === 401) {
@@ -78,6 +81,7 @@ function showLogin() {
   editor.close();
   remover.close();
   security.close();
+  mail.close();
   $('tbody').replaceChildren();
   users.hidden = $('#menu').hidden = true;
   login.hidden = false;
@@ -102,7 +106,7 @@ function row(user) {
   email.href = `mailto:${encodeURIComponent(user.email)}`;
   email.parentElement.hidden = !user.email;
   $('.email span', tr).textContent = user.emailConfirmed ? '(confirmed)' : '';
-  $('.address', tr).textContent = user.address;
+  $('.note', tr).textContent = user.note;
   $('code', tr).textContent = shortId(user);
   $('code', tr).title = user.vaultId;
 
@@ -131,6 +135,7 @@ function row(user) {
 async function load() {
   const result = await request('GET', '/vaults');
   defaultQuota = result.defaultQuota;
+  hasMail = result.mail;
   // Whoever waits comes first.
   const list = result.vaults.sort((a, b) => a.approved - b.approved);
   const waiting = list.filter((user) => !user.approved).length;
@@ -144,12 +149,13 @@ async function load() {
 
 function openEditor(user) {
   current = user;
-  const { name, email, address, limit, gigabytes, approved } = $('form', editor).elements;
+  const { name, email, note, limit, gigabytes, approved } = $('form', editor).elements;
   $('.error', editor).textContent = '';
   $('code', editor).textContent = user.vaultId;
+  $('.hint', editor).hidden = !hasMail;
   name.value = user.name;
   email.value = user.email;
-  address.value = user.address;
+  note.value = user.note;
   approved.checked = user.approved;
   limit.options[0].textContent = `Default (${describeLimit(defaultQuota)})`;
   limit.value = user.quota === null ? 'default' : user.quota === 0 ? 'none' : 'own';
@@ -177,7 +183,7 @@ $('form', editor).addEventListener('submit', (event) => {
     await request('PATCH', `/vaults/${current.vaultId}`, {
       name: fields.name.value,
       email: fields.email.value,
-      address: fields.address.value,
+      note: fields.note.value,
       quota: quotaFrom(fields),
       approved: fields.approved.checked,
     });
@@ -234,6 +240,31 @@ $('#sign-out').addEventListener('click', () =>
     await start();
   }),
 );
+
+// --- Email ---
+
+for (const link of document.querySelectorAll('.account-page')) {
+  link.href = '/account';
+  link.textContent = `${location.host}/account`;
+}
+
+$('#open-mail').addEventListener('click', () => {
+  $('#mail-on').hidden = $('form', mail).elements.email.parentElement.hidden = $('form', mail).elements.send.hidden = !hasMail;
+  $('#mail-off').hidden = hasMail;
+  $('.error', mail).textContent = $('.sent', mail).textContent = '';
+  mail.showModal();
+});
+
+$('form', mail).addEventListener('submit', (event) => {
+  event.preventDefault();
+  const email = event.target.elements.email.value;
+  $('.sent', mail).textContent = '';
+  attempt(mail, async () => {
+    await request('POST', '/mail', { email });
+    $('.sent', mail).textContent = `Sent to ${email}. If it does not arrive, look into the spam folder.`;
+  });
+});
+$('form', mail).elements.close.addEventListener('click', () => mail.close());
 
 // --- Passkeys ---
 
