@@ -50,7 +50,12 @@ Only the first device needs the setup token from the file `setup-token` in the d
 | `ANTASYNC_TLS_CERT`, `ANTASYNC_TLS_KEY` | Certificate and key, if there is no proxy     |                     |
 | `ANTASYNC_RETENTION_DAYS`               | How long old versions are kept                | `30`                |
 | `ANTASYNC_DATABASE_URL`                 | PostgreSQL or MySQL, see below                | SQLite              |
+| `ANTASYNC_HOMEPAGE`                     | `off` hides the homepage                      | `on`                |
 | `ANTASYNC_SETUP_TOKEN`                  | Your own setup token, at least 24 characters  | generated           |
+
+The server also delivers the homepage of the project from [`server/site`](server/site) at `/`, for example at
+https://antasync.de. The sync protocol is always below `/v1`. If your server should not show a page to visitors, set
+`ANTASYNC_HOMEPAGE=off`.
 
 For a backup, stop the server and copy the data folder, together with a dump of the database if you use PostgreSQL or
 MySQL. Both have to be from the same time.

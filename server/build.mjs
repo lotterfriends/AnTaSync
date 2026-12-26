@@ -3,8 +3,19 @@
 //   dist/antasync-server.cjs  →  node dist/antasync-server.cjs
 import { chmod } from 'node:fs/promises';
 import { build } from 'esbuild';
+import { readSiteFiles } from './src/site-files.ts';
 
 const outfile = 'dist/antasync-server.cjs';
+
+/** Puts the files of the homepage into the bundle, in place of the module that reads them from disk. */
+const embedSite = {
+  name: 'embed-site',
+  setup({ onLoad }) {
+    onLoad({ filter: /[\\/]src[\\/]site-files\.ts$/ }, () => ({
+      contents: `export const readSiteFiles = () => (${JSON.stringify(readSiteFiles())});`,
+    }));
+  },
+};
 
 await build({
   entryPoints: ['src/main.ts'],
@@ -17,6 +28,7 @@ await build({
   legalComments: 'eof',
   // Optional parts of the PostgreSQL driver that are not used.
   external: ['pg-native', 'cloudflare:sockets'],
+  plugins: [embedSite],
   banner: { js: '#!/usr/bin/env node' },
   logLevel: 'info',
 });

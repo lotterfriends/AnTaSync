@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AnTaSync: encrypted file sync through your own server</title>
+<meta name="description" content="Keeps files in sync between Linux PCs and Android devices, end-to-end encrypted, through your own server. Free and open source.">
+<meta name="theme-color" content="#00696e">
+<link rel="canonical" href="https://antasync.de/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="AnTaSync">
+<meta property="og:description" content="Your files on every device. Unreadable on the server.">
+<meta property="og:url" content="https://antasync.de/">
+<meta property="og:image" content="https://antasync.de/preview.png">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/red-hat-display.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<script src="/script.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <a class="brand" href="/"><img src="/icon.svg" alt="" width="36" height="36">AnTaSync</a>
+  <nav aria-label="Main">
+    <a href="#features">Features</a>
+    <a href="#security">Security</a>
+    <a href="#setup">Setup</a>
+    <a href="https://github.com/lotterfriends/AnTaSync">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="hero">
+  <div class="intro">
+    <h1>Your files on every device. Unreadable on the server.</h1>
+    <div>
+      <p>AnTaSync keeps a folder in sync between Linux PCs and Android devices. It is encrypted before it leaves the device, and it travels through a server that belongs to you.</p>
+      <p class="actions"><a class="button" href="#download">Download</a><a class="button quiet" href="#setup">Set up a server</a></p>
+    </div>
+  </div>
+
+  <div class="scene" id="demo">
+    <div class="laptop">
+      <div class="screen">
+        <label class="bar" for="note"><span>notes.txt</span><span class="hint">Type here</span></label>
+        <textarea id="note" maxlength="140" spellcheck="false" autocomplete="off">Keys are with Mia. Moving van on Friday at nine.</textarea>
+      </div>
+      <div class="base"></div>
+      <p class="name">Your PC</p>
+    </div>
+    <div class="cable" aria-hidden="true"></div>
+    <div class="server">
+      <div class="rack">
+        <p class="bar"><span>What the server gets</span><i></i></p>
+        <p class="cipher" id="cipher">mW3kQ0xv9TzUe1hYb7RrLJ2cAq5sN8dGfP4oXtVi6KyMEuB0ZwHaC3nDjSl7Fg1TpQ9vRk2YxOe8LmU5bIzWc4JhN6sGdA0tXyPfKr3VqEoBu7MnHiCj</p>
+        <p class="unit" aria-hidden="true"><i></i><i></i><i></i></p>
+      </div>
+      <p class="name">Your server</p>
+    </div>
+    <div class="cable" aria-hidden="true"></div>
+    <div class="phone">
+      <div class="case">
+        <p class="bar"><span>notes.txt</span></p>
+        <p class="copy" id="copy">Keys are with Mia. Moving van on Friday at nine.</p>
+        <p class="state">Up to date</p>
+      </div>
+      <p class="name">Your phone</p>
+    </div>
+  </div>
+  <p class="note" id="demo-note">Your browser encrypts this example with AES-256-GCM, the method AnTaSync uses. What you type is not sent anywhere.</p>
+</section>
+
+<section class="band" id="features">
+  <h2>A normal folder that is the same everywhere</h2>
+  <div class="app">
+    <figure>
+      <img src="/app-files.webp" width="1440" height="810" loading="lazy" alt="The AnTaSync app on Linux: a list with the folders Documents and Photos and the file notes.txt, and the message “Everything is up to date”.">
+      <figcaption>The app on Linux takes its colors and font from your desktop.</figcaption>
+    </figure>
+    <div class="uses">
+      <h3>On Linux</h3>
+      <p>Work with any program, as usual. Changes reach the other running PCs within seconds. A tray icon shows the state, and a command line client covers machines without a screen.</p>
+      <h3>On Android</h3>
+      <p>Choose any folder in the shared storage. AnTaSync syncs while it is open, and about every 15 minutes in the background.</p>
+    </div>
+  </div>
+  <dl class="cases">
+    <div><dt>Changed on two devices?</dt><dd>Both versions are kept. You decide which one stays.</dd></div>
+    <div><dt>Deleted by mistake?</dt><dd>Older and deleted versions can be restored for 30 days.</dd></div>
+    <div><dt>Drive not mounted?</dt><dd>If many files are suddenly missing, AnTaSync asks before it deletes them elsewhere.</dd></div>
+    <div><dt>Connection lost?</dt><dd>Large files travel in 4 MiB pieces. Only changed pieces are sent, and transfers continue where they stopped.</dd></div>
+  </dl>
+</section>
+
+<section class="band dark" id="security">
+  <h2>The key never reaches the server</h2>
+  <p class="lead">Your first device creates a random 256-bit key. Other devices get it from a pairing code that you scan or paste. There is no password that someone could guess.</p>
+  <div class="sees">
+    <div>
+      <h3>Hidden from the server</h3>
+      <ul class="hidden">
+        <li>File contents</li><li>File and folder names</li><li>Modification times stored with your files</li><li>Names of your devices</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Visible to the server</h3>
+      <ul>
+        <li>How many files there are, and roughly how large</li><li>When something changes</li><li>IP addresses of your devices</li><li>Whether two of your files share identical pieces</li>
+      </ul>
+    </div>
+  </div>
+  <p>Devices reject data that was swapped or altered on the server. Read the <a href="https://github.com/lotterfriends/AnTaSync/blob/main/docs/SECURITY.md">security notes</a> and the <a href="https://github.com/lotterfriends/AnTaSync/blob/main/docs/PROTOCOL.md">protocol</a> for the details.</p>
+</section>
+
+<section class="band" id="setup">
+  <h2>Set up in three steps</h2>
+  <ol class="steps">
+    <li>
+      <h3>Start the server</h3>
+      <p>You need a computer that is always on, and a domain name that points to it. With Docker, the certificate is taken care of:</p>
+      <div class="code"><pre tabindex="0"><code>git clone https://github.com/lotterfriends/AnTaSync
+cd AnTaSync/deploy
+export DOMAIN=sync.example.org
+docker compose up -d
+docker compose exec antasync antasync-server setup-token</code></pre></div>
+      <details>
+        <summary>Without Docker</summary>
+        <p>The server is one file that needs only Node.js 26. Run it behind a reverse proxy with TLS, or give it your own certificate.</p>
+        <div class="code"><pre tabindex="0"><code>export ANTASYNC_DATA=/var/lib/antasync
+node antasync-server.cjs
+node antasync-server.cjs setup-token</code></pre></div>
+        <p>It uses SQLite by default. PostgreSQL and MySQL work too, see the <a href="https://github.com/lotterfriends/AnTaSync#postgresql-and-mysql">documentation</a>.</p>
+      </details>
+    </li>
+    <li>
+      <h3>Connect the first device</h3>
+      <p>Open the app, choose “New”, and enter the address of your server and the setup token. Keep the recovery key it shows in a safe place. It brings your files back if you lose all devices.</p>
+    </li>
+    <li>
+      <h3>Pair the others</h3>
+      <p>Choose “Pair a device” and scan the QR code with your phone. On a PC, paste the code as text.</p>
+    </li>
+  </ol>
+</section>
+
+<section class="band tint" id="download">
+  <h2>Download</h2>
+  <ul class="files">
+    <li><h3>Linux app</h3><p>For x86-64. Unpack it and run <code>./install.sh</code>, no root needed. Includes the command line client.</p><a class="button" href="https://github.com/lotterfriends/AnTaSync/releases/latest/download/antasync-linux-x86_64.tar.gz">Linux package</a></li>
+    <li><h3>Android app</h3><p>For Android 11 or later. Needs access to all files, so that you can sync any folder.</p><a class="button" href="https://github.com/lotterfriends/AnTaSync/releases/latest/download/antasync-android.apk">Android APK</a></li>
+    <li><h3>Server</h3><p>One executable file for any computer with Node.js 26.</p><a class="button" href="https://github.com/lotterfriends/AnTaSync/releases/latest/download/antasync-server.cjs">Server file</a></li>
+  </ul>
+  <div class="early">
+    <h3>This is an early version</h3>
+    <p>The encryption uses established algorithms, but nobody independent has reviewed AnTaSync yet. Sync also does not replace a backup. Keep a separate copy of files you can’t afford to lose.</p>
+  </div>
+</section>
+</main>
+
+<footer>
+  <p>AnTaSync is free software under the <a href="https://github.com/lotterfriends/AnTaSync/blob/main/LICENSE">MIT license</a>.</p>
+  <p><a href="https://github.com/lotterfriends/AnTaSync">Source code</a><a href="https://github.com/lotterfriends/AnTaSync/issues">Report a problem</a></p>
+</footer>
+</body>
+</html>
