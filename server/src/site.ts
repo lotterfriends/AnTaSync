@@ -27,6 +27,9 @@ const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff',
 };
 
+/** Pictures that the browser has decrypted itself have an address with `blob:`. */
+const ACCOUNT_POLICY = SECURITY_HEADERS['content-security-policy'].replace("img-src 'self'", "img-src 'self' blob:");
+
 /** Answers the request if `path` belongs to the homepage. Returns false if it does not. */
 export type Site = (req: IncomingMessage, res: ServerResponse, path: string) => boolean;
 
@@ -39,14 +42,18 @@ function readIfExists(file: string): Buffer | undefined {
   }
 }
 
-/** Files of the homepage that the admin pages use as well. */
-const isShared = (path: string): boolean => path === '/icon.svg' || path.startsWith('/fonts/');
+/** Files that the pages for the operator and for users need as well. */
+const isShared = (path: string): boolean => path === '/icon.svg' || path === '/manage.css' || path.startsWith('/fonts/');
 
 /** The operator's own legal pages come from `legalDir`. The homepage links to those that exist. */
-export function loadSite(legalDir: string, show = { homepage: true, admin: false }): Site {
+export function loadSite(legalDir: string, show = { homepage: true, admin: false, account: false }): Site {
   const contents = new Map<string, Buffer>();
   for (const [path, base64] of Object.entries(readSiteFiles())) {
-    const shown = path.startsWith('/admin/') ? show.admin : show.homepage || (show.admin && isShared(path));
+    const shown = path.startsWith('/admin/')
+      ? show.admin
+      : path.startsWith('/account/')
+        ? show.account
+        : show.homepage || ((show.admin || show.account) && isShared(path));
     if (shown) contents.set(path, Buffer.from(base64, 'base64'));
   }
   if (show.homepage) {
@@ -58,7 +65,7 @@ export function loadSite(legalDir: string, show = { homepage: true, admin: false
       links += `<a href="${path}">${label}</a>`;
     }
     const home = contents.get('/index.html')!.toString('utf8');
-    contents.set('/index.html', Buffer.from(home.replace('<!-- legal pages -->', links)));
+    contents.set('/index.html', Buffer.from(home.replace('<!-- legal pages -->', links).replace('<!-- account -->', show.account ? '<a href="/account/">Sign in</a>' : '')));
   }
 
   const files = new Map(
@@ -67,6 +74,7 @@ export function loadSite(legalDir: string, show = { homepage: true, admin: false
       const compressible = !COMPRESSED.has(extension);
       const headers = {
         ...SECURITY_HEADERS,
+        ...(path === '/account/index.html' && { 'content-security-policy': ACCOUNT_POLICY }),
         'content-type': TYPES[extension] ?? 'application/octet-stream',
         // Pages and styles have to match, so they are checked on every visit. Fonts and images hardly ever change.
         'cache-control': compressible ? 'no-cache' : 'public, max-age=86400',
@@ -78,8 +86,8 @@ export function loadSite(legalDir: string, show = { homepage: true, admin: false
   );
 
   return (req, res, path) => {
-    if (path === '/admin' && show.admin && req.method === 'GET') {
-      res.writeHead(302, { location: '/admin/' }).end();
+    if (!path.endsWith('/') && files.has(`${path}/`) && req.method === 'GET') {
+      res.writeHead(302, { location: `${path}/` }).end();
       return true;
     }
     const file = files.get(path);

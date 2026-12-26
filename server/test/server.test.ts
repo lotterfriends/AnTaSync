@@ -312,7 +312,7 @@ test('data from version 0.1, without the marks, is taken over', async (t) => {
   });
   const db = new DatabaseSync(join(folder, 'antasync.db'));
   db.exec('DROP TABLE info; DROP TABLE epochs; DROP TABLE deleted_vaults; ALTER TABLE vaults DROP COLUMN quota');
-  for (const column of ['approved', 'name', 'email', 'address']) db.exec(`ALTER TABLE vaults DROP COLUMN ${column}`);
+  for (const column of ['approved', 'name', 'email', 'email_confirmed', 'address']) db.exec(`ALTER TABLE vaults DROP COLUMN ${column}`);
   db.close();
   rmSync(join(folder, 'instance'));
   await withStore(folder, async (own) => {
@@ -473,7 +473,7 @@ test('the operator can note down whom a vault belongs to, and lock it', async ()
   const info = async () => (await store.describeVaults()).find((v) => v.vaultId === vaultId)!;
   const { createdAt, lastSeen, ...fresh } = await info();
   assert.ok(createdAt > 0 && lastSeen! >= createdAt);
-  assert.deepEqual(fresh, { vaultId, approved: true, name: '', email: '', address: '', devices: 1, used: 0, quota: null });
+  assert.deepEqual(fresh, { vaultId, approved: true, name: '', email: '', emailConfirmed: null, address: '', devices: 1, used: 0, quota: null });
   const changes = { approved: false, name: 'Zoë 🏠', email: 'zoe@example.org', address: 'Köln\n東京', quota: 5e12 };
   assert.equal(await store.updateVault(vaultId, changes), true);
   assert.deepEqual(await info(), { ...fresh, createdAt, lastSeen, ...changes });
@@ -499,4 +499,38 @@ test('settings and passkeys of the operator', async () => {
   assert.equal(await store.markPasskeyUsed(added.id), true);
   assert.equal(await store.removePasskey(added.id), true);
   assert.equal(await store.removePasskey(added.id), false);
+});
+
+test('a code from an email works once, and confirms the address', async () => {
+  const { vaultId } = await newVault();
+  const email = `${vault()}@example.org`;
+  const [one, two, three] = [id(), id(), id()];
+  const check = { maxTries: 3, validMs: 60_000 };
+  await store.updateVault(vaultId, { email: email.toUpperCase() });
+  const info = async () => (await store.vaultsOf(email))[0];
+  assert.equal((await info())?.emailConfirmed, null);
+  assert.equal(await store.redeemEmailCode(one, email, '', check), false);
+  assert.equal(await store.saveEmailCode(one, email, '1', 2), true);
+  assert.equal(await store.redeemEmailCode(one, email, '2', check), false);
+  assert.equal(await store.redeemEmailCode(two, email, '1', check), false, 'another browser');
+  assert.equal(await store.redeemEmailCode(one, 'x@example.org', '1', check), false, 'another address');
+  assert.equal(await store.redeemEmailCode(one, email, '1', { ...check, validMs: -1 }), false);
+  assert.equal(await store.redeemEmailCode(one, email, '1', check), true);
+  assert.equal(await store.redeemEmailCode(one, email, '1', check), false);
+  assert.ok((await info())!.emailConfirmed! > 0);
+  await store.updateVault(vaultId, { email: email.toUpperCase() });
+  assert.ok((await info())!.emailConfirmed, 'the same address stays confirmed');
+
+  assert.equal(await store.saveEmailCode(two, email, '3', 2), true);
+  assert.equal(await store.saveEmailCode(three, email, '4', 2), false);
+  const tries = await Promise.all(['5', '6', '7', '8'].map((code) => store.redeemEmailCode(two, email, code, check)));
+  assert.ok(!tries.includes(true));
+  assert.equal(await store.redeemEmailCode(two, email, '3', check), false, 'too many tries');
+  await store.forgetEmailCode(two);
+  assert.equal(await store.saveEmailCode(three, email, '4', 2), true);
+
+  await store.updateVault(vaultId, { email: 'jörg@example.org' });
+  assert.equal((await store.vaultsOf('jorg@example.org')).length, 0);
+  assert.equal((await store.vaultsOf('jörg@example.org')).find((v) => v.vaultId === vaultId)?.emailConfirmed, null);
+  await store.deleteVault(vaultId);
 });

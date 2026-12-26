@@ -1,7 +1,7 @@
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
-import { pipeline } from 'node:stream/promises';
+import { createAccount, type SendMail } from './account.ts';
 import { createAdmin } from './admin.ts';
-import { bad, bearer, HttpError, readBody, readJson, sameSecret, sendJson, VAULT_ID } from './http.ts';
+import { bad, bearer, HttpError, ID, readBody, readJson, sameSecret, sendChunk, sendJson, VAULT_ID } from './http.ts';
 import type { Site } from './site.ts';
 import { DeviceExistsError, QuotaError, type ChangePage, type Device, type Store } from './store.ts';
 
@@ -13,7 +13,6 @@ const MAX_IDS_PER_CHECK = 10_000;
 const MAX_WAIT_SECONDS = 50;
 const INVITE_TTL_MS = 15 * 60 * 1000;
 
-const ID = /^[A-Za-z0-9_-]{43}$/;
 const DEVICE_ID = VAULT_ID;
 const EPOCH = /^[0-9a-f]{0,32}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
@@ -41,11 +40,16 @@ export interface App {
   releaseWaiters(): void;
 }
 
-/**
- * Without `site`, the server only offers the sync protocol. With `adminPassword`, it can be managed in the browser, and
- * new vaults have to be approved there.
- */
-export function createApp(store: Store, setupToken: string, site?: Site, adminPassword?: string): App {
+export interface AppOptions {
+  /** Without it, the server delivers no pages. */
+  site?: Site | undefined;
+  /** With it, the server can be managed in the browser, and new vaults have to be approved there. */
+  adminPassword?: string | undefined;
+  /** With it, users can sign in with their email address. */
+  sendMail?: SendMail | undefined;
+}
+
+export function createApp(store: Store, setupToken: string, { site, adminPassword, sendMail }: AppOptions = {}): App {
   const waiters = new Map<string, Set<() => void>>();
 
   const notify = (vaultId: string): void => {
@@ -71,6 +75,7 @@ export function createApp(store: Store, setupToken: string, site?: Site, adminPa
   }
 
   const admin = adminPassword === undefined ? undefined : createAdmin(store, adminPassword, notify);
+  const account = sendMail && createAccount(store, sendMail, notify);
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const target = req.url ?? '/';
@@ -112,6 +117,7 @@ export function createApp(store: Store, setupToken: string, site?: Site, adminPa
     }
 
     if (admin && parts[1] === 'admin') return admin(req, res, parts.slice(2));
+    if (account && parts[1] === 'account') return account(req, res, parts.slice(2), url.searchParams);
 
     // Everything below needs a registered device, and is limited to that device's vault.
     const device = await signIn(req);
@@ -218,11 +224,7 @@ export function createApp(store: Store, setupToken: string, site?: Site, adminPa
         return;
       }
       if (req.method === 'GET') {
-        const chunk = await store.openChunk(vaultId, id);
-        if (!chunk) throw new HttpError(404, 'not-found');
-        res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': chunk.size });
-        await pipeline(chunk.file.createReadStream(), res);
-        return;
+        return sendChunk(res, store, vaultId, id);
       }
     }
 

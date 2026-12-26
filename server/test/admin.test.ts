@@ -25,7 +25,7 @@ before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'antasync-admin-'));
   // Always SQLite: the other tests may be using the database server. They cover the queries there.
   store = await Store.open(dir, undefined, 1000);
-  server = createServer(createApp(store, SETUP, loadSite(dir, { homepage: false, admin: true }), PASSWORD).handler);
+  server = createServer(createApp(store, SETUP, { site: loadSite(dir, { homepage: false, admin: true, account: false }), adminPassword: PASSWORD }).handler);
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const res = await signIn(PASSWORD);
@@ -123,7 +123,7 @@ test('name, address and storage can be changed one by one', async () => {
   const { vaultId } = await newVault();
   const { lastSeen, createdAt, ...rest } = await find(vaultId);
   assert.ok(lastSeen >= createdAt);
-  assert.deepEqual(rest, { vaultId, approved: false, name: '', email: '', address: '', devices: 1, used: 0, quota: null });
+  assert.deepEqual(rest, { vaultId, approved: false, name: '', email: '', emailConfirmed: null, address: '', devices: 1, used: 0, quota: null });
 
   const address = 'Musterstraße 1\n12345 Köln 🏠';
   await admin('PATCH', `/vaults/${vaultId}`, { name: ' Jörg Müller ', address: address.replace('\n', '\r\n') });
@@ -159,7 +159,7 @@ test('deleting a user erases the vault', async () => {
 test('the pages are there without the homepage', async () => {
   const page = await fetch(`${base}/admin`);
   assert.equal(page.status, 200);
-  const sources = [await page.text(), await (await fetch(`${base}/admin/style.css`)).text()].join();
+  const sources = [await page.text(), await (await fetch(`${base}/manage.css`)).text()].join();
   const paths = [...sources.matchAll(/(?:(?:href|src)="|url\()(\/[^")]*)/g)].map((match) => match[1]!);
   assert.ok(paths.length > 5);
   for (const path of paths) assert.equal((await fetch(base + path)).status, 200, path);
@@ -191,7 +191,7 @@ test('with one-time codes, the password alone is not enough', async () => {
   assert.equal(tries.filter((error) => error === 'too-many-codes').length, 8);
 
   // Another password cannot open the secret, so codes are off then.
-  const other = createServer(createApp(store, SETUP, undefined, 'another-password-here').handler);
+  const other = createServer(createApp(store, SETUP, { adminPassword: 'another-password-here' }).handler);
   await new Promise<void>((done) => other.listen(0, '127.0.0.1', done));
   const url = `http://127.0.0.1:${(other.address() as AddressInfo).port}/v1/admin/session`;
   const res = await fetch(url, { method: 'POST', headers: { authorization: 'Bearer another-password-here' }, body: '{}' });
@@ -251,7 +251,7 @@ test('a passkey signs in on its own page, and each answer only once', async () =
   assert.equal(await use(good), 401);
 
   // Another password voids it, so that nobody keeps a way in.
-  const other = createServer(createApp(store, SETUP, undefined, 'another-password-here').handler);
+  const other = createServer(createApp(store, SETUP, { adminPassword: 'another-password-here' }).handler);
   await new Promise<void>((done) => other.listen(0, '127.0.0.1', done));
   const url = `http://127.0.0.1:${(other.address() as AddressInfo).port}/v1/admin`;
   assert.equal(((await (await fetch(`${url}/session`)).json()) as { passkeys: boolean }).passkeys, false);

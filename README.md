@@ -54,6 +54,7 @@ Only the first device needs the setup token from the file `setup-token` in the d
 | `ANTASYNC_HOMEPAGE`                     | `off` hides the homepage                      | `on`                |
 | `ANTASYNC_SETUP_TOKEN`                  | Your own setup token, at least 24 characters  | generated           |
 | `ANTASYNC_ADMIN_PASSWORD`               | Turns on the page for managing users, see below | off               |
+| `ANTASYNC_SMTP_URL`, `ANTASYNC_MAIL_FROM` | Turns on the page for users, see below      | off                 |
 | `ANTASYNC_LOG_FILE`                     | Also write the messages of the server here    |                     |
 
 The server also delivers the homepage of the project from [`server/site`](server/site) at `/`, for example at
@@ -101,6 +102,19 @@ Do this as well if someone else may have been on the page.
 Name, email and address are only for you. The apps do not get them, and unlike the files they are **not encrypted** on the server.
 They are personal data, so mention them in your privacy policy. Without the password, the page does not exist and new vaults
 are approved at once. Vaults that still wait at that point keep waiting.
+
+**Page for users:** at `/account`, users can sign in to see their storage and devices, look at and download their files, remove
+a device, or delete everything. For this, the server has to send email:
+
+    ANTASYNC_SMTP_URL=smtps://user:password@mail.example.org
+    ANTASYNC_MAIL_FROM=AnTaSync <no-reply@example.org>
+
+- `smtp://` works as well, with STARTTLS on port 587. Special characters in user and password must be percent-encoded.
+- Users sign in with the email address that you noted down for them on the admin page, and a code that is sent to it. The first
+  code also confirms the address. An address that is not noted down gets no email, and the page does not say so.
+- Files are encrypted for the server as before. To open them, users enter their recovery key, and the browser decrypts them.
+  The key is not sent to the server. Still, whoever controls the server also controls this page, and could change it to
+  steal the key. The apps do not have this risk. See [docs/SECURITY.md](docs/SECURITY.md).
 
 For a backup, stop the server and copy the data folder, together with a dump of the database if you use PostgreSQL or
 MySQL. Both have to be from the same time. Also stop the server while you restore one. The devices notice that the server

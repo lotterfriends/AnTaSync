@@ -1,14 +1,14 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { bad, bearer, HttpError, readJson, sameSecret, sendJson, VAULT_ID } from './http.ts';
+import { EMAIL, MAX_EMAIL } from './email.ts';
+import { bad, bearer, checkSameOrigin, HttpError, readJson, sameSecret, sendJson, SessionCookie, VAULT_ID } from './http.ts';
 import { matchOtp, newOtpSecret, OTP_SECRET } from './otp.ts';
 import { isNewPasskey, isSignedBy, readClientData, type Passkey } from './passkey.ts';
 import type { Store, StoredPasskey, VaultChanges } from './store.ts';
 
 export const MIN_ADMIN_PASSWORD = 16;
 const SESSION_HOURS = 12;
-const COOKIE = 'antasync-admin';
 /** The answer to a wrong password takes this long. Together with the length of the password, guessing is hopeless. */
 const WRONG_PASSWORD_DELAY = 1000;
 const CHALLENGE_MS = 5 * 60 * 1000;
@@ -17,8 +17,6 @@ const MAX_WRONG_CODES = 5;
 const WRONG_CODES_MS = 15 * 60 * 1000;
 const PASSKEY_ID = /^[0-9a-f]{64}$/;
 const BINARY = /^[A-Za-z0-9_-]{1,8192}$/;
-const EMAIL = /^[^\s@<>,;]+@[^\s@<>,;]+$/;
-const MAX_EMAIL = 254;
 const MAX_NAME = 200;
 const MAX_ADDRESS = 1000;
 /** Everything that is not text, except for line breaks. */
@@ -76,6 +74,7 @@ export function createAdmin(store: Store, password: string, changed: (vaultId: s
   const otpKey = keyFor('otp');
   const passkeyKey = keyFor('passkey');
   const challengeKey = randomBytes(32);
+  const cookie = new SessionCookie('antasync-admin', '/v1/admin');
   const sign = (key: Buffer, text: string): string => createHmac('sha256', key).update(text).digest('base64url');
 
   // --- Sessions -----------------------------------------------------------------------------
@@ -84,22 +83,14 @@ export function createAdmin(store: Store, password: string, changed: (vaultId: s
   const generation = async (): Promise<string> => (await store.setting('admin-sessions')) ?? '';
 
   async function signedIn(req: IncomingMessage): Promise<boolean> {
-    const cookies = (req.headers.cookie ?? '').split(';').map((part) => part.trim().split('='));
-    const value = cookies.find(([name]) => name === COOKIE)?.[1] ?? '';
-    const [expires = '', signature = ''] = value.split('.');
+    const [expires = '', signature = ''] = cookie.read(req).split('.');
     if (!(Number(expires) > Date.now())) return false;
     return sameSecret(signature, sign(sessionKey, `${expires}.${await generation()}`));
   }
 
-  function setCookie(req: IncomingMessage, res: ServerResponse, value: string, seconds: number): void {
-    // Behind a proxy, only the browser knows whether the connection is encrypted.
-    const secure = req.headers.origin?.startsWith('https:') ? '; Secure' : '';
-    res.setHeader('set-cookie', `${COOKIE}=${value}; Path=/v1/admin; Max-Age=${seconds}; HttpOnly; SameSite=Strict${secure}`);
-  }
-
   async function startSession(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const expires = String(Date.now() + SESSION_HOURS * 60 * 60 * 1000);
-    setCookie(req, res, `${expires}.${sign(sessionKey, `${expires}.${await generation()}`)}`, SESSION_HOURS * 60 * 60);
+    cookie.write(req, res, `${expires}.${sign(sessionKey, `${expires}.${await generation()}`)}`, SESSION_HOURS * 60 * 60);
     done(res);
   }
 
@@ -217,9 +208,7 @@ export function createAdmin(store: Store, password: string, changed: (vaultId: s
 
   return async (req, res, parts) => {
     const route = `${req.method} /${parts.join('/')}`;
-    // `SameSite` still lets other subdomains through.
-    const from = req.headers['sec-fetch-site'];
-    if (from !== undefined && from !== 'same-origin' && from !== 'none') throw new HttpError(403, 'cross-site');
+    checkSameOrigin(req);
 
     if (route === 'GET /session') {
       return sendJson(res, 200, { signedIn: await signedIn(req), passkeys: (await validPasskeys()).length > 0 });
@@ -236,7 +225,7 @@ export function createAdmin(store: Store, password: string, changed: (vaultId: s
       return startSession(req, res);
     }
     if (route === 'DELETE /session') {
-      setCookie(req, res, '', 0);
+      cookie.write(req, res, '', 0);
       return done(res);
     }
     if (route === 'GET /challenge') return sendJson(res, 200, { challenge: newChallenge() });

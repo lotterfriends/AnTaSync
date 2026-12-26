@@ -8,6 +8,9 @@ services:
     environment:
       # Turns on the page for managing users at /admin. Off if empty.
       ANTASYNC_ADMIN_PASSWORD: ${ANTASYNC_ADMIN_PASSWORD:-}
+      # Turn on the page for users at /account. Off if empty.
+      ANTASYNC_SMTP_URL: ${ANTASYNC_SMTP_URL:-}
+      ANTASYNC_MAIL_FROM: ${ANTASYNC_MAIL_FROM:-}
     volumes:
       - antasync-data:/data
   caddy:
