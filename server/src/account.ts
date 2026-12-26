@@ -89,7 +89,8 @@ export function createAccount(store: Store, sendMail: SendMail, changed: (vaultI
   }
 
   async function sendCode(request: string, email: string): Promise<void> {
-    if ((await store.vaultsOf(email)).length === 0) return;
+    // The page does not say so. In the log, the operator finds out why nothing arrives.
+    if ((await store.vaultsOf(email)).length === 0) return console.log('A sign-in code was asked for an address that no user has.');
     const now = Date.now();
     mails = mails.filter((time) => time > now - HOUR);
     const code = String(randomInt(1e8)).padStart(8, '0');
@@ -109,13 +110,14 @@ export function createAccount(store: Store, sendMail: SendMail, changed: (vaultI
       await store.forgetEmailCode(request);
       throw error;
     }
+    console.log('Sent a sign-in code.');
   }
 
   /** Everything but the operator's own settings. */
   const describe = async (vault: VaultInfo): Promise<object> => {
-    const { vaultId, approved, name, address, createdAt } = vault;
+    const { vaultId, approved, name, createdAt } = vault;
     const [usage, devices] = await Promise.all([store.usage(vaultId), store.listDevices(vaultId)]);
-    return { vaultId, approved, name, address, createdAt, usage, devices };
+    return { vaultId, approved, name, createdAt, usage, devices };
   };
 
   return async (req, res, parts, query) => {

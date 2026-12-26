@@ -74,7 +74,7 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
     return { changed: promise, stop };
   }
 
-  const admin = adminPassword === undefined ? undefined : createAdmin(store, adminPassword, notify);
+  const admin = adminPassword === undefined ? undefined : createAdmin(store, adminPassword, notify, sendMail);
   const account = sendMail && createAccount(store, sendMail, notify);
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {

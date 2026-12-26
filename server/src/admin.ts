@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
+import type { SendMail } from './account.ts';
 import { EMAIL, MAX_EMAIL } from './email.ts';
 import { bad, bearer, checkSameOrigin, HttpError, readJson, sameSecret, sendJson, SessionCookie, VAULT_ID } from './http.ts';
 import { matchOtp, newOtpSecret, OTP_SECRET } from './otp.ts';
@@ -18,7 +19,7 @@ const WRONG_CODES_MS = 15 * 60 * 1000;
 const PASSKEY_ID = /^[0-9a-f]{64}$/;
 const BINARY = /^[A-Za-z0-9_-]{1,8192}$/;
 const MAX_NAME = 200;
-const MAX_ADDRESS = 1000;
+const MAX_NOTE = 1000;
 /** Everything that is not text, except for line breaks. */
 const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f]/;
 
@@ -56,7 +57,7 @@ function changesFrom(body: Record<string, unknown>): VaultChanges {
     changes.email = line(body, 'email', MAX_EMAIL);
     if (changes.email && !EMAIL.test(changes.email)) throw bad('email');
   }
-  if ('address' in body) changes.address = words(body, 'address', MAX_ADDRESS);
+  if ('note' in body) changes.note = words(body, 'note', MAX_NOTE);
   if ('quota' in body) {
     const quota = body['quota'];
     if (quota !== null && !(Number.isSafeInteger(quota) && (quota as number) >= 0)) throw bad('quota');
@@ -66,7 +67,12 @@ function changesFrom(body: Record<string, unknown>): VaultChanges {
 }
 
 /** `changed` is called after a vault was locked, unlocked or deleted, so that waiting devices learn about it. */
-export function createAdmin(store: Store, password: string, changed: (vaultId: string) => void): Admin {
+export function createAdmin(
+  store: Store,
+  password: string,
+  changed: (vaultId: string) => void,
+  sendMail: SendMail | undefined,
+): Admin {
   // Made from the password. Everything survives a restart, and a new password ends all sessions, switches off the one-time
   // codes and voids the passkeys. That locks out an intruder, and is the way back in for an operator who lost the phone.
   const keyFor = (purpose: string): Buffer => createHash('sha256').update(`antasync admin ${purpose}\n${password}`).digest();
@@ -267,7 +273,19 @@ export function createAdmin(store: Store, password: string, changed: (vaultId: s
     if (route === 'POST /passkeys') return addPasskey(req, res);
 
     if (route === 'GET /vaults') {
-      return sendJson(res, 200, { vaults: await store.describeVaults(), defaultQuota: store.defaultQuota });
+      return sendJson(res, 200, { vaults: await store.describeVaults(), defaultQuota: store.defaultQuota, mail: sendMail !== undefined });
+    }
+    if (route === 'POST /mail') {
+      const email = line(await readJson(req), 'email', MAX_EMAIL);
+      if (!EMAIL.test(email)) throw bad('email');
+      if (!sendMail) throw new HttpError(409, 'mail-off');
+      try {
+        await sendMail(email, 'Test from AnTaSync', 'Your AnTaSync server can send email. Users can sign in on its page.\n');
+      } catch (error) {
+        // The operator needs the words of the mail server to find out what is wrong.
+        throw new HttpError(502, 'mail-failed', { detail: (error as Error).message });
+      }
+      return done(res);
     }
 
     const [collection, id = ''] = parts;
