@@ -4,15 +4,19 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import 'desktop.dart';
+
 String get folderPickerRoot => Platform.isAndroid ? '/storage/emulated/0' : '/';
 
-String get defaultFolder =>
-    p.join(Platform.isAndroid ? folderPickerRoot : Platform.environment['HOME'] ?? '/', 'AnTaSync');
+String get defaultFolder => p.join(
+  Platform.isAndroid ? folderPickerRoot : Platform.environment[Platform.isWindows ? 'USERPROFILE' : 'HOME'] ?? '/',
+  'AnTaSync',
+);
 
-/// Lets the user choose a folder, below [root] if given. On Linux this is the dialog of the desktop,
+/// Lets the user choose a folder, below [root] if given. On a PC this is the dialog of the desktop,
 /// which knows no such limit, and Android's own dialog does not give out plain paths.
 Future<String?> pickFolder(BuildContext context, String initial, {String? root}) {
-  if (Platform.isLinux && root == null) {
+  if (isDesktop && root == null) {
     return getDirectoryPath(initialDirectory: _existing(initial, folderPickerRoot), confirmButtonText: 'Use folder');
   }
   return Navigator.push(

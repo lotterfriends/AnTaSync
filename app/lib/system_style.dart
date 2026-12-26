@@ -5,12 +5,13 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'controller.dart';
+import 'desktop.dart';
 
 const _brandColor = Color(0xFF00696E);
 
 /// The themes of the app, made from what the system looks like: on Android the colors that follow
-/// the wallpaper, on Linux the colors and the font of the desktop. The other side of the channel is
-/// linux/runner/style.cc and MainActivity.kt.
+/// the wallpaper, on a PC the colors and the font of the desktop. The other side of the channel is
+/// style.cc for Linux, style.cpp for Windows, Desktop.swift for macOS, and MainActivity.kt.
 class SystemStyle extends ChangeNotifier with WidgetsBindingObserver {
   SystemStyle(this._controller) {
     WidgetsBinding.instance.addObserver(this);
@@ -77,7 +78,7 @@ class SystemStyle extends ChangeNotifier with WidgetsBindingObserver {
   ThemeData _build(Brightness brightness) {
     final accent = _color('accent')?.withValues(alpha: 1) ?? _brandColor;
     final scheme = ColorScheme.fromSeed(seedColor: accent, brightness: brightness);
-    return Platform.isLinux ? _desktop(accent, scheme) : ThemeData(colorScheme: scheme);
+    return isDesktop ? _desktop(accent, scheme) : ThemeData(colorScheme: scheme);
   }
 
   ThemeData _desktop(Color accent, ColorScheme base) {
@@ -140,7 +141,13 @@ class SystemStyle extends ChangeNotifier with WidgetsBindingObserver {
       textTheme: textTheme,
       splashFactory: NoSplash.splashFactory,
       scaffoldBackgroundColor: content,
-      pageTransitionsTheme: const PageTransitionsTheme(builders: {TargetPlatform.linux: _QuickFade()}),
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.linux: _QuickFade(),
+          TargetPlatform.windows: _QuickFade(),
+          TargetPlatform.macOS: _QuickFade(),
+        },
+      ),
       appBarTheme: AppBarTheme(
         toolbarHeight: 48,
         backgroundColor: window,

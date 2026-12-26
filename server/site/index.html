@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AnTaSync: encrypted file sync through your own server</title>
-<meta name="description" content="Keeps files in sync between Linux PCs and Android devices, end-to-end encrypted, through your own server. Free and open source.">
+<meta name="description" content="Keeps files in sync between Linux, Windows, macOS and Android, end-to-end encrypted, through your own server. Free and open source.">
 <meta name="theme-color" content="#00696e">
 <link rel="canonical" href="https://antasync.de/">
 <meta property="og:type" content="website">
@@ -35,7 +35,7 @@
   <div class="intro">
     <h1>Your files on every device. Unreadable on the server.</h1>
     <div>
-      <p>AnTaSync keeps a folder in sync between Linux PCs and Android devices. It is encrypted before it leaves the device, and it travels through a server that belongs to you.</p>
+      <p>AnTaSync keeps a folder in sync between Linux, Windows, macOS and Android. It is encrypted before it leaves the device, and it travels through a server that belongs to you.</p>
       <p class="actions"><a class="button" href="#download">Download</a><a class="button quiet" href="#setup">Set up a server</a></p>
     </div>
   </div>
@@ -79,8 +79,8 @@
       <figcaption>The app on Linux takes its colors and font from your desktop.</figcaption>
     </figure>
     <div class="uses">
-      <h3>On Linux</h3>
-      <p>Work with any program, as usual. Changes reach the other running PCs within seconds. A tray icon shows the state, and a command line client covers machines without a screen.</p>
+      <h3>On Linux, Windows and macOS</h3>
+      <p>Work with any program, as usual. Changes reach the other running PCs within seconds. An icon in the tray or menu bar shows the state. For Linux machines without a screen there is a command line client.</p>
       <h3>On Android</h3>
       <p>Choose any folder in the shared storage. AnTaSync syncs while it is open, and about every 15 minutes in the background.</p>
     </div>
@@ -147,8 +147,10 @@ node antasync-server.cjs setup-token</code></pre></div>
 <section class="band tint" id="download">
   <h2>Download</h2>
   <ul class="files">
-    <li><h3>Linux app</h3><p>For x86-64. Unpack it and run <code>./install.sh</code>, no root needed. Includes the command line client.</p><a class="button" href="https://github.com/lotterfriends/AnTaSync/releases/latest/download/antasync-linux-x86_64.tar.gz">Linux package</a></li>
-    <li><h3>Android app</h3><p>For Android 11 or later. Needs access to all files, so that you can sync any folder.</p><a class="button" href="https://github.com/lotterfriends/AnTaSync/releases/latest/download/antasync-android.apk">Android APK</a></li>
+    <li><h3>Linux</h3><p>One file for most distributions from 2022 on, x86-64. Also as <a href="https://github.com/lotterfriends/AnTaSync/releases/latest/download/antasync-linux-x86_64.deb">.deb</a> for Debian and Ubuntu, and as <a href="https://github.com/lotterfriends/AnTaSync/releases/latest/download/antasync-linux-x86_64.tar.gz">.tar.gz</a>. These two include the command line client.</p><a class="button" href="https://github.com/lotterfriends/AnTaSync/releases/latest/download/antasync-linux-x86_64.AppImage">Linux AppImage</a></li>
+    <li><h3>Windows</h3><p>For Windows 10 and 11, 64 bit. Windows warns about the installer, because it is not signed. <a href="https://github.com/lotterfriends/AnTaSync#windows">How to install it anyway</a></p><a class="button" href="https://github.com/lotterfriends/AnTaSync/releases/latest/download/antasync-windows-x64-setup.exe">Windows installer</a></li>
+    <li><h3>macOS</h3><p>For macOS 12 or later, Apple and Intel processors. macOS blocks the first start, because the app is not notarized. <a href="https://github.com/lotterfriends/AnTaSync#macos">How to allow it</a></p><a class="button" href="https://github.com/lotterfriends/AnTaSync/releases/latest/download/antasync-macos.dmg">macOS disk image</a></li>
+    <li><h3>Android</h3><p>For Android 11 or later. Needs access to all files, so that you can sync any folder.</p><a class="button" href="https://github.com/lotterfriends/AnTaSync/releases/latest/download/antasync-android.apk">Android APK</a></li>
     <li><h3>Server</h3><p>One executable file for any computer with Node.js 26.</p><a class="button" href="https://github.com/lotterfriends/AnTaSync/releases/latest/download/antasync-server.cjs">Server file</a></li>
   </ul>
   <div class="early">
