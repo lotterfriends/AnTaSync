@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { mkdir, open, rename, rm, unlink, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openDatabase, type Database, type Queries } from './database.ts';
@@ -122,7 +122,12 @@ export class Store {
 
   /** Removes leftovers of uploads that were cut off. Only safe before the server accepts requests. */
   clearTemp(): void {
-    for (const name of readdirSync(this.#tmpDir)) rmSync(join(this.#tmpDir, name), { force: true });
+    // Some web hosts start the new server while the old one still finishes its uploads.
+    const old = Date.now() - 60 * 60 * 1000;
+    for (const name of readdirSync(this.#tmpDir)) {
+      const path = join(this.#tmpDir, name);
+      if ((statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? old) < old) rmSync(path, { force: true });
+    }
   }
 
   // --- Vaults and devices -------------------------------------------------------------------
