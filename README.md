@@ -86,13 +86,13 @@ The server also runs as a Node.js app of Plesk (Phusion Passenger). It needs Nod
 the app is restarted. “Run workflow” on the workflow “CI” does the same by hand. Create the environment `production` in
 the settings of the repository, limit it to the branch `main`, and add:
 
-- the secret `FTP_PASSWORD`
-- the variables `FTP_HOST`, `FTP_USER`, `FTP_REMOTE_DIR` (the application root, for example `httpdocs`) and `APP_URL`
-  (for example `https://antasync.de`, to check that the server answers afterwards)
-- if needed `FTP_PORT`, `FTP_REMOTE_FILE` (another startup file), `FTP_VERIFY_CERT=false` (self-signed certificate) and
+- the secrets `FTP_HOST`, `FTP_USER`, `FTP_PASSWORD` and `FTP_REMOTE_DIR` (the application root, for example `httpdocs`).
+  Do not add them as variables, because those show up in the logs, which are public in a public repository.
+- the variable `APP_URL` (for example `https://antasync.de`, to check that the server answers afterwards)
+- if needed the variables `FTP_PORT`, `FTP_REMOTE_FILE` (another startup file), `FTP_VERIFY_CERT=false` (self-signed certificate) and
   `FTP_INSECURE=true` (FTP without TLS)
 
-If GitHub does not offer environments for the repository, use variables and a secret of the repository instead. The
+If GitHub does not offer environments for the repository, use secrets and variables of the repository instead. The
 previous server stays next to the new one as `antasync-server.cjs.prev`.
 
 ### PostgreSQL and MySQL

@@ -83,7 +83,8 @@ jobs:
           path: server/dist/antasync-server.cjs
 
   # Puts every state of main that passed the tests on the server of the project, see "Updating by GitHub Actions" in the
-  # README. Does nothing as long as FTP_HOST is not set.
+  # README. Does nothing as long as FTP_HOST is not set. Host, user and folder are secrets, because anyone can read the
+  # logs of a public repository, and GitHub only hides secrets in them.
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: [server, linux]
@@ -91,10 +92,10 @@ jobs:
     timeout-minutes: 15
     environment: production
     env:
-      FTP_HOST: ${{ vars.FTP_HOST }}
+      FTP_HOST: ${{ secrets.FTP_HOST }}
     steps:
       - if: env.FTP_HOST == ''
-        run: echo '::notice::The server is not updated, because the variable FTP_HOST is not set.'
+        run: echo '::notice::The server is not updated, because the secret FTP_HOST is not set.'
       - if: env.FTP_HOST != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,9 +109,9 @@ jobs:
         run: packaging/server/deploy-ftp.sh dist/antasync-server.cjs
         env:
           FTP_PORT: ${{ vars.FTP_PORT }}
-          FTP_USER: ${{ vars.FTP_USER }}
+          FTP_USER: ${{ secrets.FTP_USER }}
           FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
-          FTP_REMOTE_DIR: ${{ vars.FTP_REMOTE_DIR }}
+          FTP_REMOTE_DIR: ${{ secrets.FTP_REMOTE_DIR }}
           FTP_REMOTE_FILE: ${{ vars.FTP_REMOTE_FILE }}
           FTP_VERIFY_CERT: ${{ vars.FTP_VERIFY_CERT }}
           FTP_INSECURE: ${{ vars.FTP_INSECURE }}
