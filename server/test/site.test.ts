@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { after, before, test } from 'node:test';
+import { createApp } from '../src/app.ts';
+import { loadSite, type Site } from '../src/site.ts';
+import type { Store } from '../src/store.ts';
+
+// None of these requests gets as far as the store.
+const noStore = {} as Store;
+const servers: Server[] = [];
+let withSite: string;
+let withoutSite: string;
+
+async function start(site?: Site): Promise<string> {
+  const server = createServer(createApp(noStore, 'setup-token-for-the-tests', site).handler);
+  servers.push(server);
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+before(async () => {
+  withSite = await start(loadSite());
+  withoutSite = await start();
+});
+
+after(() => {
+  for (const server of servers) {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+test('the homepage is delivered at /, next to the protocol', async () => {
+  const page = await fetch(withSite);
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get('content-type'), 'text/html; charset=utf-8');
+  assert.match(page.headers.get('content-security-policy') ?? '', /default-src 'none'/);
+  assert.match(await page.text(), /<h1>/);
+  assert.equal((await fetch(`${withSite}/v1/health`)).status, 200);
+});
+
+test('every file the homepage refers to exists', async () => {
+  const sources = await Promise.all(['/', '/style.css'].map(async (path) => (await fetch(withSite + path)).text()));
+  const paths = sources.flatMap((text) => [
+    ...text.matchAll(/(?:(?:href|src)="|url\(|content="https:\/\/antasync\.de)(\/[^")]*)/g),
+  ].map((match) => match[1]!));
+  assert.ok(paths.length > 8);
+  for (const path of new Set(paths)) {
+    const res = await fetch(withSite + path);
+    await res.arrayBuffer();
+    assert.equal(res.status, 200, path);
+    assert.notEqual(res.headers.get('content-type'), 'application/octet-stream', path);
+  }
+});
+
+test('an unchanged file is not sent again', async () => {
+  const first = await fetch(`${withSite}/style.css`);
+  await first.arrayBuffer();
+  const again = await fetch(`${withSite}/style.css`, { headers: { 'if-none-match': first.headers.get('etag')! } });
+  assert.equal(again.status, 304);
+});
+
+test('HEAD has no body, and other methods and paths are not found', async () => {
+  const head = await fetch(withSite, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), '');
+  assert.equal((await fetch(withSite, { method: 'POST' })).status, 404);
+  assert.equal((await fetch(`${withSite}/src/main.ts`)).status, 404);
+  assert.equal((await fetch(`${withSite}/..%2fpackage.json`)).status, 404);
+});
+
+test('the homepage can be switched off', async () => {
+  assert.equal((await fetch(withoutSite)).status, 404);
+  assert.equal((await fetch(`${withoutSite}/style.css`)).status, 404);
+  assert.equal((await fetch(`${withoutSite}/v1/health`)).status, 200);
+});

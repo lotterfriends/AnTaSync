@@ -5,6 +5,7 @@ import { createServer as createHttpsServer } from 'node:https';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createApp } from './app.ts';
+import { loadSite } from './site.ts';
 import { Store } from './store.ts';
 
 const HOUR = 60 * 60 * 1000;
@@ -54,7 +55,10 @@ function serve(store: Store): void {
   const key = env['ANTASYNC_TLS_KEY'];
   if (Boolean(cert) !== Boolean(key)) fail('Set both ANTASYNC_TLS_CERT and ANTASYNC_TLS_KEY, or neither.');
 
-  const app = createApp(store, loadSetupToken());
+  const homepage = env['ANTASYNC_HOMEPAGE'] || 'on';
+  if (homepage !== 'on' && homepage !== 'off') fail('ANTASYNC_HOMEPAGE must be "on" or "off".');
+
+  const app = createApp(store, loadSetupToken(), homepage === 'on' ? loadSite() : undefined);
   const server =
     cert && key
       ? createHttpsServer({ cert: readFileSync(cert), key: readFileSync(key), minVersion: 'TLSv1.2' }, app.handler)

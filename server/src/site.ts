@@ -1,0 +1,60 @@
+import { createHash } from 'node:crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { extname } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { readSiteFiles } from './site-files.ts';
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.txt': 'text/plain; charset=utf-8',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
+};
+const COMPRESSED = new Set(['.png', '.webp', '.woff2']);
+
+const SECURITY_HEADERS = {
+  'content-security-policy':
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'referrer-policy': 'no-referrer',
+  'x-content-type-options': 'nosniff',
+};
+
+/** Answers the request if `path` belongs to the homepage. Returns false if it does not. */
+export type Site = (req: IncomingMessage, res: ServerResponse, path: string) => boolean;
+
+export function loadSite(): Site {
+  const files = new Map(
+    Object.entries(readSiteFiles()).map(([path, base64]) => {
+      const body = Buffer.from(base64, 'base64');
+      const extension = extname(path);
+      const compressible = !COMPRESSED.has(extension);
+      const headers = {
+        ...SECURITY_HEADERS,
+        'content-type': TYPES[extension] ?? 'application/octet-stream',
+        // Pages and styles have to match, so they are checked on every visit. Fonts and images hardly ever change.
+        'cache-control': compressible ? 'no-cache' : 'public, max-age=86400',
+        etag: `W/"${createHash('sha256').update(body).digest('base64url').slice(0, 22)}"`,
+        ...(compressible && { vary: 'accept-encoding' }),
+      };
+      return [path === '/index.html' ? '/' : path, { body, gzip: compressible ? gzipSync(body) : undefined, headers }];
+    }),
+  );
+
+  return (req, res, path) => {
+    const file = files.get(path);
+    if (!file || (req.method !== 'GET' && req.method !== 'HEAD')) return false;
+    if (req.headers['if-none-match']?.includes(file.headers.etag)) {
+      res.writeHead(304, file.headers).end();
+      return true;
+    }
+    const gzip = /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? '')) ? file.gzip : undefined;
+    const body = gzip ?? file.body;
+    res.writeHead(200, { ...file.headers, 'content-length': body.length, ...(gzip && { 'content-encoding': 'gzip' }) });
+    res.end(req.method === 'HEAD' ? undefined : body);
+    return true;
+  };
+}

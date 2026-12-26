@@ -4,6 +4,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY build.mjs ./
 COPY src ./src
+COPY site ./site
 RUN npm run build
 
 FROM node:26-slim

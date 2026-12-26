@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
 import { pipeline } from 'node:stream/promises';
+import type { Site } from './site.ts';
 import type { Device, Store } from './store.ts';
 
 export const PROTOCOL_VERSION = 1;
@@ -95,7 +96,8 @@ export interface App {
   releaseWaiters(): void;
 }
 
-export function createApp(store: Store, setupToken: string): App {
+/** Without `site`, the server only offers the sync protocol. */
+export function createApp(store: Store, setupToken: string, site?: Site): App {
   const waiters = new Map<string, Set<() => void>>();
 
   const notify = (vaultId: string): void => {
@@ -124,7 +126,10 @@ export function createApp(store: Store, setupToken: string): App {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const parts = url.pathname.split('/').slice(1);
     const route = `${req.method} ${url.pathname}`;
-    if (parts[0] !== 'v1') throw new HttpError(404, 'not-found');
+    if (parts[0] !== 'v1') {
+      if (site?.(req, res, url.pathname)) return;
+      throw new HttpError(404, 'not-found');
+    }
 
     if (route === 'GET /v1/health') return sendJson(res, 200, { name: 'antasync', protocol: PROTOCOL_VERSION });
 

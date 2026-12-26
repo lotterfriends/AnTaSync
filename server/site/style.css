@@ -1,0 +1,154 @@
+@font-face { font-family: "Red Hat Display"; src: url(/fonts/red-hat-display.woff2) format("woff2"); font-weight: 300 900; font-display: swap; }
+@font-face { font-family: "Red Hat Text"; src: url(/fonts/red-hat-text.woff2) format("woff2"); font-weight: 300 700; font-display: swap; }
+@font-face { font-family: "Red Hat Mono"; src: url(/fonts/red-hat-mono.woff2) format("woff2"); font-weight: 300 700; font-display: swap; }
+
+:root {
+  color-scheme: light dark;
+  --teal: #00696e;
+  --deep: #003f43;
+  --night: #062326;
+  --coral: #ff9472;
+  --bg: light-dark(#fff, #0b1a1c);
+  --ink: light-dark(#0c2527, #e6f1f1);
+  --soft: light-dark(#46605f, #a9c0c0);
+  --tint: light-dark(#d9eeec, #12292b);
+  --rule: light-dark(#b9d3d1, #2b4648);
+  --link: light-dark(#00696e, #7fd6d3);
+  --mono: "Red Hat Mono", ui-monospace, monospace;
+  --display: "Red Hat Display", system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.55 "Red Hat Text", system-ui, sans-serif; overflow-x: clip; }
+h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+h1, h2, h3, dt { font-family: var(--display); text-wrap: balance; }
+h1 { font-size: clamp(2.2rem, 4.6vw, 3.6rem); line-height: 1.04; font-weight: 800; letter-spacing: -.025em; }
+h2 { font-size: clamp(1.8rem, 3.4vw, 2.6rem); line-height: 1.1; font-weight: 800; letter-spacing: -.02em; max-width: 22ch; }
+h3, dt { font-size: 1.25rem; line-height: 1.25; font-weight: 700; }
+p { max-width: 65ch; text-wrap: pretty; }
+a { color: var(--link); text-underline-offset: .2em; }
+img { max-width: 100%; height: auto; display: block; }
+code, pre { font-family: var(--mono); font-size: .94em; }
+:focus-visible { outline: 3px solid var(--coral); outline-offset: 3px; border-radius: 4px; }
+.skip { position: absolute; left: -999px; }
+.skip:focus { left: 16px; top: 16px; z-index: 2; background: #fff; color: var(--night); padding: 12px 16px; }
+
+/* Every band runs edge to edge, its content is at most 1200px wide. */
+.top, .hero, .band, footer { padding-inline: max(20px, 5vw, (100% - 1200px) / 2); }
+.band { padding-block: clamp(56px, 8vw, 112px); }
+
+.button { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 10px 22px; border-radius: 10px; background: var(--teal); color: #fff; font-weight: 650; text-decoration: none; }
+.button:hover { background: var(--deep); }
+.hero .button { background: var(--coral); color: var(--night); }
+.hero .button:hover { background: #ffad92; }
+.hero .button.quiet { background: none; color: #fff; box-shadow: inset 0 0 0 2px #ffffff80; }
+.hero .button.quiet:hover { background: #ffffff1f; }
+
+.top { background: var(--teal); color: #fff; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 24px; padding-block: 14px; }
+.top a { color: inherit; text-decoration: none; display: inline-flex; align-items: center; min-height: 44px; }
+.brand { font: 800 1.3rem var(--display); gap: 10px; }
+.brand img { border-radius: 9px; box-shadow: 0 0 0 1.5px #ffffff66; }
+nav { display: flex; gap: clamp(16px, 2.6vw, 32px); }
+nav a:hover { text-decoration: underline; }
+
+/* Hero: the teal wall ends in a darker desk that the three devices stand on. */
+.hero { background: linear-gradient(var(--teal) calc(100% - 150px), var(--deep) 0); color: #fff; padding-block: clamp(28px, 4vw, 56px) 28px; }
+.intro { display: grid; grid-template-columns: 1.25fr 1fr; gap: 24px 64px; align-items: end; }
+.intro p { font-size: 1.12rem; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
+.scene { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(24px, .3fr) minmax(0, 1.15fr) minmax(24px, .3fr) 210px; align-items: end; margin-top: clamp(32px, 4.5vw, 60px); }
+.scene .bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 650; font-size: .92rem; max-width: none; }
+.name { text-align: center; margin: 16px auto 0; font-weight: 650; }
+
+.screen { background: #fff; color: var(--night); border: 10px solid var(--night); border-radius: 16px 16px 0 0; width: 90%; margin-inline: auto; }
+.screen .bar { padding: 9px 14px; background: #e3efee; }
+.hint { color: #00595d; font-weight: 500; }
+textarea { display: block; width: 100%; height: 178px; border: 0; padding: 16px 14px; resize: none; background: none; color: inherit; font: 500 1.25rem/1.45 "Red Hat Text", system-ui, sans-serif; border-radius: 0; }
+textarea:focus-visible { outline-offset: -3px; }
+.base { height: 16px; border-radius: 3px 3px 14px 14px; background: linear-gradient(#cfe0df 40%, #93b0af 0); }
+
+.rack { background: var(--night); border-radius: 12px; padding: 14px 16px; box-shadow: inset 0 2px #2c5155; }
+.rack .bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--coral); }
+.cipher { font: 400 .92rem/1.5 var(--mono); color: #9fd0cf; overflow-wrap: anywhere; height: 9em; overflow: hidden; margin-block: 12px; }
+.unit { display: grid; gap: 6px; }
+.unit i { height: 9px; border-radius: 3px; background: repeating-linear-gradient(90deg, #1c4347 0 8px, #0b3034 0 14px); }
+
+.case { background: #fff; color: var(--night); border: 9px solid var(--night); border-radius: 30px; height: 318px; display: flex; flex-direction: column; overflow: hidden; }
+.case .bar { padding: 14px 14px 10px; background: #e3efee; }
+.copy { flex: 1; padding: 14px; overflow: hidden; overflow-wrap: anywhere; font-weight: 500; line-height: 1.4; }
+.state { padding: 10px 14px 14px; font-size: .88rem; font-weight: 650; color: #00595d; }
+
+.cable { align-self: end; height: 4px; margin-bottom: 80px; background: repeating-linear-gradient(90deg, #ffffffb3 0 8px, #0000 0 16px); }
+.syncing .cable { animation: run .4s linear infinite; }
+@keyframes run { to { background-position: 16px 0; } }
+.note { margin: 20px auto 0; text-align: center; font-size: .95rem; color: #cfe6e5; }
+
+.app { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 32px 56px; align-items: center; margin-top: 40px; }
+.app img { border-radius: 12px; box-shadow: 0 0 0 1px var(--rule), 0 18px 40px -18px #00393d80; }
+figcaption { margin-top: 14px; font-size: .95rem; color: var(--soft); }
+.uses p { margin-top: 8px; }
+.uses h3:nth-of-type(2) { margin-top: 28px; }
+.cases { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 32px; margin-top: clamp(48px, 6vw, 80px); border-top: 2px solid var(--ink); padding-top: 24px; }
+.cases dd { margin-top: 8px; color: var(--soft); }
+
+.dark { background: var(--night); color: #e6f1f1; --link: #8fe0dc; }
+.lead { font-size: 1.2rem; margin-top: 20px; }
+.sees { display: grid; grid-template-columns: 1fr 1fr; margin-block: 44px 32px; border-radius: 16px; overflow: hidden; }
+.sees > div { padding: clamp(24px, 3.4vw, 44px); background: #e3efee; color: var(--night); }
+.sees > div:first-child { background: var(--teal); color: #fff; }
+.sees h3 { font-size: 1.5rem; margin-bottom: 14px; }
+.sees li { padding-block: 10px; border-top: 1px solid #0c252733; }
+.sees .hidden li { border-color: #ffffff40; }
+
+.steps { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 40px 64px; margin-top: 40px; counter-reset: step; }
+.steps li { counter-increment: step; }
+.steps li:first-child { grid-row: span 2; }
+.steps h3 { display: flex; align-items: center; gap: 12px; }
+.steps h3::before { content: counter(step); flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--coral); color: var(--night); }
+.steps p { margin-top: 12px; }
+.code { position: relative; margin-top: 16px; background: light-dark(var(--night), #15393c); color: #d5ebea; border-radius: 12px; }
+.code pre { margin: 0; padding: 18px; overflow-x: auto; line-height: 1.7; }
+.code button + pre { padding-top: 56px; }
+.code button { position: absolute; right: 8px; top: 8px; min-height: 44px; padding: 0 16px; border: 0; border-radius: 8px; background: #1c4347; color: #fff; font: 650 .95rem "Red Hat Text", system-ui, sans-serif; cursor: pointer; }
+.code button:hover { background: #2a5a5f; }
+summary { cursor: pointer; font-weight: 650; min-height: 44px; margin-top: 16px; padding-block: 8px; color: var(--link); }
+
+.tint { background: var(--tint); }
+.files { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; margin-top: 36px; }
+.files li { display: flex; flex-direction: column; align-items: start; gap: 10px; }
+.files h3 { font-size: 1.5rem; }
+.files .button { margin-top: auto; }
+.early { display: grid; grid-template-columns: 1fr 2fr; gap: 8px 40px; margin-top: 56px; padding-top: 24px; border-top: 2px solid var(--ink); }
+
+footer { background: var(--deep); color: #fff; --link: #fff; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 32px; padding-block: 32px; }
+footer a { display: inline-block; padding-block: 9px; }
+footer a + a { margin-left: 24px; }
+
+@media (max-width: 900px) {
+  .intro, .app, .steps { grid-template-columns: minmax(0, 1fr); }
+  .steps li:first-child { grid-row: auto; }
+  .cases { grid-template-columns: 1fr 1fr; }
+  .scene { grid-template-columns: minmax(0, 1.4fr) 20px minmax(0, 1.1fr) 20px 170px; }
+}
+@media (max-width: 700px) {
+  .top { padding-block: 8px; }
+  nav { width: 100%; justify-content: space-between; }
+  .hero { background: var(--teal); }
+  .scene { grid-template-columns: minmax(0, 1fr); }
+  .scene .name { display: none; }
+  .screen { width: 94%; }
+  textarea { height: 112px; }
+  .cable { width: 4px; height: 32px; margin: 0; justify-self: center; background: repeating-linear-gradient(#ffffffb3 0 8px, #0000 0 16px); }
+  @keyframes run { to { background-position: 0 16px; } }
+  .cipher { height: 6em; }
+  .phone { width: 230px; justify-self: center; }
+  .case { height: 260px; }
+  .sees, .files, .early { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 460px) { .cases { grid-template-columns: minmax(0, 1fr); gap: 24px; } }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .syncing .cable { animation: none; }
+}
