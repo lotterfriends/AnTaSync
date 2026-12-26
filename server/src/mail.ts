@@ -30,6 +30,13 @@ export class MailOffError extends Error {
   }
 }
 
+/** The settings need a password: the known one is for another server, port or user. */
+export class MailPasswordError extends Error {
+  constructor() {
+    super('The password is missing.');
+  }
+}
+
 const SETTINGS = 'mail';
 const LOCAL = new Set(['localhost', '127.0.0.1', '::1']);
 
@@ -55,14 +62,14 @@ export function parseMailUrl(url: string, from: string): MailServer {
   }
 }
 
-async function connect({ host, port, security, user, password }: MailServer) {
+async function createTransport({ host, port, security, user, password }: MailServer) {
   // Loaded when needed, like the database drivers: the rest of the server runs without installed packages.
-  const { createTransport } = await import('nodemailer');
+  const nodemailer = await import('nodemailer');
   const local = LOCAL.has(host);
   // Without TLS, anyone on the way could read the messages. On this computer there is no way, and the certificate of the
   // mail server is hardly ever made for this name.
   const encryption = security === 'tls' ? { secure: true } : { secure: false, requireTLS: !local, ignoreTLS: local };
-  return createTransport({
+  return nodemailer.createTransport({
     host,
     port,
     ...encryption,
@@ -71,6 +78,37 @@ async function connect({ host, port, security, user, password }: MailServer) {
     greetingTimeout: 15_000,
     socketTimeout: 30_000,
   });
+}
+
+async function withTransport(
+  server: MailServer,
+  work: (transport: Awaited<ReturnType<typeof createTransport>>) => Promise<unknown>,
+): Promise<void> {
+  const transport = await createTransport(server);
+  try {
+    await work(transport);
+  } catch (error) {
+    throw new Error(explain(error as Error, server), { cause: error });
+  } finally {
+    transport.close();
+  }
+}
+
+/** Says what is wrong in words that help to correct the settings. What the mail server itself says stays in it. */
+function explain(error: Error & { code?: string; response?: string }, { host, port, security }: MailServer): string {
+  const { code, message, response } = error;
+  if (code === 'EAUTH') return `The mail server refuses this user or password. It says: ${response || message}`;
+  if (code === 'EDNS' || /ENOTFOUND/.test(message)) return `There is no server with the name ${host}.`;
+  if (/ECONNREFUSED/.test(message)) return `${host} accepts no connections on port ${port}.`;
+  // One side waits for TLS and the other one for plain text.
+  if (/wrong version number|packet length too long/.test(message)) {
+    return `Port ${port} of ${host} does not work with TLS. Choose STARTTLS for it, or TLS with port 465.`;
+  }
+  if (message === 'Greeting never received' && security === 'starttls') {
+    return `Port ${port} of ${host} does not work with STARTTLS. Choose TLS for it, or STARTTLS with port 587.`;
+  }
+  if (code === 'ETIMEDOUT') return `${host} does not answer on port ${port}.`;
+  return `The mail server did not accept it: ${message}`;
 }
 
 /** Sends messages with the settings from the admin page, or else with those from the environment. */
@@ -111,13 +149,9 @@ export class Mail implements Mailer {
     // Only for the same server: otherwise a stranger at the open page could send the password to a server of theirs.
     const same = known?.host === server.host && known.port === server.port && known.user === server.user;
     const password = server.password ?? (same ? known.password : '');
+    if (server.user && !password) throw new MailPasswordError();
     const settings = { ...server, password };
-    const transport = await connect(settings);
-    try {
-      await transport.verify();
-    } finally {
-      transport.close();
-    }
+    await withTransport(settings, (transport) => transport.verify());
     await this.#store.changeLongSetting(SETTINGS, JSON.stringify(settings));
   }
 
@@ -129,11 +163,8 @@ export class Mail implements Mailer {
   async send(to: string, subject: string, text: string): Promise<void> {
     const server = await this.#current();
     if (!server) throw new MailOffError();
-    const transport = await connect(server);
-    try {
-      await transport.sendMail({ from: server.from, to, subject, text, headers: { 'Auto-Submitted': 'auto-generated' } });
-    } finally {
-      transport.close();
-    }
+    await withTransport(server, (transport) =>
+      transport.sendMail({ from: server.from, to, subject, text, headers: { 'Auto-Submitted': 'auto-generated' } }),
+    );
   }
 }
