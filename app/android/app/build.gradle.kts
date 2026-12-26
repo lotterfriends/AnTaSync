@@ -6,7 +6,8 @@ plugins {
 
 android {
     namespace = "io.github.lotterfriends.antasync"
-    compileSdk = flutter.compileSdkVersion
+    // permission_handler needs a newer SDK than the Flutter default.
+    compileSdk = maxOf(37, flutter.compileSdkVersion)
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
