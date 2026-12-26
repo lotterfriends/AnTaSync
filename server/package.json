@@ -26,6 +26,7 @@
   },
   "dependencies": {
     "mysql2": "^3.27.0",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "qrcode-generator": "^2.0.4"
   }
 }

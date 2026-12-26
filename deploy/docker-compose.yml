@@ -5,6 +5,9 @@ services:
     restart: unless-stopped
     # Lets the server finish running requests.
     init: true
+    environment:
+      # Turns on the page for managing users at /admin. Off if empty.
+      ANTASYNC_ADMIN_PASSWORD: ${ANTASYNC_ADMIN_PASSWORD:-}
     volumes:
       - antasync-data:/data
   caddy:

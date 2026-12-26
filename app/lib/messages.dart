@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 String describeError(Object error) => switch (error) {
   OfflineException() => 'The server cannot be reached.',
   AuthException() => 'The server refused access.',
+  NotApprovedException(:final shortVaultId) =>
+    'The operator of the server has to approve you first. Name them your vault: $shortVaultId.',
   ApiException(code: 'invalid-invite') => 'The invite has expired, was already used or belongs to another vault.',
   ApiException(code: 'not-antasync') || ApiException(status: 404) => 'There is no AnTaSync server at this address.',
   ApiException(code: 'protocol-mismatch') => 'The app and the server do not match. Please update both.',
@@ -41,6 +43,7 @@ String statusTitle(SyncStatus status) => switch (status.phase) {
   SyncPhase.busy => 'Another sync is running',
   SyncPhase.needsAttention => switch (status.problem) {
     SyncProblem.signedOut => 'No longer connected',
+    SyncProblem.notApproved => 'Waiting for approval',
     SyncProblem.folderMissing => 'Folder is missing',
     SyncProblem.massDeletion => 'Many files are missing',
     SyncProblem.serverRollback => 'Server is behind',

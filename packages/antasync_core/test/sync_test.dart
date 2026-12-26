@@ -835,6 +835,36 @@ void main() {
     expect(report.issues, hasLength(3));
   });
 
+  test('a server with an administration lets a vault in only after approval', () async {
+    const password = 'password-for-the-tests';
+    final managed = await TestServer.start(adminPassword: password);
+    addTearDown(managed.stop);
+    final a = await TestDevice.first(managed, 'A');
+    a.write('note', 'text');
+    final error = await a.sync().then<Object?>((_) => null, onError: (Object e) => e);
+    final status = statusForError(error!, null)!;
+    expect(status.problem, SyncProblem.notApproved);
+    expect(a.vault.keys.vaultId, startsWith(status.detail));
+    expect(status.detail, hasLength(8));
+
+    final other = await TestDevice.first(managed, 'B');
+    await other.vault.leave();
+    expect(other.store.load(), isNull, reason: 'signing out does not need the approval');
+
+    final http = HttpClient();
+    addTearDown(() => http.close(force: true));
+    final signIn = await http.postUrl(managed.url.resolve('/v1/admin/session'));
+    signIn.headers.set('authorization', 'Bearer $password');
+    signIn.write('{}');
+    final signedIn = await signIn.close();
+    await signedIn.drain<void>();
+    final approve = await http.patchUrl(managed.url.resolve('/v1/admin/vaults/${a.vault.keys.vaultId}'));
+    approve.cookies.addAll(signedIn.cookies);
+    approve.write('{"approved": true}');
+    expect((await approve.close()).statusCode, 204);
+    expect((await a.sync()).issues, isEmpty);
+  });
+
   test('deleting the data on the server keeps the files and signs out every device', () async {
     final a = await TestDevice.first(server, 'A');
     final b = await a.pair('B');

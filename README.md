@@ -53,6 +53,7 @@ Only the first device needs the setup token from the file `setup-token` in the d
 | `ANTASYNC_DATABASE_URL`                 | PostgreSQL or MySQL, see below                | SQLite              |
 | `ANTASYNC_HOMEPAGE`                     | `off` hides the homepage                      | `on`                |
 | `ANTASYNC_SETUP_TOKEN`                  | Your own setup token, at least 24 characters  | generated           |
+| `ANTASYNC_ADMIN_PASSWORD`               | Turns on the page for managing users, see below | off               |
 | `ANTASYNC_LOG_FILE`                     | Also write the messages of the server here    |                     |
 
 The server also delivers the homepage of the project from [`server/site`](server/site) at `/`, for example at
@@ -78,12 +79,35 @@ start, the server names those that are over it. They keep everything, but get no
 
 Whoever has the setup token can create more than one vault, so keep it to yourself if the limit matters.
 
+**Managing users:** set `ANTASYNC_ADMIN_PASSWORD` to a password of at least 16 characters (letters without accents, digits and
+punctuation, no spaces), restart the server, and open `/admin` on it, for example `https://sync.example.org/admin`. There you
+
+- approve new users. Once the password is set, a new vault cannot sync until you let it in. The app shows its user the
+  beginning of the vault id, so that you can tell who is who. Vaults that already exist stay approved.
+- lock a user, by taking the approval back. The data stays on the server.
+- note down name, email and address, and change the storage limit.
+- delete a user with everything on the server.
+
+Under “Sign-in options” you can protect the page further:
+
+- **Passkeys** sign you in with fingerprint, face or PIN instead of the password. They need HTTPS and a server with a name, and
+  belong to the name they were made under.
+- **One-time codes** from an authenticator app are then needed in addition to the password. After five wrong codes, codes are
+  refused for 15 minutes. If you lose the app, sign in with a passkey, or set another password.
+
+Another `ANTASYNC_ADMIN_PASSWORD` ends all sessions, turns the codes off and removes the passkeys. Set them up again afterwards.
+Do this as well if someone else may have been on the page.
+
+Name, email and address are only for you. The apps do not get them, and unlike the files they are **not encrypted** on the server.
+They are personal data, so mention them in your privacy policy. Without the password, the page does not exist and new vaults
+are approved at once. Vaults that still wait at that point keep waiting.
+
 For a backup, stop the server and copy the data folder, together with a dump of the database if you use PostgreSQL or
 MySQL. Both have to be from the same time. Also stop the server while you restore one. The devices notice that the server
 is behind, and ask before they compare everything again.
 
-If someone asks you as the operator to delete their data, and no device of theirs is connected any more, run
-`antasync-server delete-vault <vaultId>`.
+If someone asks you as the operator to delete their data, and no device of theirs is connected any more, delete the user on
+the admin page, or run `antasync-server delete-vault <vaultId>`.
 
 ### Web hosting with Plesk
 

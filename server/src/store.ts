@@ -3,6 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync }
 import { mkdir, open, rename, rm, unlink, type FileHandle } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { openDatabase, type Database, type Queries } from './database.ts';
+import type { Passkey } from './passkey.ts';
 import { createSchema } from './schema.ts';
 
 /** Highest number of changes in one page, and the metadata bytes after which a page ends. */
@@ -14,6 +15,34 @@ const BATCH = 500;
 export interface Device {
   vaultId: string;
   deviceId: string;
+  /** Whether the operator of the server lets the vault in. */
+  approved: boolean;
+}
+
+/** What the operator of the server knows about a vault, and the person it belongs to. Times and sizes as elsewhere. */
+export interface VaultInfo {
+  vaultId: string;
+  approved: boolean;
+  name: string;
+  email: string;
+  address: string;
+  createdAt: number;
+  devices: number;
+  lastSeen: number | null;
+  used: number;
+  /** As in `Store.setQuota`. */
+  quota: number | null;
+}
+
+export type VaultChanges = Partial<Pick<VaultInfo, 'approved' | 'name' | 'email' | 'address' | 'quota'>>;
+
+export interface StoredPasskey extends Passkey {
+  id: string;
+  /** Shows that it was added under the current password. See `createAdmin`. */
+  mac: string;
+  name: string;
+  createdAt: number;
+  lastUsed: number | null;
 }
 
 export interface Change {
@@ -121,11 +150,11 @@ export class Store {
   /** What is being written right now. Kept apart, so that counting anew does not lose it. */
   readonly #writing = new Map<string, Size>();
   /** For vaults without a limit of their own. In bytes, 0 for no limit. */
-  readonly #defaultQuota: number;
+  readonly defaultQuota: number;
 
   private constructor(db: Database, dataDir: string, defaultQuota: number) {
     this.#db = db;
-    this.#defaultQuota = defaultQuota;
+    this.defaultQuota = defaultQuota;
     this.#chunkDir = join(dataDir, 'chunks');
     this.#tmpDir = join(dataDir, 'tmp');
     mkdirSync(this.#chunkDir, { recursive: true, mode: 0o700 });
@@ -192,14 +221,21 @@ export class Store {
 
   // --- Vaults and devices -------------------------------------------------------------------
 
-  createVault(vaultId: string, deviceId: string, encName: string): Promise<Registration | undefined> {
+  /** Without `approved`, the devices of the vault have to wait until the operator lets them in. */
+  createVault(
+    vaultId: string,
+    deviceId: string,
+    encName: string,
+    approved = true,
+  ): Promise<Registration | undefined> {
     return this.#db.transaction(async (tx) => {
       const created = await tx.run(
         this.#db.kind === 'mysql'
-          ? 'INSERT IGNORE INTO vaults (id, created_at) VALUES (?, ?)'
-          : 'INSERT INTO vaults (id, created_at) VALUES (?, ?) ON CONFLICT DO NOTHING',
+          ? 'INSERT IGNORE INTO vaults (id, created_at, approved) VALUES (?, ?, ?)'
+          : 'INSERT INTO vaults (id, created_at, approved) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
         vaultId,
         Date.now(),
+        Number(approved),
       );
       if (created === 0) return undefined;
       // The same key again after a deletion: its new chunks must not be taken for leftovers.
@@ -210,6 +246,45 @@ export class Store {
 
   async listVaults(): Promise<string[]> {
     return (await this.#db.all('SELECT id FROM vaults ORDER BY created_at')).map((r) => String(r['id']));
+  }
+
+  async describeVaults(): Promise<VaultInfo[]> {
+    const rows = await this.#db.all(
+      `SELECT v.id, v.approved, v.name, v.email, v.address, v.quota, v.created_at,
+         (SELECT COUNT(*) FROM devices d WHERE d.vault_id = v.id) AS devices,
+         (SELECT MAX(d.last_seen) FROM devices d WHERE d.vault_id = v.id) AS last_seen
+       FROM vaults v ORDER BY v.created_at, v.id`,
+    );
+    const vaults: VaultInfo[] = [];
+    for (const row of rows) {
+      const vaultId = String(row['id']);
+      vaults.push({
+        vaultId,
+        approved: Number(row['approved']) === 1,
+        name: String(row['name'] ?? ''),
+        email: String(row['email'] ?? ''),
+        address: String(row['address'] ?? ''),
+        createdAt: Number(row['created_at']),
+        devices: Number(row['devices']),
+        lastSeen: row['last_seen'] === null ? null : Number(row['last_seen']),
+        used: await this.#total(vaultId),
+        quota: row['quota'] === null ? null : Number(row['quota']),
+      });
+    }
+    return vaults;
+  }
+
+  /** Changes what is given and leaves the rest. Applies at once. False if there is no such vault. */
+  updateVault(vaultId: string, { approved, name, email, address, quota }: VaultChanges): Promise<boolean> {
+    return this.#db.transaction(async (tx) => {
+      if ((await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId)).length === 0) return false;
+      if (approved !== undefined) await tx.run('UPDATE vaults SET approved = ? WHERE id = ?', Number(approved), vaultId);
+      if (name !== undefined) await tx.run('UPDATE vaults SET name = ? WHERE id = ?', name, vaultId);
+      if (email !== undefined) await tx.run('UPDATE vaults SET email = ? WHERE id = ?', email, vaultId);
+      if (address !== undefined) await tx.run('UPDATE vaults SET address = ? WHERE id = ?', address, vaultId);
+      if (quota !== undefined) await this.#setQuota(tx, vaultId, quota);
+      return true;
+    });
   }
 
   /**
@@ -260,14 +335,18 @@ export class Store {
   }
 
   async authenticate(token: string): Promise<Device | undefined> {
-    const [row] = await this.#db.all('SELECT id, vault_id, last_seen FROM devices WHERE token_hash = ?', digest(token));
+    const [row] = await this.#db.all(
+      `SELECT d.id, d.vault_id, d.last_seen, v.approved FROM devices d JOIN vaults v ON v.id = d.vault_id
+       WHERE d.token_hash = ?`,
+      digest(token),
+    );
     if (!row) return undefined;
     const deviceId = String(row['id']);
     const now = Date.now();
     if (now - Number(row['last_seen']) > 60_000) {
       await this.#db.run('UPDATE devices SET last_seen = ? WHERE id = ?', now, deviceId);
     }
-    return { deviceId, vaultId: String(row['vault_id']) };
+    return { deviceId, vaultId: String(row['vault_id']), approved: Number(row['approved']) === 1 };
   }
 
   async listDevices(
@@ -335,21 +414,89 @@ export class Store {
     });
   }
 
+  // --- The operator -------------------------------------------------------------------------
+
+  /** A value of at most 64 ASCII characters. */
+  async setting(name: string): Promise<string | undefined> {
+    const [row] = await this.#db.all('SELECT value FROM info WHERE name = ?', name);
+    return row && String(row['value']);
+  }
+
+  /** Changes several values as a whole. Those that are undefined are removed. */
+  changeSettings(values: Record<string, string | undefined>): Promise<void> {
+    return this.#db.transaction(async (tx) => {
+      for (const [name, value] of Object.entries(values)) {
+        await tx.run('DELETE FROM info WHERE name = ?', name);
+        if (value !== undefined) await tx.run('INSERT INTO info (name, value) VALUES (?, ?)', name, value);
+      }
+    });
+  }
+
+  /** Replaces a value by one that comes later in the alphabet. False if it is not later, so it works only once. */
+  async advanceSetting(name: string, value: string): Promise<boolean> {
+    return (await this.#db.run('UPDATE info SET value = ? WHERE name = ? AND value < ?', value, name, value)) > 0;
+  }
+
+  async listPasskeys(): Promise<StoredPasskey[]> {
+    return (await this.#db.all('SELECT * FROM passkeys ORDER BY created_at, id')).map((row) => ({
+      id: String(row['id']),
+      credentialId: String(row['credential_id']),
+      publicKey: Buffer.from(String(row['public_key']), 'base64url'),
+      origin: String(row['origin']),
+      mac: String(row['mac']),
+      name: String(row['name'] ?? ''),
+      createdAt: Number(row['created_at']),
+      lastUsed: row['last_used'] === null ? null : Number(row['last_used']),
+    }));
+  }
+
+  /** Returns false if the passkey is there already. */
+  addPasskey({ credentialId, publicKey, origin }: Passkey, name: string, mac: string): Promise<boolean> {
+    const id = digest(credentialId).toString('hex');
+    return this.#db.transaction(async (tx) => {
+      if ((await tx.all('SELECT 1 FROM passkeys WHERE id = ?', id)).length > 0) return false;
+      await tx.run(
+        'INSERT INTO passkeys (id, credential_id, public_key, origin, mac, name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        id,
+        credentialId,
+        publicKey.toString('base64url'),
+        origin,
+        mac,
+        name,
+        Date.now(),
+      );
+      return true;
+    });
+  }
+
+  /** False if it was removed in the meantime. */
+  async markPasskeyUsed(id: string): Promise<boolean> {
+    return (await this.#db.run('UPDATE passkeys SET last_used = ? WHERE id = ?', Date.now(), id)) > 0;
+  }
+
+  async removePasskey(id: string): Promise<boolean> {
+    return (await this.#db.run('DELETE FROM passkeys WHERE id = ?', id)) > 0;
+  }
+
   // --- Storage limit ------------------------------------------------------------------------
 
   /** Limits a vault to `bytes`, 0 for no limit, null for the default. Applies at once. False if there is no such vault. */
-  async setQuota(vaultId: string, bytes: number | null): Promise<boolean> {
+  setQuota(vaultId: string, bytes: number | null): Promise<boolean> {
+    return this.#setQuota(this.#db, vaultId, bytes);
+  }
+
+  async #setQuota(db: Queries, vaultId: string, bytes: number | null): Promise<boolean> {
     // Written out, because a parameter that is null has no type in PostgreSQL.
     const changed =
       bytes === null
-        ? await this.#db.run('UPDATE vaults SET quota = NULL WHERE id = ?', vaultId)
-        : await this.#db.run('UPDATE vaults SET quota = ? WHERE id = ?', bytes, vaultId);
+        ? await db.run('UPDATE vaults SET quota = NULL WHERE id = ?', vaultId)
+        : await db.run('UPDATE vaults SET quota = ? WHERE id = ?', bytes, vaultId);
     return changed > 0;
   }
 
   async #limit(vaultId: string): Promise<number | null> {
     const [row] = await this.#db.all('SELECT quota FROM vaults WHERE id = ?', vaultId);
-    return Number(row?.['quota'] ?? this.#defaultQuota) || null;
+    return Number(row?.['quota'] ?? this.defaultQuota) || null;
   }
 
   /** Everything stored for a vault, also older versions and chunks of unfinished uploads. */

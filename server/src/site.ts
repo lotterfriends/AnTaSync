@@ -22,7 +22,7 @@ const LEGAL_PAGES = { '/imprint.html': 'Legal notice', '/privacy.html': 'Privacy
 
 const SECURITY_HEADERS = {
   'content-security-policy':
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'referrer-policy': 'no-referrer',
   'x-content-type-options': 'nosniff',
 };
@@ -39,19 +39,27 @@ function readIfExists(file: string): Buffer | undefined {
   }
 }
 
+/** Files of the homepage that the admin pages use as well. */
+const isShared = (path: string): boolean => path === '/icon.svg' || path.startsWith('/fonts/');
+
 /** The operator's own legal pages come from `legalDir`. The homepage links to those that exist. */
-export function loadSite(legalDir: string): Site {
+export function loadSite(legalDir: string, show = { homepage: true, admin: false }): Site {
   const contents = new Map<string, Buffer>();
-  for (const [path, base64] of Object.entries(readSiteFiles())) contents.set(path, Buffer.from(base64, 'base64'));
-  let links = '';
-  for (const [path, label] of Object.entries(LEGAL_PAGES)) {
-    const page = readIfExists(join(legalDir, path));
-    if (!page) continue;
-    contents.set(path, page);
-    links += `<a href="${path}">${label}</a>`;
+  for (const [path, base64] of Object.entries(readSiteFiles())) {
+    const shown = path.startsWith('/admin/') ? show.admin : show.homepage || (show.admin && isShared(path));
+    if (shown) contents.set(path, Buffer.from(base64, 'base64'));
   }
-  const home = contents.get('/index.html')!.toString('utf8');
-  contents.set('/index.html', Buffer.from(home.replace('<!-- legal pages -->', links)));
+  if (show.homepage) {
+    let links = '';
+    for (const [path, label] of Object.entries(LEGAL_PAGES)) {
+      const page = readIfExists(join(legalDir, path));
+      if (!page) continue;
+      contents.set(path, page);
+      links += `<a href="${path}">${label}</a>`;
+    }
+    const home = contents.get('/index.html')!.toString('utf8');
+    contents.set('/index.html', Buffer.from(home.replace('<!-- legal pages -->', links)));
+  }
 
   const files = new Map(
     [...contents].map(([path, body]) => {
@@ -65,11 +73,15 @@ export function loadSite(legalDir: string): Site {
         etag: `W/"${createHash('sha256').update(body).digest('base64url').slice(0, 22)}"`,
         ...(compressible && { vary: 'accept-encoding' }),
       };
-      return [path === '/index.html' ? '/' : path, { body, gzip: compressible ? gzipSync(body) : undefined, headers }];
+      return [path.replace(/\/index\.html$/, '/'), { body, gzip: compressible ? gzipSync(body) : undefined, headers }];
     }),
   );
 
   return (req, res, path) => {
+    if (path === '/admin' && show.admin && req.method === 'GET') {
+      res.writeHead(302, { location: '/admin/' }).end();
+      return true;
+    }
     const file = files.get(path);
     if (!file || (req.method !== 'GET' && req.method !== 'HEAD')) return false;
     if (req.headers['if-none-match']?.includes(file.headers.etag)) {

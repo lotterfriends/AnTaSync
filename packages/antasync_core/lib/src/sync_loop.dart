@@ -11,7 +11,7 @@ import 'manifest.dart';
 enum SyncPhase { starting, syncing, idle, offline, busy, needsAttention }
 
 /// Problems that stop the sync until the user does something.
-enum SyncProblem { signedOut, folderMissing, massDeletion, serverRollback, damagedData, serverError }
+enum SyncProblem { signedOut, notApproved, folderMissing, massDeletion, serverRollback, damagedData, serverError }
 
 /// What the user gets to see. Plain data, so that it can cross isolates.
 class SyncStatus {
@@ -36,6 +36,7 @@ SyncStatus? statusForError(Object error, DateTime? lastSync) {
     FolderMissingException() => stopped(SyncProblem.folderMissing),
     MassDeletionException(:final count, :final total) => stopped(SyncProblem.massDeletion, '$count/$total'),
     ServerRollbackException() => stopped(SyncProblem.serverRollback),
+    NotApprovedException(:final shortVaultId) => stopped(SyncProblem.notApproved, shortVaultId),
     ApiException(:final status, :final code) => stopped(SyncProblem.serverError, '$status $code'),
     _ => null,
   };
