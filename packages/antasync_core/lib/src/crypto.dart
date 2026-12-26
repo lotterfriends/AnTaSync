@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -83,7 +84,8 @@ class VaultKeys {
   Future<String> fileId(String path) async => encodeBase64Url(await _pathKey.signBytes(utf8.encode(path)));
 
   /// Keyed content hash. Equal chunks of a vault share an id, and so are stored once.
-  Future<String> chunkId(Uint8List plaintext) async => encodeBase64Url(await _chunkIdKey.signBytes(plaintext));
+  Future<String> chunkId(Uint8List plaintext) async =>
+      encodeBase64Url(await _chunkIdKey.signBytes(_FastBytes(plaintext)));
 
   /// Every chunk has its own key, derived from its id.
   Future<AesGcmSecretKey> _chunkKey(Uint8List id) async =>
@@ -137,6 +139,26 @@ class VaultKeys {
     final text = _base32Encode([...masterKey, check[0], check[1]]);
     return [for (var i = 0; i < text.length; i += 5) text.substring(i, min(i + 5, text.length))].join('-');
   }
+}
+
+/// Bytes that webcrypto can hash quickly. It takes its input apart with `skip(…).take(…)`, which for a [Uint8List]
+/// yields byte after byte. Here both return a view, which is copied at once. That makes it several times faster.
+class _FastBytes extends ListBase<int> {
+  _FastBytes(this._bytes);
+  final Uint8List _bytes;
+
+  @override
+  int get length => _bytes.length;
+  @override
+  set length(int value) => throw UnsupportedError('Read only');
+  @override
+  int operator [](int index) => _bytes[index];
+  @override
+  void operator []=(int index, int value) => throw UnsupportedError('Read only');
+  @override
+  Iterable<int> skip(int count) => _FastBytes(Uint8List.sublistView(_bytes, min(count, length)));
+  @override
+  Iterable<int> take(int count) => Uint8List.sublistView(_bytes, 0, min(count, length));
 }
 
 Uint8List _decode(String text, String what) {

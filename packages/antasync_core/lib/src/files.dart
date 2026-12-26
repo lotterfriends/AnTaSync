@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
@@ -281,10 +282,11 @@ void setMode(String path, int mode) {
 
 /// Fills [length] bytes from [position], or fewer at the end of the file.
 Future<Uint8List> readChunk(RandomAccessFile file, int position, [int length = chunkSize]) async {
+  // Most files are far smaller than a chunk, and clearing a large buffer takes longer than reading them.
+  final buffer = Uint8List(min(length, max(0, await file.length() - position)));
   await file.setPosition(position);
-  final buffer = Uint8List(length);
   var filled = 0;
-  while (filled < length) {
+  while (filled < buffer.length) {
     final n = await file.readInto(buffer, filled);
     if (n == 0) break;
     filled += n;
