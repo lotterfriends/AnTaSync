@@ -73,6 +73,9 @@ test('HEAD has no body, and other methods and paths are not found', async () => 
   assert.equal((await fetch(withSite, { method: 'POST' })).status, 404);
   assert.equal((await fetch(`${withSite}/src/main.ts`)).status, 404);
   assert.equal((await fetch(`${withSite}/..%2fpackage.json`)).status, 404);
+  // Only with a password for it.
+  assert.equal((await fetch(`${withSite}/admin/`)).status, 404);
+  assert.equal((await fetch(`${withSite}/v1/admin/vaults`)).status, 401);
 });
 
 test('the homepage can be switched off', async () => {

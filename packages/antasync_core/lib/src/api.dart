@@ -18,6 +18,17 @@ class AuthException extends ApiException {
   AuthException() : super(401, 'unauthorized');
 }
 
+/// The operator of the server has not let the vault in yet, or has locked it.
+class NotApprovedException extends ApiException {
+  NotApprovedException(Map<String, Object?> body) : super(403, 'not-approved', body);
+
+  /// The part of the vault id that the operator sees.
+  String get shortVaultId => switch (body['vaultId']) {
+    final String id when id.length >= 8 => id.substring(0, 8),
+    _ => '',
+  };
+}
+
 /// The server could not be reached.
 class OfflineException implements Exception {
   OfflineException(this.cause);
@@ -107,6 +118,7 @@ class Api {
     if (status == 401) return AuthException();
     try {
       final json = jsonDecode(utf8.decode(body)) as Map<String, Object?>;
+      if (json['error'] == 'not-approved') return NotApprovedException(json);
       return ApiException(status, json['error'] as String? ?? 'unknown', json);
     } on Object {
       return ApiException(status, 'unknown');

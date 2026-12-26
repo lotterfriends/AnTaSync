@@ -53,6 +53,7 @@ Only the first device needs the setup token from the file `setup-token` in the d
 | `ANTASYNC_DATABASE_URL`                 | PostgreSQL or MySQL, see below                | SQLite              |
 | `ANTASYNC_HOMEPAGE`                     | `off` hides the homepage                      | `on`                |
 | `ANTASYNC_SETUP_TOKEN`                  | Your own setup token, at least 24 characters  | generated           |
+| `ANTASYNC_ADMIN_PASSWORD`               | Turns on the page for managing users, see below | off               |
 | `ANTASYNC_LOG_FILE`                     | Also write the messages of the server here    |                     |
 
 The server also delivers the homepage of the project from [`server/site`](server/site) at `/`, for example at
@@ -75,12 +76,25 @@ may be running meanwhile, and follows at once:
 
 Whoever has the setup token can create more than one vault, so keep it to yourself if the limit matters.
 
+**Managing users:** set `ANTASYNC_ADMIN_PASSWORD` to a password of at least 16 characters (letters without accents, digits and
+punctuation, no spaces), restart the server, and open `/admin` on it, for example `https://sync.example.org/admin`. There you
+
+- approve new users. Once the password is set, a new vault cannot sync until you let it in. The app shows its user the
+  beginning of the vault id, so that you can tell who is who. Vaults that already exist stay approved.
+- lock a user, by taking the approval back. The data stays on the server.
+- note down name and address, and change the storage limit.
+- delete a user with everything on the server.
+
+Name and address are only for you. The apps do not get them, and unlike the files they are **not encrypted** on the server.
+They are personal data, so mention them in your privacy policy. Without the password, the page does not exist and new vaults
+are approved at once. Vaults that still wait at that point keep waiting.
+
 For a backup, stop the server and copy the data folder, together with a dump of the database if you use PostgreSQL or
 MySQL. Both have to be from the same time. Also stop the server while you restore one. The devices notice that the server
 is behind, and ask before they compare everything again.
 
-If someone asks you as the operator to delete their data, and no device of theirs is connected any more, run
-`antasync-server delete-vault <vaultId>`.
+If someone asks you as the operator to delete their data, and no device of theirs is connected any more, delete the user on
+the admin page, or run `antasync-server delete-vault <vaultId>`.
 
 ### Web hosting with Plesk
 

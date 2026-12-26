@@ -127,6 +127,7 @@ Errors have the form `{error: "<code>"}`:
 | 400    | `bad-request`    | Malformed request, `detail` names the field                      |
 | 401    | `unauthorized`   | Unknown token, or the device or the whole vault was removed      |
 | 403    | `invalid-invite` | The invite is unknown, used, expired or belongs to another vault |
+| 403    | `not-approved`   | The operator has not let the vault in, or has locked it. `vaultId` names it. Only `DELETE /vault` works. Try again later |
 | 404    | `not-found`      |                                                                  |
 | 409    | `conflict`       | `baseRev` is not current, `rev` names the current revision       |
 | 409    | `vault-exists`   |                                                                  |
