@@ -99,6 +99,6 @@ class TestDevice {
   /// Everything in the folder, hidden leftovers included.
   Map<String, String> get contents => {
     for (final f in Directory(vault.config.folder).listSync(recursive: true, followLinks: false).whereType<File>())
-      p.relative(f.path, from: vault.config.folder): f.readAsStringSync(),
+      p.split(p.relative(f.path, from: vault.config.folder)).join('/'): f.readAsStringSync(),
   };
 }

@@ -77,9 +77,17 @@ const _ignoredNames = {'.DS_Store', 'Thumbs.db', 'desktop.ini', '.directory'};
 
 bool isIgnoredName(String name) => name.startsWith(reservedPrefix) || _ignoredNames.contains(name);
 
+/// What Windows does not allow in names, or would silently change: it drops dots and spaces at the end, and `con.txt`
+/// is a device.
+final _badOnWindows = RegExp(
+  r'[\x00-\x1f<>:"\\|?*]|[. ]$|^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9¹²³]) *(\.|$)',
+  caseSensitive: false,
+);
+
 /// Whether a path is safe to create below the synced folder, wherever it came from.
 bool isValidPath(String path, {required bool windows}) {
   if (path.isEmpty || path.contains('\u0000') || path.contains('\uFFFD')) return false;
-  if (windows && path.contains(RegExp(r'[\\:]'))) return false;
-  return path.split('/').every((part) => part.isNotEmpty && part != '.' && part != '..');
+  return path
+      .split('/')
+      .every((part) => part.isNotEmpty && part != '.' && part != '..' && !(windows && _badOnWindows.hasMatch(part)));
 }

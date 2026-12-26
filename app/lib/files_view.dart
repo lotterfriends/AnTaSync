@@ -162,7 +162,7 @@ class _FilesViewState extends State<FilesView> {
     } else if (entry.state == EntryState.remoteOnly) {
       showMessage(context, 'This file has not arrived on this device yet.');
     } else {
-      unawaited(_act(Platform.isLinux ? _Action.open : _Action.versions, entry));
+      unawaited(_act(isDesktop ? _Action.open : _Action.versions, entry));
     }
   }
 
@@ -172,7 +172,7 @@ class _FilesViewState extends State<FilesView> {
       title: const Text('Files'),
       actions: [
         IconButton(tooltip: 'New folder', icon: const Icon(Icons.create_new_folder_outlined), onPressed: _createFolder),
-        if (Platform.isLinux) ...[
+        if (isDesktop) ...[
           IconButton(tooltip: 'Add files', icon: const Icon(Icons.note_add_outlined), onPressed: _addFiles),
           IconButton(
             tooltip: 'Show in the file manager',
@@ -247,7 +247,7 @@ class _EntryTile extends StatelessWidget {
             enabled: here || !entry.isFolder,
             onSelected: onAction,
             itemBuilder: (_) => [
-              if (here && Platform.isLinux) const PopupMenuItem(value: _Action.open, child: Text('Open')),
+              if (here && isDesktop) const PopupMenuItem(value: _Action.open, child: Text('Open')),
               if (!entry.isFolder) const PopupMenuItem(value: _Action.versions, child: Text('Versions')),
               if (here) ...const [
                 PopupMenuItem(value: _Action.rename, child: Text('Rename')),
