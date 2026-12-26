@@ -20,13 +20,14 @@ class FileChangedException implements Exception {}
 class ScanResult {
   final files = <String, FileInfo>{};
 
-  /// Folders that could not be read. Their files must not be mistaken for deleted ones.
+  /// Folders and files that could not be read. They must not be mistaken for deleted ones.
   final unreadable = <String>[];
 
   /// Files whose names cannot be handled.
   final badNames = <String>[];
 
-  bool isUnreadable(String path) => unreadable.any((dir) => dir.isEmpty || path.startsWith('$dir/'));
+  bool isUnreadable(String path) =>
+      unreadable.any((entry) => entry.isEmpty || path == entry || path.startsWith('$entry/'));
 }
 
 /// The synced folder. All paths are relative, with `/` between the parts.
@@ -34,6 +35,8 @@ class LocalFolder {
   LocalFolder(this.root);
 
   final String root;
+
+  bool _tmpIsPrivate = false;
 
   Directory get _tmp => Directory(p.join(root, '$reservedPrefix-tmp'));
 
@@ -53,6 +56,26 @@ class LocalFolder {
       changedUs: stat.changed.microsecondsSinceEpoch,
     );
   }
+
+  /// Whether there may be something at [path] that cannot be looked at, for lack of permission or because the drive
+  /// fails. Otherwise a file without [stat] is really gone.
+  bool isInaccessible(String path) {
+    final full = absolute(path);
+    if (FileSystemEntity.typeSync(full, followLinks: false) != FileSystemEntityType.notFound) return false;
+    try {
+      File(full).lengthSync();
+      return false;
+    } on PathNotFoundException {
+      return false;
+    } on FileSystemException catch (e) {
+      // A file has taken the place of the folder above.
+      return e.osError?.errorCode != _notADirectory;
+    }
+  }
+
+  static const _notADirectory = 20;
+  static const _ownerOnly = 7 << 6;
+  static const _allModes = 0xfff;
 
   Future<ScanResult> scan() async {
     final result = ScanResult();
@@ -79,7 +102,11 @@ class LocalFolder {
         await _scan(path, result);
       } else {
         final info = stat(path);
-        if (info != null) result.files[path] = info;
+        if (info != null) {
+          result.files[path] = info;
+        } else if (isInaccessible(path)) {
+          result.unreadable.add(path);
+        }
       }
     }
   }
@@ -107,11 +134,17 @@ class LocalFolder {
 
   File tempFile(String name) {
     _tmp.createSync();
+    if (!_tmpIsPrivate) {
+      // The file may replace one that others must not read.
+      setMode(_tmp.path, _ownerOnly);
+      _tmpIsPrivate = true;
+    }
     return File(p.join(_tmp.path, name));
   }
 
   /// Creates the folders above [path], and refuses to go through links out of the synced folder.
   void _prepareParent(String path) {
+    if (!isValidPath(path, windows: Platform.isWindows)) throw FileSystemException('Unsafe path', path);
     var dir = root;
     final parts = path.split('/');
     for (final part in parts.take(parts.length - 1)) {
@@ -139,6 +172,7 @@ class LocalFolder {
   FileInfo replace(String path, File source, FileInfo? expected) {
     _prepareParent(path);
     _expect(path, expected);
+    if (expected != null) copyMode(path, source);
     source.renameSync(absolute(path));
     return stat(path) ?? (throw FileChangedException());
   }
@@ -148,9 +182,17 @@ class LocalFolder {
     _prepareParent(to);
     _expect(from, expectedFrom);
     if (!caseOnly) _expect(to, expectedTo);
+    if (expectedTo != null) copyMode(to, File(absolute(from)));
     File(absolute(from)).renameSync(absolute(to));
     if (!caseOnly) _removeEmptyParents(from);
     return stat(to) ?? (throw FileChangedException());
+  }
+
+  /// Gives [target] the permissions of the file at [path], which it is about to replace.
+  void copyMode(String path, File target) {
+    if (!_hasModes) return;
+    final mode = FileStat.statSync(absolute(path)).mode & _allModes;
+    if (mode != target.statSync().mode & _allModes) setMode(target.path, mode);
   }
 
   void delete(String path, FileInfo expected) {
@@ -171,6 +213,16 @@ class LocalFolder {
       dir = p.posix.dirname(dir);
     }
   }
+}
+
+// Android's shared storage has no permissions of its own, and on Windows they come from the folder.
+final _hasModes = Platform.isLinux || Platform.isMacOS;
+
+/// Sets the permissions of a file or folder, where the system has them.
+void setMode(String path, int mode) {
+  if (!_hasModes) return;
+  final result = Process.runSync('chmod', [mode.toRadixString(8), path]);
+  if (result.exitCode != 0) throw FileSystemException('Could not set the permissions', path);
 }
 
 /// Fills [length] bytes from [position], or fewer at the end of the file.

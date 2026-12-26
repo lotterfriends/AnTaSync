@@ -14,6 +14,11 @@ typedef Remote = ({String fileId, int rev, Manifest manifest});
 /// What this device remembers between syncs. Holds file names, but no file content or keys.
 class SyncState {
   SyncState(String path) : _db = path.isEmpty ? sqlite3.openInMemory() : sqlite3.open(path) {
+    final version = _db.userVersion;
+    if (version > _schemaVersion) {
+      _db.close();
+      throw StateError('A newer version of AnTaSync was used here before. Please update this one.');
+    }
     _db.execute('''
       PRAGMA busy_timeout = 5000;
       PRAGMA journal_mode = WAL;
@@ -26,8 +31,13 @@ class SyncState {
         path TEXT PRIMARY KEY, rev INTEGER NOT NULL, size INTEGER NOT NULL,
         modified_us INTEGER NOT NULL, changed_us INTEGER NOT NULL, content TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS unreadable (file_id TEXT PRIMARY KEY, rev INTEGER NOT NULL) WITHOUT ROWID;
     ''');
+    if (version < _schemaVersion) _db.userVersion = _schemaVersion;
   }
+
+  /// Raise it with every change of the tables, and add the step from the version before to the constructor.
+  static const _schemaVersion = 1;
 
   final Database _db;
 
@@ -54,7 +64,14 @@ class SyncState {
       _db.execute('INSERT INTO info VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value', [key, value]);
 
   int get cursor => _info('cursor') as int? ?? 0;
-  set cursor(int value) => _setInfo('cursor', value);
+
+  /// Which history of the server the cursor belongs to. Null if the server did not say so yet.
+  String? get epoch => _info('epoch') as String?;
+
+  void setCursor(int cursor, String? epoch) {
+    _setInfo('cursor', cursor);
+    if (epoch != null) _setInfo('epoch', epoch);
+  }
 
   DateTime? get lastSync {
     final ms = _info('last_sync') as int?;
@@ -72,16 +89,34 @@ class SyncState {
       ),
   };
 
-  int remoteRev(String path) {
-    final rows = _db.select('SELECT rev FROM remote WHERE path = ?', [path]);
-    return rows.isEmpty ? 0 : rows.first['rev'] as int;
+  Remote? remote(String path) {
+    final rows = _db.select('SELECT * FROM remote WHERE path = ?', [path]);
+    if (rows.isEmpty) return null;
+    return (
+      fileId: rows.first['file_id'] as String,
+      rev: rows.first['rev'] as int,
+      manifest: Manifest.fromJson(rows.first['manifest'] as String),
+    );
   }
 
-  void setRemote(Remote remote) => _db.execute(
-    'INSERT INTO remote VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET '
-    'file_id = excluded.file_id, rev = excluded.rev, manifest = excluded.manifest',
-    [remote.manifest.path, remote.fileId, remote.rev, remote.manifest.toJson()],
-  );
+  void setRemote(Remote remote) {
+    _db.execute(
+      'INSERT INTO remote VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET '
+      'file_id = excluded.file_id, rev = excluded.rev, manifest = excluded.manifest',
+      [remote.manifest.path, remote.fileId, remote.rev, remote.manifest.toJson()],
+    );
+    removeUnreadable(remote.fileId);
+  }
+
+  /// Files whose current version on the server makes no sense to this device, with the revision.
+  Map<String, int> unreadable() => {
+    for (final row in _db.select('SELECT * FROM unreadable')) row['file_id'] as String: row['rev'] as int,
+  };
+
+  void setUnreadable(String fileId, int rev) =>
+      _db.execute('INSERT OR REPLACE INTO unreadable VALUES (?, ?)', [fileId, rev]);
+
+  void removeUnreadable(String fileId) => _db.execute('DELETE FROM unreadable WHERE file_id = ?', [fileId]);
 
   Map<String, Base> bases() => basesBelow('');
 
@@ -120,8 +155,10 @@ class SyncState {
 
   void removeBase(String path) => _db.execute('DELETE FROM base WHERE path = ?', [path]);
 
-  void reset() =>
-      _db.execute("DELETE FROM base; DELETE FROM remote; DELETE FROM info WHERE key IN ('cursor', 'last_sync');");
+  void reset() => _db.execute(
+    'DELETE FROM base; DELETE FROM remote; DELETE FROM unreadable; '
+    "DELETE FROM info WHERE key IN ('cursor', 'epoch', 'last_sync');",
+  );
 
   // --- Lease --------------------------------------------------------------------------------
 

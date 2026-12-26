@@ -61,7 +61,8 @@ If you have to name yourself as the operator, put your own pages into the folder
 `imprint.html` and `privacy.html`. The homepage then links to them. They are read when the server starts.
 
 For a backup, stop the server and copy the data folder, together with a dump of the database if you use PostgreSQL or
-MySQL. Both have to be from the same time.
+MySQL. Both have to be from the same time. Also stop the server while you restore one. The devices notice that the server
+is behind, and ask before they compare everything again.
 
 If someone asks you as the operator to delete their data, and no device of theirs is connected any more, run
 `antasync-server delete-vault <vaultId>`.
@@ -92,7 +93,8 @@ first start.
 - The encrypted contents of the files stay in the data folder in any case. The database holds the encrypted names,
   versions and devices.
 - Run only one server on a database.
-- Decide before you connect the first device: existing data is not carried over from one database to another.
+- Decide before you connect the first device: existing data is not carried over from one database to another. Database and
+  data folder belong together, and the server does not start with a pair that does not match.
 - Without TLS, MySQL 8 only lets the server log in on the same computer. In a private network, for example between
   containers, add `?allowPublicKeyRetrieval=true`.
 
@@ -164,8 +166,10 @@ repository.
 
 ## Limits
 
-- Empty folders, symbolic links and file permissions are not synced.
-- A device syncs one folder.
+- Empty folders, symbolic links and file permissions are not synced. A file that is updated keeps the permissions it has on
+  the device.
+- A device syncs one folder. It cannot be the whole home folder, because that contains the settings of AnTaSync with the
+  key.
 - A device that was paired once knows the key. Locking it out stops new access, but cannot take the key back.
   See [docs/SECURITY.md](docs/SECURITY.md).
 

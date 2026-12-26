@@ -30,7 +30,8 @@ test('sealed values', () => {
   assert.deepEqual(open(hmac(derive('chunk-key'), id), bytes(v.chunk.sealed), id), bytes(v.chunk.plaintext));
   const context = `antasync/v1/meta\0${v.fileId}\0${v.meta.rev}`;
   assert.equal(open(derive('metadata'), bytes(v.meta.sealed), context).toString(), v.meta.json);
-  assert.equal(open(derive('device-name'), bytes(v.deviceName.sealed), 'antasync/v1/device-name').toString(), v.deviceName.name);
+  const device = `antasync/v1/device-name\0${v.deviceName.deviceId}`;
+  assert.equal(open(derive('device-name'), bytes(v.deviceName.sealed), device).toString(), v.deviceName.name);
 });
 
 test('pairing code and recovery key', () => {

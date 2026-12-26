@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 
 import 'crypto.dart';
+import 'file_manager.dart';
+import 'files.dart';
 
 /// What a device needs to take part in a vault. Contains the master key and the access token.
 class DeviceConfig {
@@ -77,10 +79,10 @@ class ConfigStore {
 
   void save(DeviceConfig config) {
     Directory(directory).createSync(recursive: true);
-    _restrict(directory, '700');
+    setMode(directory, 7 << 6);
     final tmp = File('${_file.path}.tmp')..writeAsStringSync('');
-    // Closed to others before the keys go in.
-    _restrict(tmp.path, '600');
+    // Closed to others before the keys go in. Android and Windows keep the whole directory private.
+    setMode(tmp.path, 6 << 6);
     tmp.writeAsStringSync(jsonEncode(config.toJson()), flush: true);
     tmp.renameSync(_file.path);
   }
@@ -93,10 +95,21 @@ class ConfigStore {
     }
   }
 
-  void _restrict(String path, String mode) {
-    // On Android the directory is private to the app; on Windows the profile is private to the user.
-    if (!Platform.isLinux && !Platform.isMacOS) return;
-    final result = Process.runSync('chmod', [mode, path]);
-    if (result.exitCode != 0) throw FileSystemException('Could not restrict access', path);
+  /// Refuses a folder to sync that contains this directory, or lies in it: the devices would overwrite each
+  /// other's identity, and send around their access tokens.
+  void checkFolder(String folder) {
+    final own = _resolve(directory), other = _resolve(folder);
+    if (p.equals(own, other) || p.isWithin(own, other) || p.isWithin(other, own)) {
+      throw FileOperationException(FileOperationError.containsSettings);
+    }
+  }
+
+  /// Follows symbolic links, also if the end of [path] does not exist yet.
+  static String _resolve(String path) {
+    final full = p.normalize(p.absolute(path));
+    if (FileSystemEntity.typeSync(full) != FileSystemEntityType.notFound || p.dirname(full) == full) {
+      return Directory(full).resolveSymbolicLinksSync();
+    }
+    return p.join(_resolve(p.dirname(full)), p.basename(full));
   }
 }

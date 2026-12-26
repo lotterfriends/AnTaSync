@@ -73,7 +73,7 @@ class SyncEngine {
 
   /// Waits up to [waitSeconds] for changes from other devices. True if there are any.
   Future<bool> waitForRemoteChange(int waitSeconds) async {
-    final page = await _api.changes(_state.cursor, waitSeconds: waitSeconds);
+    final page = await _api.changes(_state.cursor, epoch: _state.epoch, waitSeconds: waitSeconds);
     return page.changes.isNotEmpty || page.head < _state.cursor;
   }
 
@@ -102,6 +102,7 @@ class SyncEngine {
       for (var pass = 1; ; pass++) {
         _lastPass = pass == _maxPasses;
         await _pull();
+        if (pass == 1) await _retryUnreadable();
         final settled = await _pass(report, allowMassDeletion);
         // What this pass sent comes back as a change; anything beyond that needs another pass.
         final news = await _pull();
@@ -121,33 +122,92 @@ class SyncEngine {
 
   // --- Server to state ----------------------------------------------------------------------
 
-  /// Fetches and verifies new versions. True if there was one this device did not know.
+  Future<ChangePage> _changes() async {
+    final cursor = _state.cursor;
+    try {
+      final page = await _api.changes(cursor, epoch: _state.epoch);
+      if (page.head < cursor) throw ServerRollbackException();
+      return page;
+    } on ApiException catch (e) {
+      if (e.code == 'rolled-back') throw ServerRollbackException();
+      rethrow;
+    }
+  }
+
+  /// Fetches and verifies new versions. One that makes no sense is noted, and does not hold up the others. True if there was one this device did not know.
   Future<bool> _pull() async {
     var news = false;
     while (true) {
       _checkCancelled();
-      final cursor = _state.cursor;
-      final page = await _api.changes(cursor);
-      if (page.head < cursor) throw ServerRollbackException();
+      final page = await _changes();
 
       final remotes = <Remote>[];
+      final unreadable = <RemoteChange>[];
       for (final change in page.changes) {
-        final manifest = Manifest.fromJson(await keys.openMeta(change.fileId, change.rev, change.meta));
-        if (await keys.fileId(manifest.path) != change.fileId) throw DecryptionException('metadata');
-        remotes.add((fileId: change.fileId, rev: change.rev, manifest: manifest));
+        try {
+          final manifest = await keys.openManifest(change.fileId, change.rev, change.meta);
+          remotes.add((fileId: change.fileId, rev: change.rev, manifest: manifest));
+        } on DecryptionException {
+          unreadable.add(change);
+        }
       }
       _state.transaction(() {
         for (final remote in remotes) {
-          final known = _state.remoteRev(remote.manifest.path);
-          if (remote.rev < known) throw ServerRollbackException();
-          if (remote.rev == known) continue;
-          _state.setRemote(remote);
-          news = true;
+          news = _accept(remote) || news;
         }
-        _state.cursor = page.cursor;
+        for (final change in unreadable) {
+          _state.setUnreadable(change.fileId, change.rev);
+        }
+        _state.setCursor(page.cursor, page.epoch);
       });
       if (!page.more) return news;
     }
+  }
+
+  /// Notes a verified version. True if this device did not know it.
+  bool _accept(Remote remote) {
+    final known = _state.remote(remote.manifest.path);
+    if (known != null) {
+      if (remote.rev < known.rev) throw ServerRollbackException();
+      if (remote.rev == known.rev) {
+        // The same revision with another content comes from another history.
+        if (!remote.manifest.sameContent(known.manifest)) throw ServerRollbackException();
+        return false;
+      }
+    }
+    _state.setRemote(remote);
+    return true;
+  }
+
+  /// Looks again at the versions that made no sense: this may be a newer version of the app by now.
+  Future<void> _retryUnreadable() async {
+    for (final MapEntry(key: fileId, value: rev) in _state.unreadable().entries) {
+      _checkCancelled();
+      try {
+        final current = await _api.file(fileId);
+        if (current.rev < rev) throw ServerRollbackException();
+        final manifest = await keys.openManifest(fileId, current.rev, current.meta);
+        _state.transaction(() => _accept((fileId: fileId, rev: current.rev, manifest: manifest)));
+      } on DecryptionException {
+        continue;
+      } on ApiException catch (e) {
+        if (e.status != 404) rethrow;
+        _state.removeUnreadable(fileId);
+      }
+    }
+  }
+
+  /// The paths whose current version on the server makes no sense, or a description where the path is unknown.
+  /// Nothing is done with them, because that could undo a change.
+  Future<({Set<String> paths, List<String> others})> _unreadablePaths(Iterable<String> candidates) async {
+    final ids = _state.unreadable().keys.toSet();
+    final paths = <String>{};
+    if (ids.isNotEmpty) {
+      for (final path in candidates) {
+        if (ids.remove(await keys.fileId(path))) paths.add(path);
+      }
+    }
+    return (paths: paths, others: [for (final id in ids) 'Unknown file ${id.substring(0, 8)}']);
   }
 
   // --- Decisions ----------------------------------------------------------------------------
@@ -179,8 +239,14 @@ class SyncEngine {
     final downloads = <_Download>[];
     final others = <_Task>[];
 
-    for (final path in {...scan.files.keys, ...bases.keys, ...remotes.keys}) {
-      if (scan.isUnreadable(path)) continue;
+    final all = {...scan.files.keys, ...bases.keys, ...remotes.keys};
+    final unreadable = await _unreadablePaths(all);
+    for (final path in unreadable.paths.followedBy(unreadable.others)) {
+      report.issues.add((kind: IssueKind.damaged, path: path, detail: ''));
+    }
+
+    for (final path in all) {
+      if (scan.isUnreadable(path) || unreadable.paths.contains(path)) continue;
       final local = scan.files[path];
       final base = bases[path];
       final remote = remotes[path];
@@ -205,13 +271,16 @@ class SyncEngine {
           downloads.add(_Download(remote, local, base.content));
         }
       } else {
-        others.add((
-          path: path,
-          run: () => _localChange(path, local, base, isNew ? remote : null, remote?.rev ?? 0, report),
-        ));
+        others.add((path: path, run: () => _localChange(path, local, base, isNew ? remote : null, remote, report)));
       }
     }
 
+    // Before anything else is done with a path from the server.
+    downloads.removeWhere((d) {
+      if (isValidPath(d.path, windows: Platform.isWindows) && !d.path.split('/').any(isIgnoredName)) return false;
+      report.issues.add((kind: IssueKind.badName, path: d.path, detail: ''));
+      return true;
+    });
     final collisions = _caseInsensitive ? _collisions(downloads, localDeletes, scan, remotes) : const <String>{};
     for (final path in collisions) {
       report.issues.add((kind: IssueKind.caseCollision, path: path, detail: ''));
@@ -344,6 +413,7 @@ class SyncEngine {
 
   Future<void> _deleteRemote(String path, Base base, SyncReport report) async {
     if (_folder.stat(path) != null) throw FileChangedException();
+    if (_folder.isInaccessible(path)) throw FileSystemException('Cannot be read', path);
     await _commit(
       Manifest.deletion(path: path, modifiedMs: DateTime.now().millisecondsSinceEpoch, device: _device),
       base.rev,
@@ -364,13 +434,13 @@ class SyncEngine {
   }
 
   /// A local file that is new, or not as it was at the last sync. [news] is what the server has
-  /// that this device has not applied yet.
+  /// that this device has not applied yet, [remote] the newest version either way.
   Future<void> _localChange(
     String path,
     FileInfo local,
     Base? base,
     Remote? news,
-    int remoteRev,
+    Remote? remote,
     SyncReport report,
   ) async {
     final chunks = await _hash(path, local);
@@ -400,7 +470,7 @@ class SyncEngine {
       await _download(_Download(news, null, null), report);
       throw FileChangedException();
     }
-    await _upload(path, local, chunks, remoteRev);
+    await _upload(path, local, chunks, remote);
     report.uploaded++;
   }
 
@@ -432,7 +502,8 @@ class SyncEngine {
     return chunks;
   }
 
-  Future<void> _upload(String path, FileInfo local, List<String> chunks, int baseRev) async {
+  Future<void> _upload(String path, FileInfo local, List<String> chunks, Remote? remote) async {
+    final baseRev = remote?.rev ?? 0;
     final positions = <String, int>{for (var i = 0; i < chunks.length; i++) chunks[i]: i * chunkSize};
     final ids = positions.keys.toList();
     final file = await File(_folder.absolute(path)).open();
@@ -451,7 +522,14 @@ class SyncEngine {
     }
     if (_folder.stat(path) != local) throw FileChangedException();
     await _commit(
-      Manifest(path: path, size: local.size, modifiedMs: local.modifiedUs ~/ 1000, chunks: chunks, device: _device),
+      Manifest(
+        path: path,
+        size: local.size,
+        modifiedMs: local.modifiedUs ~/ 1000,
+        chunks: chunks,
+        device: _device,
+        extra: remote?.manifest.extra ?? const {},
+      ),
       baseRev,
       () => _state.setBase(path, _base(baseRev + 1, local, chunks.join('.'))),
     );
@@ -459,10 +537,6 @@ class SyncEngine {
 
   Future<void> _download(_Download d, SyncReport report) async {
     final manifest = d.remote.manifest;
-    if (!isValidPath(d.path, windows: Platform.isWindows) || d.path.split('/').any(isIgnoredName)) {
-      report.issues.add((kind: IssueKind.badName, path: d.path, detail: ''));
-      return;
-    }
     final tmp = _folder.tempFile('${d.remote.fileId}-${d.remote.rev}');
     final previous = d.local == null ? null : File(_folder.absolute(d.path));
     await fetchTo(tmp, manifest, _api, keys, previous: previous, previousChunks: d.content, onChunk: _checkCancelled);

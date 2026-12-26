@@ -29,6 +29,13 @@ void main() {
     await expectLater(keys.openMeta('other', 3, sealed), throwsA(isA<DecryptionException>()));
   });
 
+  test('a device name opens only for its own device', () async {
+    final keys = await VaultKeys.generate();
+    final sealed = await keys.sealDeviceName('a' * 32, 'Laptop');
+    expect(await keys.openDeviceName('a' * 32, sealed), 'Laptop');
+    await expectLater(keys.openDeviceName('b' * 32, sealed), throwsA(isA<DecryptionException>()));
+  });
+
   test('altered or swapped chunks are rejected', () async {
     final keys = await VaultKeys.generate();
     final a = utf8.encode('a'), b = utf8.encode('b');

@@ -7,7 +7,8 @@ matching test vectors.
 
 - **Vault:** the set of synced files. It belongs to exactly one master key.
 - **Master key:** 32 random bytes. It is created on the first device and never reaches the server.
-- **Device:** has its own access token and can be removed individually.
+- **Device:** has its own access token and can be removed individually. Its id is 16 random bytes that it chooses itself,
+  as 32 lowercase hex characters.
 - **Chunk:** 4 MiB (4,194,304 bytes) of a file's plaintext. The last chunk is shorter. An empty file has no
   chunks.
 - **Revision:** counts up from 1 for each file.
@@ -18,14 +19,14 @@ matching test vectors.
 
 All keys are derived from the master key with HKDF-SHA256, with `salt = "antasync/v1"` and the label as `info`:
 
-| Label         | Length | Use                                                       |
-| ------------- | ------ | --------------------------------------------------------- |
-| `vault-id`    | 16     | Vault id, as 32 lowercase hex characters. Not a secret    |
-| `path-id`     | 32     | HMAC-SHA256: path → file id                               |
-| `chunk-id`    | 32     | HMAC-SHA256: chunk content → chunk id                     |
-| `chunk-key`   | 32     | HMAC-SHA256: chunk id → key of the chunk                  |
-| `metadata`    | 32     | AES-256-GCM for metadata                                  |
-| `device-name` | 32     | AES-256-GCM for device names                              |
+| Label         | Length | Use                                                    |
+| ------------- | ------ | ------------------------------------------------------ |
+| `vault-id`    | 16     | Vault id, as 32 lowercase hex characters. Not a secret |
+| `path-id`     | 32     | HMAC-SHA256: path → file id                            |
+| `chunk-id`    | 32     | HMAC-SHA256: chunk content → chunk id                  |
+| `chunk-key`   | 32     | HMAC-SHA256: chunk id → key of the chunk               |
+| `metadata`    | 32     | AES-256-GCM for metadata                               |
+| `device-name` | 32     | AES-256-GCM for device names                           |
 
 ## Encryption
 
@@ -62,6 +63,9 @@ After decrypting, the client must compute the chunk id from the plaintext again 
 - `path` is relative, separated by `/`, and compared byte by byte (no Unicode normalisation).
 - `modified` is in milliseconds since 1970 (UTC).
 - `deleted` is only present for deleted files. Then `size` is 0 and `chunks` is empty.
+- `path`, `size`, `modified` and `chunks` are required. Without `device`, clients show the author as unknown.
+- Later versions may add fields. A client ignores those it does not know, and copies them from the current version when
+  it writes a new one. Only a deletion drops them.
 
 After decrypting, the client must check:
 
@@ -70,7 +74,11 @@ After decrypting, the client must check:
 3. No part of `path` is empty, `.` or `..`, and `path` contains no null byte.
 4. The chunk lengths add up to `size`.
 
-**Device name:** `encName = b64u(seal(device-name, name, aad = "antasync/v1/device-name"))`
+If metadata do not decrypt, lack a required field, or fail check 1, the client skips this file, tells the user, and goes
+on with the others. It must not upload or delete a file whose current version it cannot read.
+
+**Device name:** `encName = b64u(seal(device-name, name, aad = "antasync/v1/device-name" ‖ 0x00 ‖ deviceId))`, with the
+device id in its form of 32 characters. A name that does not decrypt is shown as unknown.
 
 ## Pairing
 
@@ -79,8 +87,10 @@ QR code or text:
 
     "antasync1:" + b64u(JSON {"s": server address, "k": b64u(master key), "i": invite})
 
-The new device derives the vault id from `k` and registers with `POST /v1/join`. The code contains the master
-key. Clients must therefore never accept it from a link or another app unless the user started that themselves.
+The new device derives the vault id from `k`, chooses its device id and
+registers with `POST /v1/join`. The code contains the master key. Clients must
+therefore never accept it from a link or another app unless the user started
+that themselves.
 
 **Recovery key:** Base32 (RFC 4648, without `=`) of `master key ‖ first 2 bytes of SHA-256(master key)`, in
 groups of 5 characters separated by `-`.
@@ -91,36 +101,38 @@ All paths start with `/v1`. Except for `health` and `join`, requests carry the h
 `Authorization: Bearer <token>`. Bodies are JSON, except for chunks. Clients only use HTTPS (exceptions: the
 local machine, or explicit consent of the user) and do not follow redirects.
 
-| Request                       | Body                         | Response                                                    |
-| ----------------------------- | ---------------------------- | ----------------------------------------------------------- |
-| `GET /health`                 |                              | `{name: "antasync", protocol: 1}`                           |
-| `POST /vaults`                | `{vaultId, encName}`         | 201 `{deviceId, token}`. The bearer token is the setup token |
-| `POST /join`                  | `{invite, vaultId, encName}` | 201 `{deviceId, token}`                                     |
-| `POST /invites`               |                              | 201 `{invite, expiresAt}`                                   |
-| `GET /devices`                |                              | `{devices: [{deviceId, encName, createdAt, lastSeen}]}`     |
-| `DELETE /devices/:deviceId`   |                              | 204                                                         |
-| `DELETE /vault`               | `{vaultId}`                  | 204. Erases the whole vault, see below                      |
-| `GET /changes?since=N&wait=S` |                              | `{changes: [{fileId, rev, seq, meta}], cursor, more, head}` |
-| `GET /files/:fileId`          |                              | `{fileId, rev, seq, meta}`: the current version             |
-| `PUT /files/:fileId`          | `{baseRev, meta, chunks}`    | `{rev, seq}`                                                |
-| `GET /files/:fileId/history`  |                              | `{versions: [{rev, meta, createdAt}]}`, newest first        |
-| `POST /chunks/missing`        | `{ids}`, at most 10,000      | `{missing: [id]}`                                           |
-| `PUT /chunks/:id`             | encrypted chunk              | 204                                                         |
-| `GET /chunks/:id`             |                              | encrypted chunk                                             |
+| Request                               | Body                                   | Response                                                           |
+| ------------------------------------- | -------------------------------------- | ------------------------------------------------------------------ |
+| `GET /health`                         |                                        | `{name: "antasync", protocol: 1}`                                  |
+| `POST /vaults`                        | `{vaultId, deviceId, encName}`         | 201 `{deviceId, token}`. The bearer token is the setup token       |
+| `POST /join`                          | `{invite, vaultId, deviceId, encName}` | 201 `{deviceId, token}`                                            |
+| `POST /invites`                       |                                        | 201 `{invite, expiresAt}`                                          |
+| `GET /devices`                        |                                        | `{devices: [{deviceId, encName, createdAt, lastSeen}]}`            |
+| `DELETE /devices/:deviceId`           |                                        | 204. Also withdraws all open invites of the vault                  |
+| `DELETE /vault`                       | `{vaultId}`                            | 204. Erases the whole vault, see below                             |
+| `GET /changes?since=N&epoch=E&wait=S` |                                        | `{changes: [{fileId, rev, seq, meta}], cursor, epoch, more, head}` |
+| `GET /files/:fileId`                  |                                        | `{fileId, rev, seq, meta}`: the current version                    |
+| `PUT /files/:fileId`                  | `{baseRev, meta, chunks}`              | `{rev, seq}`                                                       |
+| `GET /files/:fileId/history`          |                                        | `{versions: [{rev, meta, createdAt}]}`, newest first               |
+| `POST /chunks/missing`                | `{ids}`, at most 10,000                | `{missing: [id]}`                                                  |
+| `PUT /chunks/:id`                     | encrypted chunk                        | 204                                                                |
+| `GET /chunks/:id`                     |                                        | encrypted chunk                                                    |
 
 Errors have the form `{error: "<code>"}`:
 
-| Status | Code             | Meaning                                                              |
-| ------ | ---------------- | -------------------------------------------------------------------- |
-| 400    | `bad-request`    | Malformed request, `detail` names the field                          |
-| 401    | `unauthorized`   | Unknown token, or the device or the whole vault was removed          |
-| 403    | `invalid-invite` | The invite is unknown, used, expired or belongs to another vault     |
-| 404    | `not-found`      |                                                                      |
-| 409    | `conflict`       | `baseRev` is not current, `rev` names the current revision           |
-| 409    | `vault-exists`   |                                                                      |
-| 413    | `too-large`      |                                                                      |
-| 422    | `missing-chunks` | `missing` names chunks that still have to be uploaded                |
-| 507    | `storage-full`   |                                                                      |
+| Status | Code             | Meaning                                                          |
+| ------ | ---------------- | ---------------------------------------------------------------- |
+| 400    | `bad-request`    | Malformed request, `detail` names the field                      |
+| 401    | `unauthorized`   | Unknown token, or the device or the whole vault was removed      |
+| 403    | `invalid-invite` | The invite is unknown, used, expired or belongs to another vault |
+| 404    | `not-found`      |                                                                  |
+| 409    | `conflict`       | `baseRev` is not current, `rev` names the current revision       |
+| 409    | `vault-exists`   |                                                                  |
+| 409    | `device-exists`  | The device id is taken. The invite stays valid                   |
+| 409    | `rolled-back`    | The cursor comes from a history that the server no longer has    |
+| 413    | `too-large`      |                                                                  |
+| 422    | `missing-chunks` | `missing` names chunks that still have to be uploaded            |
+| 507    | `storage-full`   |                                                                  |
 
 ### Deleting a vault
 
@@ -133,8 +145,16 @@ token of the vault answers with 401. Clients should ask the user for an explicit
 Every new version gets a number `seq` that counts up within the vault. `GET /changes` returns only the current
 version of each file, ordered by `seq`. The client remembers `cursor` and continues from there, immediately if
 `more` is `true`. With `wait` (seconds, at most 50) the server holds back an empty response until something
-changes. If `head` is lower than the remembered `cursor`, the server has an older state than before. The client
-must then stop and ask.
+changes.
+
+The client also remembers `epoch`, always the one that came with the cursor, and sends both back. The server starts a new
+epoch, a random string, each time it runs, and knows for each `seq` in which epoch it was committed. `epoch` may be empty,
+and is sent back like that. If a backup of the server was restored, the epochs after the backup are gone, and the server
+answers `rolled-back`, even if `seq` has caught up in the meantime. Without the parameter `epoch` it cannot tell.
+
+The server has an older state than before if it answers `rolled-back`, if `head` is lower than the remembered `cursor`, or
+if a known revision of a file comes with other content. The client must then stop and ask. To go on, it forgets the cursor,
+the epoch and the revisions it knows, and compares everything anew.
 
 Listing a folder means fetching all changes since 0 and filtering by `path`.
 

@@ -10,6 +10,7 @@ import 'package:antasync_core/src/pairing.dart';
 /// sealed values differ every time.
 Future<void> main() async {
   final keys = await VaultKeys.derive(Uint8List.fromList(List.generate(32, (i) => i)));
+  const deviceId = '000102030405060708090a0b0c0d0e0f';
   const path = 'Dokumente/Grüße.txt';
   final fileId = await keys.fileId(path);
   final plaintext = utf8.encode('Hallo AnTaSync');
@@ -33,7 +34,7 @@ Future<void> main() async {
       'sealed': encodeBase64Url(await keys.sealChunk(chunkId, plaintext)),
     },
     'meta': {'rev': 7, 'json': manifest, 'sealed': await keys.sealMeta(fileId, 7, manifest)},
-    'deviceName': {'name': 'Laptop', 'sealed': await keys.sealDeviceName('Laptop')},
+    'deviceName': {'deviceId': deviceId, 'name': 'Laptop', 'sealed': await keys.sealDeviceName(deviceId, 'Laptop')},
     'pairing': {
       'server': 'https://sync.example.org',
       'invite': 'einladung',
