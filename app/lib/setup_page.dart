@@ -29,7 +29,7 @@ class _SetupPageState extends State<SetupPage> {
   final _token = TextEditingController();
   final _recoveryKey = TextEditingController();
   final _invite = TextEditingController();
-  final _name = TextEditingController(text: Platform.isAndroid ? 'Handy' : Platform.localHostname);
+  final _name = TextEditingController(text: Platform.isAndroid ? 'Phone' : Platform.localHostname);
   String _folder = defaultFolder;
   bool _busy = false;
   String? _error;
@@ -47,7 +47,7 @@ class _SetupPageState extends State<SetupPage> {
 
   Future<void> _chooseFolder() async {
     if (!await _storageAccess()) {
-      setState(() => _error = 'Ohne Zugriff auf die Dateien kann AnTaSync keinen Ordner synchronisieren.');
+      setState(() => _error = 'AnTaSync needs access to your files to sync a folder.');
       return;
     }
     if (!mounted) return;
@@ -64,31 +64,30 @@ class _SetupPageState extends State<SetupPage> {
       !isPlainHttp(server) ||
       await confirm(
         context,
-        title: 'Verbindung ohne TLS?',
+        title: 'Connect without TLS?',
         text:
-            'Die Verbindung zu $server ist nicht mit TLS geschützt. Deine Dateien bleiben verschlüsselt, aber wer '
-            'im selben Netz mitliest, kann das Zugriffstoken stehlen und Dateien im Tresor löschen.',
-        action: 'Trotzdem verbinden',
+            'The connection to $server is not protected by TLS. Your files stay encrypted, but anyone listening on '
+            'the same network can steal the access token and delete files in the vault.',
+        action: 'Connect anyway',
       );
 
   Future<Vault?> _connect() async {
     final name = _name.text.trim();
-    if (name.isEmpty) throw const FormatException('Bitte gib dem Gerät einen Namen.');
+    if (name.isEmpty) throw const FormatException('Please give this device a name.');
     final store = widget.controller.store;
     switch (_way) {
       case _Way.join:
-        final code = _parse(() => PairingCode.decode(_code.text), 'Das ist kein vollständiger Kopplungscode.');
+        final code = _parse(() => PairingCode.decode(_code.text), 'This is not a complete pairing code.');
         if (!await _acceptServer(code.server)) return null;
         return Vault.join(store, code: code, deviceName: name, folder: _folder);
       case _Way.create:
-        final server = _parse(() => checkServerUrl(_server.text), 'Die Adresse des Servers stimmt nicht.');
+        final server = _parse(() => checkServerUrl(_server.text), 'The server address is not valid.');
         if (!await _acceptServer(server)) return null;
         return Vault.create(store, server: server, setupToken: _token.text.trim(), deviceName: name, folder: _folder);
       case _Way.recover:
-        final server = _parse(() => checkServerUrl(_server.text), 'Die Adresse des Servers stimmt nicht.');
-        final key = await decodeRecoveryKey(_recoveryKey.text).onError<FormatException>(
-          (_, _) => throw const FormatException('Der Wiederherstellungsschlüssel enthält einen Tippfehler.'),
-        );
+        final server = _parse(() => checkServerUrl(_server.text), 'The server address is not valid.');
+        final key = await decodeRecoveryKey(_recoveryKey.text)
+            .onError<FormatException>((_, _) => throw const FormatException('The recovery key contains a typo.'));
         if (!await _acceptServer(server)) return null;
         final code = PairingCode(server: server, masterKey: key, invite: _invite.text.trim());
         return Vault.join(store, code: code, deviceName: name, folder: _folder);
@@ -110,7 +109,7 @@ class _SetupPageState extends State<SetupPage> {
     });
     try {
       if (!await _storageAccess()) {
-        throw const FormatException('Ohne Zugriff auf die Dateien kann AnTaSync keinen Ordner synchronisieren.');
+        throw const FormatException('AnTaSync needs access to your files to sync a folder.');
       }
       final vault = await _connect();
       if (vault == null || !mounted) return;
@@ -147,25 +146,25 @@ class _SetupPageState extends State<SetupPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('AnTaSync einrichten')),
+      appBar: AppBar(title: const Text('Set up AnTaSync')),
       body: PageBody(
         children: [
           SegmentedButton<_Way>(
             segments: const [
-              ButtonSegment(value: _Way.join, label: Text('Koppeln')),
-              ButtonSegment(value: _Way.create, label: Text('Neu')),
-              ButtonSegment(value: _Way.recover, label: Text('Retten')),
+              ButtonSegment(value: _Way.join, label: Text('Pair')),
+              ButtonSegment(value: _Way.create, label: Text('New')),
+              ButtonSegment(value: _Way.recover, label: Text('Recover')),
             ],
             selected: {_way},
             onSelectionChanged: _busy ? null : (s) => setState(() => _way = s.single),
           ),
           const SizedBox(height: 16),
           Text(switch (_way) {
-            _Way.join => 'Öffne AnTaSync auf einem Gerät, das schon synchronisiert, und wähle dort „Gerät koppeln“.',
+            _Way.join => 'Open AnTaSync on a device that already syncs and choose “Pair a device” there.',
             _Way.create =>
-              'Für das erste Gerät. Der Schlüssel entsteht hier und verlässt deine Geräte nie. Der Server kann '
-                  'deine Dateien nicht lesen.',
-            _Way.recover => 'Wenn kein verbundenes Gerät mehr da ist, aber der Wiederherstellungsschlüssel.',
+              'For the first device. The key is created here and never leaves your devices. The server cannot '
+                  'read your files.',
+            _Way.recover => 'For when no connected device is left, but you have the recovery key.',
           }, style: theme.textTheme.bodyMedium),
           const SizedBox(height: 16),
           ...switch (_way) {
@@ -174,39 +173,44 @@ class _SetupPageState extends State<SetupPage> {
                 FilledButton.tonalIcon(
                   onPressed: _busy ? null : _scan,
                   icon: const Icon(Icons.qr_code_scanner),
-                  label: const Text('QR-Code scannen'),
+                  label: const Text('Scan QR code'),
                 ),
                 const SizedBox(height: 16),
               ],
-              _field(_code, 'Kopplungscode', help: 'Beginnt mit antasync1:', secret: true),
+              _field(_code, 'Pairing code', help: 'Starts with antasync1:', secret: true),
             ],
             _Way.create => [
-              _field(_server, 'Adresse des Servers'),
+              _field(_server, 'Server address'),
               const SizedBox(height: 16),
               _field(
                 _token,
-                'Einrichtungstoken',
-                help: 'Steht auf dem Server in der Datei setup-token im Datenordner.',
+                'Setup token',
+                help: 'On the server, in the file setup-token in the data folder.',
                 secret: true,
               ),
             ],
             _Way.recover => [
-              _field(_server, 'Adresse des Servers'),
+              _field(_server, 'Server address'),
               const SizedBox(height: 16),
-              _field(_recoveryKey, 'Wiederherstellungsschlüssel', secret: true),
+              _field(_recoveryKey, 'Recovery key', secret: true),
               const SizedBox(height: 16),
-              _field(_invite, 'Einladung', help: 'Auf dem Server erzeugen: node antasync-server.cjs invite', secret: true),
+              _field(
+                _invite,
+                'Invite',
+                help: 'Create it on the server:  node antasync-server.cjs invite',
+                secret: true,
+              ),
             ],
           },
           const SizedBox(height: 16),
-          _field(_name, 'Name dieses Geräts'),
+          _field(_name, 'Name of this device'),
           const SizedBox(height: 8),
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.folder_outlined),
-            title: const Text('Ordner'),
+            title: const Text('Folder'),
             subtitle: Text(_folder),
-            trailing: TextButton(onPressed: _busy ? null : _chooseFolder, child: const Text('Ändern')),
+            trailing: TextButton(onPressed: _busy ? null : _chooseFolder, child: const Text('Change')),
           ),
           if (_error != null)
             Padding(
@@ -218,7 +222,7 @@ class _SetupPageState extends State<SetupPage> {
             onPressed: _busy ? null : _submit,
             child: _busy
                 ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                : Text(_way == _Way.create ? 'Tresor anlegen' : 'Verbinden'),
+                : Text(_way == _Way.create ? 'Create vault' : 'Connect'),
           ),
         ],
       ),
@@ -252,13 +256,13 @@ class _ScanPageState extends State<_ScanPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('QR-Code scannen')),
+    appBar: AppBar(title: const Text('Scan QR code')),
     body: MobileScanner(
       onDetect: _onDetect,
       errorBuilder: (context, error) => const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
-          child: Text('Die Kamera ist nicht verfügbar. Du kannst den Code auch als Text einfügen.'),
+          child: Text('The camera is not available. You can also paste the code as text.'),
         ),
       ),
     ),

@@ -1,74 +1,73 @@
 # AnTaSync
 
-Hält Dateien auf Linux-PCs und Android-Geräten in sync, Ende-zu-Ende-verschlüsselt über einen eigenen Server.
-Der Server kann weder Inhalte noch Dateinamen lesen.
+Keeps files in sync between Linux PCs and Android devices, end-to-end encrypted, through your own server.
+The server can read neither contents nor file names.
 
-> **Früher Stand (0.1).** Die Verschlüsselung nutzt bewährte Verfahren, aber niemand Unabhängiges hat sie
-> geprüft. Synchronisation ersetzt kein Backup.
+> **Early version (0.1).** The encryption uses established algorithms, but nobody independent has reviewed
+> it. Sync does not replace a backup.
 
-| Teil                      | Ordner                                               | Technik                |
-| ------------------------- | ---------------------------------------------------- | ---------------------- |
-| Server                    | [`server`](server)                                   | Node.js 26, SQLite, keine Abhängigkeiten |
-| App für Linux und Android | [`app`](app)                                         | Flutter                |
-| Sync-Kern und Kommandozeile | [`packages/antasync_core`](packages/antasync_core) | Dart                   |
+| Part                       | Folder                                               | Technology                               |
+| -------------------------- | ---------------------------------------------------- | ---------------------------------------- |
+| Server                     | [`server`](server)                                   | Node.js 26, SQLite, no runtime dependencies |
+| App for Linux and Android  | [`app`](app)                                         | Flutter                                  |
+| Sync engine and command line | [`packages/antasync_core`](packages/antasync_core) | Dart                                     |
 
-## Was es kann
+## What it does
 
-- Änderungen gehen in Sekunden auf die anderen Geräte, solange AnTaSync dort läuft. Auf Android gleicht es
-  im Hintergrund etwa alle 15 Minuten ab.
-- Wurde eine Datei auf zwei Geräten geändert, bleiben beide Versionen erhalten.
-- Ältere und gelöschte Versionen lassen sich 30 Tage lang zurückholen.
-- Große Dateien gehen in Blöcken zu 4 MiB. Nur geänderte Blöcke werden übertragen, und abgebrochene
-  Übertragungen gehen weiter, wo sie aufgehört haben.
-- Fehlen plötzlich viele Dateien, etwa weil ein Laufwerk nicht eingehängt ist, fragt AnTaSync, bevor es sie
-  anderswo löscht.
+- Changes reach your other devices within seconds while AnTaSync is running there. On Android it syncs about
+  every 15 minutes in the background.
+- If a file was changed on two devices, both versions are kept.
+- Older and deleted versions can be restored for 30 days.
+- Large files travel in chunks of 4 MiB. Only changed chunks are transferred, and interrupted transfers
+  continue where they stopped.
+- If many files are suddenly missing, for example because a drive is not mounted, AnTaSync asks before it
+  deletes them elsewhere.
 
-## Server aufsetzen
+## Setting up the server
 
-Der Server braucht einen Namen im Internet oder im eigenen Netz und ein TLS-Zertifikat.
+The server needs a name on the internet or in your own network, and a TLS certificate.
 
-**Mit Docker** (Caddy holt das Zertifikat automatisch):
+**With Docker** (Caddy gets the certificate automatically):
 
     cd deploy
     DOMAIN=sync.example.org docker compose up -d
     docker compose exec antasync antasync-server setup-token
 
-**Ohne Docker**, hinter einem eigenen Reverse Proxy oder mit eigenem Zertifikat:
+**Without Docker**, behind your own reverse proxy or with your own certificate:
 
     ANTASYNC_DATA=/var/lib/antasync node antasync-server.cjs
 
-`antasync-server.cjs` ist eine einzige ausführbare Datei mit allem, was der Server braucht, außer Node.js 26
-selbst. Sie liegt jedem Release bei. Selbst bauen: `cd server && npm ci && npm run build`, das Ergebnis ist
+`antasync-server.cjs` is a single executable file with everything the server needs except Node.js 26 itself.
+It comes with every release. To build it yourself, run `cd server && npm ci && npm run build`. The result is
 `server/dist/antasync-server.cjs`.
 
-Das Einrichtungstoken aus der Datei `setup-token` im Datenordner braucht nur das erste Gerät.
+Only the first device needs the setup token from the file `setup-token` in the data folder.
 
-| Variable                                   | Bedeutung                                        | Vorgabe     |
-| ------------------------------------------ | ------------------------------------------------ | ----------- |
-| `ANTASYNC_DATA`                            | Datenordner                                      | `./data`    |
-| `ANTASYNC_HOST`, `ANTASYNC_PORT`           | Adresse und Port                                 | `127.0.0.1`, `8484` |
-| `ANTASYNC_TLS_CERT`, `ANTASYNC_TLS_KEY`    | Zertifikat und Schlüssel, wenn kein Proxy davorsteht |         |
-| `ANTASYNC_RETENTION_DAYS`                  | So lange bleiben alte Versionen                  | `30`        |
-| `ANTASYNC_SETUP_TOKEN`                     | Eigenes Einrichtungstoken, mindestens 24 Zeichen | wird erzeugt |
+| Variable                                | Meaning                                       | Default             |
+| --------------------------------------- | --------------------------------------------- | ------------------- |
+| `ANTASYNC_DATA`                         | Data folder                                   | `./data`            |
+| `ANTASYNC_HOST`, `ANTASYNC_PORT`        | Address and port                              | `127.0.0.1`, `8484` |
+| `ANTASYNC_TLS_CERT`, `ANTASYNC_TLS_KEY` | Certificate and key, if there is no proxy     |                     |
+| `ANTASYNC_RETENTION_DAYS`               | How long old versions are kept                | `30`                |
+| `ANTASYNC_SETUP_TOKEN`                  | Your own setup token, at least 24 characters  | generated           |
 
-Für ein Backup den Server anhalten und den Datenordner kopieren.
+For a backup, stop the server and copy the data folder.
 
-## Geräte verbinden
+## Connecting devices
 
-1. **Erstes Gerät:** App öffnen, „Neu“ wählen, Adresse und Einrichtungstoken eingeben. Den angezeigten
-   Wiederherstellungsschlüssel sicher aufbewahren.
-2. **Jedes weitere Gerät:** auf einem verbundenen Gerät „Gerät koppeln“ öffnen und den QR-Code mit dem Handy
-   scannen. Auf dem PC den Code als Text einfügen.
-3. **Alle Geräte verloren:** auf dem Server `node antasync-server.cjs invite` ausführen und in der App „Retten“
-   wählen. Dafür braucht es den Wiederherstellungsschlüssel.
+1. **First device:** open the app, choose “New”, and enter the address and the setup token. Store the recovery
+   key it shows in a safe place.
+2. **Every other device:** open “Pair a device” on a connected device and scan the QR code with the phone. On a
+   PC, paste the code as text.
+3. **All devices lost:** run `node antasync-server.cjs invite` on the server and choose “Recover” in the app. You
+   need the recovery key for this.
 
 ### Linux
 
-`antasync-linux-x86_64.tar.gz` entpacken und `./install.sh` ausführen. Das richtet die App und das Kommando
-`antasync` für den eigenen Benutzer ein, ohne Root-Rechte. Das Fenster zu schließen beendet die
-Synchronisation nicht, das macht „Beenden“.
+Unpack `antasync-linux-x86_64.tar.gz` and run `./install.sh`. It sets up the app and the `antasync` command for
+your own user, without root. Closing the window does not stop syncing, “Quit” does.
 
-Ohne grafische Oberfläche:
+Without a graphical interface:
 
     antasync create --server https://sync.example.org --folder ~/AnTaSync
     systemctl --user enable --now antasync
@@ -76,30 +75,31 @@ Ohne grafische Oberfläche:
 
 ### Android
 
-Ab Android 11. Die App braucht „Zugriff auf alle Dateien“, weil sie einen beliebigen Ordner des gemeinsamen
-Speichers synchronisiert.
+Needs Android 11 or later. The app asks for “All files access”, because it syncs any folder of the shared
+storage you choose.
 
-## Bauen und testen
+## Building and testing
 
-Voraussetzungen: Node.js 26, Flutter 3.50, für Linux `clang cmake ninja-build libgtk-3-dev`, für Android das
+You need Node.js 26, Flutter 3.50, for Linux `clang cmake ninja-build libgtk-3-dev`, and for Android the
 Android SDK.
 
     cd server && npm ci && npm test && npm run typecheck && npm run build
-    cd packages/antasync_core && dart test        # startet den echten Server
+    cd packages/antasync_core && dart test        # starts the real server
     cd app && flutter test
     packaging/linux/build.sh                      # dist/antasync-linux-x86_64.tar.gz
     cd app && flutter build apk --release
-    app/tool/test_android.sh                      # auf einem laufenden Emulator
+    app/tool/test_android.sh                      # on a running emulator
 
-Ein Git-Tag wie `v0.1.0` baut auf GitHub ein Release mit Server, Linux-Paket und APK. Damit sich Android-Updates
-installieren lassen, müssen alle mit demselben Schlüssel signiert sein. Dafür im Repository die Secrets
-`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` und `ANDROID_KEY_PASSWORD` anlegen.
+A git tag such as `v0.1.0` builds a draft release on GitHub with the server, the Linux package and the APK.
+Android only installs an update if it is signed with the same key as before. For that, add the secrets
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` to the
+repository.
 
-## Grenzen
+## Limits
 
-- Leere Ordner, symbolische Links und Dateirechte werden nicht übertragen.
-- Ein Gerät synchronisiert einen Ordner.
-- Ein einmal gekoppeltes Gerät kennt den Schlüssel. Aussperren verhindert neuen Zugriff, macht den Schlüssel
-  aber nicht ungeschehen. Mehr dazu in [docs/SECURITY.md](docs/SECURITY.md).
+- Empty folders, symbolic links and file permissions are not synced.
+- A device syncs one folder.
+- A device that was paired once knows the key. Locking it out stops new access, but cannot take the key back.
+  See [docs/SECURITY.md](docs/SECURITY.md).
 
-Das Protokoll steht in [docs/PROTOCOL.md](docs/PROTOCOL.md).
+The protocol is described in [docs/PROTOCOL.md](docs/PROTOCOL.md).

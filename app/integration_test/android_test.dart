@@ -47,7 +47,7 @@ void main() {
       final phone = await Vault.join(
         phoneStore,
         code: (await pc.createPairingCode()).code,
-        deviceName: 'Handy',
+        deviceName: 'Phone',
         folder: shared.path,
       );
       File pcFile(String name) => File(p.join(pc.config.folder, name));
@@ -62,33 +62,33 @@ void main() {
         }
       }
 
-      pcFile('Ordner/Grüße 😀.txt')
+      pcFile('Folder/Grüße 😀.txt')
         ..parent.createSync(recursive: true)
-        ..writeAsStringSync('vom PC');
-      pcFile('groß.bin').writeAsBytesSync(List.filled(9 * 1024 * 1024, 7));
+        ..writeAsStringSync('from the PC');
+      pcFile('large.bin').writeAsBytesSync(List.filled(9 * 1024 * 1024, 7));
       await sync(pc);
       expect((await sync(phone)).issues, isEmpty);
-      expect(phoneFile('Ordner/Grüße 😀.txt').readAsStringSync(), 'vom PC');
-      expect(phoneFile('groß.bin').lengthSync(), 9 * 1024 * 1024);
+      expect(phoneFile('Folder/Grüße 😀.txt').readAsStringSync(), 'from the PC');
+      expect(phoneFile('large.bin').lengthSync(), 9 * 1024 * 1024);
 
-      phoneFile('handy.txt').writeAsStringSync('vom Handy');
+      phoneFile('phone.txt').writeAsStringSync('from the phone');
       expect((await sync(phone)).uploaded, 1);
       expect((await sync(phone)).uploaded, 0, reason: 'must come to rest on this file system');
 
       // The shared storage ignores case, so only one of these can exist there.
-      pcFile('Fall.txt').writeAsStringSync('1');
-      pcFile('fall.txt').writeAsStringSync('2');
+      pcFile('Case.txt').writeAsStringSync('1');
+      pcFile('case.txt').writeAsStringSync('2');
       await sync(pc);
       expect((await sync(phone)).issues.single.kind, IssueKind.caseCollision);
-      pcFile('fall.txt').deleteSync();
+      pcFile('case.txt').deleteSync();
       await sync(pc);
       expect((await sync(phone)).issues, isEmpty);
 
       await initBackgroundSync();
-      pcFile('hintergrund.txt').writeAsStringSync('x');
+      pcFile('background.txt').writeAsStringSync('x');
       await sync(pc);
       await scheduleImmediateSync(false);
-      await _eventually('background sync', () async => phoneFile('hintergrund.txt').existsSync());
+      await _eventually('background sync', () async => phoneFile('background.txt').existsSync());
       await cancelBackgroundSync();
     });
 
@@ -97,9 +97,9 @@ void main() {
     await tester.pumpWidget(AnTaSyncApp(controller: controller));
     await tester.runAsync(() => _eventually('sync in the app', () async => controller.status.phase == SyncPhase.idle));
     await tester.pump();
-    expect(find.text('Alles ist aktuell'), findsOneWidget);
+    expect(find.text('Everything is up to date'), findsOneWidget);
     await tester.runAsync(() => controller.leave());
     await tester.pump();
-    expect(find.text('AnTaSync einrichten'), findsOneWidget);
+    expect(find.text('Set up AnTaSync'), findsOneWidget);
   }, timeout: const Timeout(Duration(minutes: 8)));
 }

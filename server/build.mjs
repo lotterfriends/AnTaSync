@@ -1,4 +1,4 @@
-// Bündelt den Server in eine einzige ausführbare Datei, die nur Node.js 26 braucht:
+// Bundles the server into a single executable file that needs nothing but Node.js 26:
 //
 //   dist/antasync-server.cjs  →  node dist/antasync-server.cjs
 import { chmod } from 'node:fs/promises';

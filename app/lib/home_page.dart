@@ -20,11 +20,11 @@ class HomePage extends StatelessWidget {
   Future<void> _leave(BuildContext context) async {
     final yes = await confirm(
       context,
-      title: 'Gerät abmelden?',
+      title: 'Sign this device out?',
       text:
-          'AnTaSync vergisst den Schlüssel auf diesem Gerät. Die Dateien im Ordner bleiben. Ist das dein letztes '
-          'Gerät, kommst du nur mit dem Wiederherstellungsschlüssel wieder an den Tresor.',
-      action: 'Abmelden',
+          'AnTaSync forgets the key on this device. The files in the folder stay. If this is your last device, '
+          'only the recovery key can get you back into the vault.',
+      action: 'Sign out',
     );
     if (!yes || !context.mounted) return;
     try {
@@ -33,11 +33,11 @@ class HomePage extends StatelessWidget {
       if (!context.mounted) return;
       final force = await confirm(
         context,
-        title: 'Trotzdem abmelden?',
+        title: 'Sign out anyway?',
         text:
-            '${describeError(e)} Das Gerät bleibt dann in der Geräteliste stehen, bis du es auf einem anderen Gerät '
-            'entfernst.',
-        action: 'Trotzdem abmelden',
+            '${describeError(e)} The device then stays in the list of devices until you remove it on another '
+            'device.',
+        action: 'Sign out anyway',
       );
       if (force) await controller.leave(force: true);
     }
@@ -56,46 +56,46 @@ class HomePage extends StatelessWidget {
           const SizedBox(height: 8),
           ListTile(
             leading: const Icon(Icons.folder_outlined),
-            title: const Text('Ordner'),
+            title: const Text('Folder'),
             subtitle: Text(vault.config.folder),
           ),
           ListTile(
             leading: const Icon(Icons.qr_code),
-            title: const Text('Gerät koppeln'),
-            subtitle: const Text('Ein weiteres Handy oder einen PC verbinden'),
+            title: const Text('Pair a device'),
+            subtitle: const Text('Connect another phone or PC'),
             onTap: () => _open(context, PairingPage(vault: vault)),
           ),
           ListTile(
             leading: const Icon(Icons.devices),
-            title: const Text('Geräte'),
-            subtitle: const Text('Ansehen und aussperren'),
+            title: const Text('Devices'),
+            subtitle: const Text('View and lock out'),
             onTap: () => _open(context, DevicesPage(vault: vault)),
           ),
           ListTile(
             leading: const Icon(Icons.history),
-            title: const Text('Versionen'),
-            subtitle: const Text('Ältere und gelöschte Dateien zurückholen'),
+            title: const Text('Versions'),
+            subtitle: const Text('Bring back older and deleted files'),
             onTap: () => _open(context, FilesPage(controller: controller)),
           ),
           const Divider(),
           if (Platform.isAndroid)
             SwitchListTile(
               secondary: const Icon(Icons.wifi),
-              title: const Text('Im Hintergrund nur über WLAN'),
+              title: const Text('Only use Wi-Fi in the background'),
               value: controller.wifiOnly,
               onChanged: (value) => controller.wifiOnly = value,
             )
           else
             SwitchListTile(
               secondary: const Icon(Icons.power_settings_new),
-              title: const Text('Mit der Sitzung starten'),
-              subtitle: const Text('Im Hintergrund, ohne Fenster'),
+              title: const Text('Start when you log in'),
+              subtitle: const Text('In the background, without a window'),
               value: controller.autostart,
               onChanged: (value) => controller.autostart = value,
             ),
           ListTile(
             leading: const Icon(Icons.key),
-            title: const Text('Wiederherstellungsschlüssel'),
+            title: const Text('Recovery key'),
             onTap: () async {
               final key = await vault.keys.recoveryKey();
               if (context.mounted) _open(context, RecoveryPage(recoveryKey: key));
@@ -103,14 +103,14 @@ class HomePage extends StatelessWidget {
           ),
           ListTile(
             leading: const Icon(Icons.logout),
-            title: const Text('Gerät abmelden'),
+            title: const Text('Sign this device out'),
             onTap: () => _leave(context),
           ),
           if (!Platform.isAndroid)
             ListTile(
               leading: const Icon(Icons.close),
-              title: const Text('Beenden'),
-              subtitle: const Text('Das Fenster zu schließen beendet die Synchronisation nicht.'),
+              title: const Text('Quit'),
+              subtitle: const Text('Closing the window does not stop syncing.'),
               onTap: controller.quit,
             ),
         ],
@@ -132,20 +132,20 @@ class _StatusCard extends StatelessWidget {
     final attention = status.phase == SyncPhase.needsAttention;
     final progress = status.progress;
     final (icon, title) = switch (status.phase) {
-      SyncPhase.starting || SyncPhase.syncing => (Icons.sync, 'Synchronisiere …'),
-      SyncPhase.idle when status.issues.isEmpty => (Icons.check_circle, 'Alles ist aktuell'),
-      SyncPhase.idle => (Icons.warning_amber, 'Aktuell, bis auf ${status.issues.length} Dateien'),
-      SyncPhase.offline => (Icons.cloud_off, 'Server nicht erreichbar'),
-      SyncPhase.busy => (Icons.hourglass_empty, 'Eine andere Synchronisation läuft'),
+      SyncPhase.starting || SyncPhase.syncing => (Icons.sync, 'Syncing …'),
+      SyncPhase.idle when status.issues.isEmpty => (Icons.check_circle, 'Everything is up to date'),
+      SyncPhase.idle => (Icons.warning_amber, 'Up to date except for ${status.issues.length} files'),
+      SyncPhase.offline => (Icons.cloud_off, 'Server unreachable'),
+      SyncPhase.busy => (Icons.hourglass_empty, 'Another sync is running'),
       SyncPhase.needsAttention => (Icons.error_outline, _problemTitle(status)),
     };
     final detail = attention
         ? _problemText(status)
         : progress != null
-        ? '${progress.done} von ${progress.total}: ${progress.path}'
+        ? '${progress.done} of ${progress.total}: ${progress.path}'
         : status.lastSync == null
-        ? 'Noch nie synchronisiert'
-        : 'Zuletzt ${formatTime(status.lastSync!)}';
+        ? 'Never synced'
+        : 'Last synced ${formatTime(status.lastSync!)}';
     return Card(
       color: attention ? colors.errorContainer : colors.secondaryContainer,
       child: Padding(
@@ -172,54 +172,54 @@ class _StatusCard extends StatelessWidget {
 
   List<Widget> _actions(BuildContext context, SyncStatus status) => switch (status.problem) {
     SyncProblem.massDeletion => [
-      FilledButton(onPressed: controller.compareAgain, child: const Text('Dateien zurückholen')),
+      FilledButton(onPressed: controller.compareAgain, child: const Text('Bring files back')),
       OutlinedButton(
         onPressed: () async {
           final yes = await confirm(
             context,
-            title: 'Überall löschen?',
+            title: 'Delete everywhere?',
             text:
-                'Die fehlenden Dateien verschwinden auch von allen anderen Geräten. Der Server hebt sie noch eine '
-                'Weile auf, sodass du sie unter „Versionen“ zurückholen kannst.',
-            action: 'Überall löschen',
+                'The missing files will also disappear from all other devices. The server keeps them for a while, so you '
+                'can bring them back under “Versions”.',
+            action: 'Delete everywhere',
           );
           if (yes) controller.syncNow(allowMassDeletion: true);
         },
-        child: const Text('Überall löschen'),
+        child: const Text('Delete everywhere'),
       ),
     ],
     SyncProblem.serverRollback => [
-      FilledButton(onPressed: controller.compareAgain, child: const Text('Neu vergleichen')),
+      FilledButton(onPressed: controller.compareAgain, child: const Text('Compare again')),
     ],
     SyncProblem.signedOut => [
-      FilledButton(onPressed: () => controller.leave(force: true), child: const Text('Neu einrichten')),
+      FilledButton(onPressed: () => controller.leave(force: true), child: const Text('Set up again')),
     ],
     _ => [
       FilledButton.tonal(
         onPressed: status.phase == SyncPhase.syncing ? null : controller.syncNow,
-        child: const Text('Jetzt synchronisieren'),
+        child: const Text('Sync now'),
       ),
     ],
   };
 
   String _problemTitle(SyncStatus status) => switch (status.problem) {
-    SyncProblem.signedOut => 'Kein Zugriff mehr',
-    SyncProblem.folderMissing => 'Ordner fehlt',
-    SyncProblem.massDeletion => 'Viele Dateien fehlen',
-    SyncProblem.serverRollback => 'Server auf älterem Stand',
-    SyncProblem.serverError => 'Fehler auf dem Server',
-    _ => 'Unerwarteter Fehler',
+    SyncProblem.signedOut => 'No longer connected',
+    SyncProblem.folderMissing => 'Folder is missing',
+    SyncProblem.massDeletion => 'Many files are missing',
+    SyncProblem.serverRollback => 'Server is behind',
+    SyncProblem.serverError => 'Server error',
+    _ => 'Unexpected error',
   };
 
   String _problemText(SyncStatus status) => switch (status.problem) {
-    SyncProblem.signedOut => 'Dieses Gerät wurde aus dem Tresor entfernt. Die Dateien im Ordner sind noch da.',
-    SyncProblem.folderMissing => 'Der synchronisierte Ordner ist nicht da. Ist das Laufwerk eingehängt?',
+    SyncProblem.signedOut => 'This device was removed from the vault. The files in the folder are still there.',
+    SyncProblem.folderMissing => 'The synced folder is not there. Is the drive mounted?',
     SyncProblem.massDeletion =>
-      'Im Ordner fehlen auf einmal ${status.detail.split('/').first} von ${status.detail.split('/').last} Dateien. '
-          'Sicherheitshalber wurde auf den anderen Geräten nichts gelöscht.',
+      '${status.detail.split('/').first} of ${status.detail.split('/').last} files are suddenly gone from the folder. '
+          'To be safe, nothing was deleted on the other devices.',
     SyncProblem.serverRollback =>
-      'Der Server kennt weniger als beim letzten Mal, etwa nach einem eingespielten Backup. Beim neuen Vergleich '
-          'geht keine Datei verloren.',
+      'The server knows less than last time, for example after a restored backup. Comparing again '
+          'does not lose any files.',
     _ => status.detail,
   };
 }
@@ -234,11 +234,11 @@ class _IssuesCard extends StatelessWidget {
     child: ExpansionTile(
       shape: const Border(),
       leading: const Icon(Icons.warning_amber),
-      title: Text('${issues.length} nicht synchronisiert'),
+      title: Text('${issues.length} not synced'),
       children: [
         for (final issue in issues.take(100))
           ListTile(
-            title: Text(issue.path.isEmpty ? 'Der ganze Ordner' : issue.path),
+            title: Text(issue.path.isEmpty ? 'The whole folder' : issue.path),
             subtitle: Text(describeIssue(issue)),
           ),
       ],

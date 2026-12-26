@@ -407,7 +407,7 @@ class SyncEngine {
     final stem = p.posix.withoutExtension(path);
     final extension = p.posix.extension(path);
     for (var i = 1; ; i++) {
-      final candidate = '$stem (Konflikt $device $now${i == 1 ? '' : ' $i'})$extension';
+      final candidate = '$stem (conflict $device $now${i == 1 ? '' : ' $i'})$extension';
       if (FileSystemEntity.typeSync(_folder.absolute(candidate), followLinks: false) == FileSystemEntityType.notFound) {
         return candidate;
       }

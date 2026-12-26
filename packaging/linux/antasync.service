@@ -1,5 +1,5 @@
 [Unit]
-Description=AnTaSync ohne Oberfläche
+Description=AnTaSync without a user interface
 
 [Service]
 ExecStart=%h/.local/bin/antasync run

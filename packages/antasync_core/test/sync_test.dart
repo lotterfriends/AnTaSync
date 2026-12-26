@@ -20,28 +20,28 @@ void main() {
 
   Future<(TestDevice, TestDevice)> pair() async {
     final a = await TestDevice.first(server, 'PC');
-    return (a, await a.pair('Handy'));
+    return (a, await a.pair('Phone'));
   }
 
   test('new, changed and deleted files travel both ways', () async {
     final (a, b) = await pair();
-    a.write('brief.txt', 'eins');
-    a.write('Ordner/tief/ü 😀.txt', 'zwei');
-    a.write('leer', '');
+    a.write('letter.txt', 'one');
+    a.write('Folder/deep/ü 😀.txt', 'two');
+    a.write('empty', '');
     expect((await a.sync()).uploaded, 3);
     expect((await b.sync()).downloaded, 3);
     expect(b.contents, a.contents);
     expect(
-      b.file('brief.txt').lastModifiedSync().millisecondsSinceEpoch,
-      a.file('brief.txt').lastModifiedSync().millisecondsSinceEpoch,
+      b.file('letter.txt').lastModifiedSync().millisecondsSinceEpoch,
+      a.file('letter.txt').lastModifiedSync().millisecondsSinceEpoch,
     );
 
-    b.write('brief.txt', 'geändert');
-    b.delete('Ordner/tief/ü 😀.txt');
+    b.write('letter.txt', 'changed ä');
+    b.delete('Folder/deep/ü 😀.txt');
     await b.sync();
     await a.sync();
-    expect(a.contents, {'brief.txt': 'geändert', 'leer': ''});
-    expect(Directory(p.join(a.vault.config.folder, 'Ordner')).existsSync(), isFalse);
+    expect(a.contents, {'letter.txt': 'changed ä', 'empty': ''});
+    expect(Directory(p.join(a.vault.config.folder, 'Folder')).existsSync(), isFalse);
 
     final idle = await a.sync();
     expect([idle.uploaded, idle.downloaded, idle.deleted], [0, 0, 0]);
@@ -49,24 +49,24 @@ void main() {
 
   test('changes on both sides keep both versions', () async {
     final (a, b) = await pair();
-    a.write('a.txt', 'alt');
+    a.write('a.txt', 'old');
     await a.sync();
     await b.sync();
-    a.write('a.txt', 'vom PC');
-    b.write('a.txt', 'vom Handy');
+    a.write('a.txt', 'from the PC');
+    b.write('a.txt', 'from the phone');
     await a.sync();
     final report = await b.sync();
     expect(report.conflicts, hasLength(1));
-    expect(report.conflicts.single, startsWith('a (Konflikt Handy '));
+    expect(report.conflicts.single, startsWith('a (conflict Phone '));
     await a.sync();
-    expect(a.contents, {'a.txt': 'vom PC', report.conflicts.single: 'vom Handy'});
+    expect(a.contents, {'a.txt': 'from the PC', report.conflicts.single: 'from the phone'});
     expect(b.contents, a.contents);
   });
 
   test('the same content on both sides is no conflict', () async {
     final (a, b) = await pair();
-    a.write('a.txt', 'gleich');
-    b.write('a.txt', 'gleich');
+    a.write('a.txt', 'same');
+    b.write('a.txt', 'same');
     await a.sync();
     final report = await b.sync();
     expect([report.conflicts.length, report.uploaded, report.downloaded], [0, 0, 0]);
@@ -74,19 +74,19 @@ void main() {
 
   test('a change beats a deletion', () async {
     final (a, b) = await pair();
-    a.write('x', 'alt');
-    a.write('y', 'alt');
-    a.write('z', 'bleibt');
+    a.write('x', 'old');
+    a.write('y', 'old');
+    a.write('z', 'stays');
     await a.sync();
     await b.sync();
     a.delete('x');
-    b.write('x', 'neu');
-    a.write('y', 'neu');
+    b.write('x', 'new');
+    a.write('y', 'new');
     b.delete('y');
     await a.sync();
     await b.sync();
     await a.sync();
-    expect(a.contents, {'x': 'neu', 'y': 'neu', 'z': 'bleibt'});
+    expect(a.contents, {'x': 'new', 'y': 'new', 'z': 'stays'});
     expect(b.contents, a.contents);
   });
 
@@ -107,10 +107,10 @@ void main() {
   test('large files go in chunks, and only changed chunks are transferred', () async {
     final (a, b) = await pair();
     final data = Uint8List.fromList(List.generate(chunkSize * 3 + 17, (_) => Random().nextInt(256)));
-    a.file('groß.bin').writeAsBytesSync(data);
+    a.file('large.bin').writeAsBytesSync(data);
     await a.sync();
     await b.sync();
-    expect(b.file('groß.bin').readAsBytesSync(), data);
+    expect(b.file('large.bin').readAsBytesSync(), data);
 
     int stored() =>
         Directory(p.join(server.dataDir.path, 'chunks', a.vault.keys.vaultId))
@@ -119,11 +119,11 @@ void main() {
             .length;
     final before = stored();
     data[chunkSize + 5] ^= 1;
-    a.file('groß.bin').writeAsBytesSync(data);
+    a.file('large.bin').writeAsBytesSync(data);
     await a.sync();
     expect(stored(), before + 1);
     await b.sync();
-    expect(b.file('groß.bin').readAsBytesSync(), data);
+    expect(b.file('large.bin').readAsBytesSync(), data);
   });
 
   test('an interrupted download continues where it stopped, unless the part is damaged', () async {
@@ -169,31 +169,31 @@ void main() {
 
   test('a renamed folder is moved, not downloaded again', () async {
     final (a, b) = await pair();
-    a.write('alt/foto.jpg', 'inhalt');
+    a.write('old/photo.jpg', 'content');
     a.write('z', 'z');
     await a.sync();
     await b.sync();
-    Directory(p.join(a.vault.config.folder, 'alt')).renameSync(p.join(a.vault.config.folder, 'neu'));
+    Directory(p.join(a.vault.config.folder, 'old')).renameSync(p.join(a.vault.config.folder, 'new'));
     await a.sync();
     // Without its chunks the server could not deliver the file.
     Directory(p.join(server.dataDir.path, 'chunks', a.vault.keys.vaultId)).deleteSync(recursive: true);
     await b.sync();
-    expect(b.contents, {'neu/foto.jpg': 'inhalt', 'z': 'z'});
+    expect(b.contents, {'new/photo.jpg': 'content', 'z': 'z'});
   });
 
   test('a file can take the place of a folder and the other way round', () async {
     final (a, b) = await pair();
-    a.write('x', 'Datei');
-    a.write('y/innen', 'Datei');
+    a.write('x', 'file');
+    a.write('y/inside', 'file');
     await a.sync();
     await b.sync();
     a.delete('x');
-    a.write('x/innen', 'neu 1');
+    a.write('x/inside', 'new 1');
     Directory(p.join(a.vault.config.folder, 'y')).deleteSync(recursive: true);
-    a.write('y', 'neu 2');
+    a.write('y', 'new 2');
     await a.sync();
     await b.sync();
-    expect(b.contents, {'x/innen': 'neu 1', 'y': 'neu 2'});
+    expect(b.contents, {'x/inside': 'new 1', 'y': 'new 2'});
   });
 
   test('an emptied or missing folder does not delete anything elsewhere', () async {
@@ -204,7 +204,7 @@ void main() {
     await a.sync();
     await b.sync();
     final folder = Directory(a.vault.config.folder);
-    folder.renameSync('${folder.path}-weg');
+    folder.renameSync('${folder.path}-gone');
     await expectLater(a.sync(), throwsA(isA<FolderMissingException>()));
     folder.createSync();
     await expectLater(a.sync(), throwsA(isA<MassDeletionException>()));
@@ -229,20 +229,20 @@ void main() {
 
   test('older versions and deleted files can be restored', () async {
     final (a, b) = await pair();
-    a.write('a', 'eins');
+    a.write('a', 'one');
     a.write('b', 'b');
     await a.sync();
-    a.write('a', 'zwei!');
+    a.write('a', 'two!');
     await a.sync();
     a.delete('a');
     await a.sync();
     final versions = await a.vault.history('a');
     expect(versions.map((v) => (v.rev, v.manifest.deleted)), [(3, true), (2, false), (1, false)]);
     await a.vault.restore(versions.last);
-    expect(a.contents, {'a': 'eins', 'b': 'b'});
+    expect(a.contents, {'a': 'one', 'b': 'b'});
     await a.sync();
     await b.sync();
-    expect(b.contents, {'a': 'eins', 'b': 'b'});
+    expect(b.contents, {'a': 'one', 'b': 'b'});
   });
 
   test('forgetting the state loses nothing', () async {
@@ -253,20 +253,20 @@ void main() {
     await b.sync();
     b.vault.resetState();
     b.delete('a');
-    b.write('c', 'neu');
+    b.write('c', 'new');
     await b.sync();
     await a.sync();
-    expect(a.contents, {'a': '1', 'b': '1', 'c': 'neu'});
+    expect(a.contents, {'a': '1', 'b': '1', 'c': 'new'});
     expect(b.contents, a.contents);
   });
 
   test('the server sees neither names nor content', () async {
-    final a = await TestDevice.first(server, 'Geheimgerät');
-    a.write('Geheimordner/Geheimname.txt', 'Geheiminhalt');
+    final a = await TestDevice.first(server, 'SecretDevice');
+    a.write('SecretFolder/SecretName.txt', 'SecretContent');
     await a.sync();
     for (final file in server.dataDir.listSync(recursive: true).whereType<File>()) {
       final raw = String.fromCharCodes(file.readAsBytesSync());
-      expect(raw.contains('Geheim'), isFalse, reason: file.path);
+      expect(raw.contains('Secret'), isFalse, reason: file.path);
       expect(raw.contains(encodeBase64Url(a.vault.keys.masterKey)), isFalse, reason: file.path);
       expect(raw.contains(a.vault.config.token), isFalse, reason: file.path);
     }
@@ -301,7 +301,7 @@ void main() {
   test('a removed device is locked out', () async {
     final (a, b) = await pair();
     final other = (await a.vault.devices()).singleWhere((d) => !d.isThis);
-    expect(other.name, 'Handy');
+    expect(other.name, 'Phone');
     await a.vault.removeDevice(other.id);
     await expectLater(b.sync(), throwsA(isA<AuthException>()));
   });
@@ -358,9 +358,9 @@ void main() {
       masterKey: await decodeRecoveryKey(await a.vault.keys.recoveryKey()),
       invite: (result.stdout as String).trim().split('\n').last,
     );
-    final home = Directory(p.join(a.home.path, 'neu'))..createSync();
+    final home = Directory(p.join(a.home.path, 'new'))..createSync();
     final store = ConfigStore(p.join(home.path, 'config'));
-    final vault = await Vault.join(store, code: code, deviceName: 'Neu', folder: p.join(home.path, 'files'));
+    final vault = await Vault.join(store, code: code, deviceName: 'New', folder: p.join(home.path, 'files'));
     addTearDown(vault.close);
     final engine = vault.engine();
     await engine.sync();
