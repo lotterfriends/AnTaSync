@@ -1,7 +1,7 @@
 import type { Database } from './database.ts';
 
 /** Raise it with every change of the tables, and add the step from the version before to `createSchema`. */
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const DIALECTS = {
   sqlite: { id: 'TEXT', hash: 'BLOB', int: 'INTEGER', text: 'TEXT', words: 'TEXT', table: 'STRICT', keyed: 'STRICT, WITHOUT ROWID' },
@@ -39,6 +39,10 @@ export async function createSchema(db: Database): Promise<void> {
     for (const [column, type] of Object.entries(columns)) {
       if (!(await hasColumn(db, 'vaults', column))) await db.run(`ALTER TABLE vaults ADD COLUMN ${column} ${type}`);
     }
+  }
+  // Version 4: when the user confirmed the email address by signing in with it.
+  if (before < 4 && !(await hasColumn(db, 'vaults', 'email_confirmed'))) {
+    await db.run(`ALTER TABLE vaults ADD COLUMN email_confirmed ${int}`);
   }
   await db.run(`CREATE TABLE IF NOT EXISTS devices (
     id ${id} PRIMARY KEY, vault_id ${id} NOT NULL, token_hash ${hash} NOT NULL UNIQUE, enc_name ${text} NOT NULL,
@@ -85,6 +89,10 @@ export async function createSchema(db: Database): Promise<void> {
   await db.run(`CREATE TABLE IF NOT EXISTS passkeys (
     id ${id} PRIMARY KEY, credential_id ${text} NOT NULL, public_key ${text} NOT NULL, origin ${text} NOT NULL,
     mac ${id} NOT NULL, name ${words}, created_at ${int} NOT NULL, last_used ${int}
+  ) ${table}`);
+  // Codes that were sent by email. `id` is the hash of the request, which only the browser that asked knows.
+  await db.run(`CREATE TABLE IF NOT EXISTS email_codes (
+    id ${id} PRIMARY KEY, email_hash ${id} NOT NULL, code_hash ${id} NOT NULL, tries ${int} NOT NULL, sent_at ${int} NOT NULL
   ) ${table}`);
   if (!stored) await db.run("INSERT INTO info (name, value) VALUES ('schema', ?)", String(SCHEMA_VERSION));
   else if (before < SCHEMA_VERSION) {

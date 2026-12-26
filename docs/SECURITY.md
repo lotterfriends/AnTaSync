@@ -6,7 +6,7 @@ The server, whoever runs it, and anyone who gets hold of its disk or backups sho
 files nor to change them unnoticed.
 
 - The master key (256 bits, random) is created on the first device. It only goes to other devices, through a
-  pairing code, and never to the server. There is no password that could be guessed.
+  pairing code, and never to the server. The one place where a user can also enter it is described under “The page for users”. There is no password that could be guessed.
 - Contents, file names, folders, times and device names are encrypted with AES-256-GCM.
 - Encrypted metadata is bound to its file and revision, chunks are bound to their content. Clients reject
   swapped, altered or outdated versions.
@@ -27,6 +27,19 @@ files nor to change them unnoticed.
 - Lock a vault. The operator can do this on the admin page, which is protected by a password, and
   optionally by one-time codes and passkeys. Whoever gets in can also delete vaults, but not read files.
 - Show an old state to a **newly** paired device. Devices that know a newer state notice it.
+
+## The page for users
+
+An operator can turn on a page where users sign in with their email address, and open their files with the recovery key.
+
+- The browser decrypts the files. The page does not send the key anywhere and does not store it.
+- **The page comes from the server.** Someone who controls the server can deliver another page that steals the key when it is
+  entered. For everyone who does that, the promise that the server cannot read the files is weaker than in the apps. Who does
+  not enter the key there is not affected.
+- Whoever can read the email of a user can sign in, see storage and devices, remove devices, and delete the vault. Reading
+  files also takes the recovery key.
+- Codes have 8 digits, and work once, for 15 minutes, for 5 tries, and only in the browser that asked for them. The page only shows pictures and plain text itself.
+  Everything else is offered as a download, because it could run scripts on the page.
 
 ## Deleting your data
 

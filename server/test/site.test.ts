@@ -17,7 +17,7 @@ let withSite: string;
 let withoutSite: string;
 
 async function start(site?: Site): Promise<string> {
-  const server = createServer(createApp(noStore, 'setup-token-for-the-tests', site).handler);
+  const server = createServer(createApp(noStore, 'setup-token-for-the-tests', { site }).handler);
   servers.push(server);
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
