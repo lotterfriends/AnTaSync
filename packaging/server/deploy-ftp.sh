@@ -68,6 +68,10 @@ sleep "${RESTART_DELAY:-15}"
 for _ in $(seq 1 20); do
   if curl --fail --silent --max-time 30 "${APP_URL%/}/v1/health" | grep -q '"antasync"'; then
     echo "The server answers."
+    # Then its data may be public as well, and a page of the web host can hide the homepage.
+    if curl --fail --silent --max-time 30 --output /dev/null "${APP_URL%/}/$file"; then
+      echo "${GITHUB_ACTIONS:+::warning::}The web server delivers the folder of the app: ${APP_URL%/}/$file can be downloaded. Choose an empty folder as document root, see the README."
+    fi
     exit 0
   fi
   sleep 3
