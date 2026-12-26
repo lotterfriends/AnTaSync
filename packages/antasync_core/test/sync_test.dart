@@ -847,6 +847,10 @@ void main() {
     expect(a.vault.keys.vaultId, startsWith(status.detail));
     expect(status.detail, hasLength(8));
 
+    final other = await TestDevice.first(managed, 'B');
+    await other.vault.leave();
+    expect(other.store.load(), isNull, reason: 'signing out does not need the approval');
+
     final http = HttpClient();
     addTearDown(() => http.close(force: true));
     final signIn = await http.postUrl(managed.url.resolve('/v1/admin/session'));

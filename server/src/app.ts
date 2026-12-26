@@ -121,8 +121,8 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
 
     // Everything below needs a registered device, and is limited to that device's vault.
     const device = await signIn(req);
-    // Leaving is always possible.
-    if (route !== 'DELETE /v1/vault') checkApproved(device);
+    // Leaving is always possible, alone or with the whole vault.
+    if (route !== 'DELETE /v1/vault' && route !== `DELETE /v1/devices/${device.deviceId}`) checkApproved(device);
     return handleDevice(req, res, url, parts, route, device);
   }
 

@@ -40,6 +40,8 @@ export type VaultChanges = Partial<Pick<VaultInfo, 'approved' | 'name' | 'email'
 
 export interface StoredPasskey extends Passkey {
   id: string;
+  /** Shows that it was added under the current password. See `createAdmin`. */
+  mac: string;
   name: string;
   createdAt: number;
   lastUsed: number | null;
@@ -447,6 +449,7 @@ export class Store {
       credentialId: String(row['credential_id']),
       publicKey: Buffer.from(String(row['public_key']), 'base64url'),
       origin: String(row['origin']),
+      mac: String(row['mac']),
       name: String(row['name'] ?? ''),
       createdAt: Number(row['created_at']),
       lastUsed: row['last_used'] === null ? null : Number(row['last_used']),
@@ -454,16 +457,17 @@ export class Store {
   }
 
   /** Returns false if the passkey is there already. */
-  addPasskey({ credentialId, publicKey, origin }: Passkey, name: string): Promise<boolean> {
+  addPasskey({ credentialId, publicKey, origin }: Passkey, name: string, mac: string): Promise<boolean> {
     const id = digest(credentialId).toString('hex');
     return this.#db.transaction(async (tx) => {
       if ((await tx.all('SELECT 1 FROM passkeys WHERE id = ?', id)).length > 0) return false;
       await tx.run(
-        'INSERT INTO passkeys (id, credential_id, public_key, origin, name, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+        'INSERT INTO passkeys (id, credential_id, public_key, origin, mac, name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
         id,
         credentialId,
         publicKey.toString('base64url'),
         origin,
+        mac,
         name,
         Date.now(),
       );
