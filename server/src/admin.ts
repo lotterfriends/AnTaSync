@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { EMAIL, MAX_EMAIL, normalizeEmail } from './email.ts';
 import { bad, bearer, checkSameOrigin, HttpError, readJson, sameSecret, sendJson, SessionCookie, VAULT_ID } from './http.ts';
 import { cleanCode, newCode } from './invitation.ts';
-import { Mail, MailOffError, type MailServer } from './mail.ts';
+import { Mail, MailOffError, MailPasswordError, type MailServer } from './mail.ts';
 import { matchOtp, newOtpSecret, OTP_SECRET } from './otp.ts';
 import { isNewPasskey, isSignedBy, readClientData, type Passkey } from './passkey.ts';
 import { adminKey, seal, unseal } from './seal.ts';
@@ -241,6 +241,7 @@ export function createAdmin(
       await work();
     } catch (error) {
       if (error instanceof MailOffError) throw new HttpError(409, 'mail-off');
+      if (error instanceof MailPasswordError) throw bad('password');
       throw new HttpError(502, 'mail-failed', { detail: (error as Error).message });
     }
   }

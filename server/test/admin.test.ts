@@ -326,9 +326,18 @@ test('the mail server is set up on the page', async () => {
   assert.equal((await admin('PUT', '/mail', { ...mailServer(), from: 'mail@example.org' })).status, 204);
   assert.deepEqual(sink.login, ['mail@example.org', 'a#b/ü']);
   const other = await startMailSink();
-  await admin('PUT', '/mail', { ...mailServer(), port: other.port });
+  const moved = await admin('PUT', '/mail', { ...mailServer(), port: other.port });
+  assert.deepEqual([moved.status, await moved.json()], [400, { error: 'bad-request', detail: 'password' }]);
+  assert.deepEqual(other.login, []);
+  // Settings that do not fit together: the page says what to change.
+  const problem = async (changes: object): Promise<string> => {
+    const res = await admin('PUT', '/mail', { ...mailServer(), password: 'x', ...changes });
+    assert.equal(res.status, 502);
+    return ((await res.json()) as { detail: string }).detail;
+  };
+  assert.match(await problem({ security: 'tls' }), /does not work with TLS\. Choose STARTTLS/);
   other.stop();
-  assert.ok(!other.login.includes('a#b/ü'));
+  assert.match(await problem({ port: other.port }), /accepts no connections on port/);
 
   await admin('PUT', '/mail', { ...mailServer(), password: 'a#b/ü' });
   assert.equal((await admin('POST', '/mail/test', { email: 'a@example.org' })).status, 204);

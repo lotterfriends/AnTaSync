@@ -150,8 +150,10 @@
         </label>
         <label>Port <input type="number" name="port" min="1" max="65535" required></label>
       </div>
+      <p class="hint">If your provider names SSL/TLS or port 465, choose TLS. Ports 587 and 25 need STARTTLS.</p>
       <label>User <input type="text" name="user" maxlength="500" placeholder="mail@example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
       <label>Password <input type="password" name="password" maxlength="1000" autocomplete="new-password"></label>
+      <p id="password-again" class="hint" hidden>Enter the password again. The saved one is only used with the same server, port and user.</p>
       <label>Sender <input type="text" name="from" maxlength="500" placeholder="AnTaSync &lt;mail@example.org&gt;" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
       <p class="error" role="alert"></p>
       <p class="sent" role="status"></p>
@@ -162,6 +164,7 @@
         <label>Send a test to <input type="email" name="email" maxlength="254" autocomplete="email" required></label>
         <button>Send test</button>
       </div>
+      <p id="unsaved" class="hint" hidden>The test uses the saved settings, without your changes above.</p>
       <p class="error" role="alert"></p>
       <p class="sent" role="status"></p>
     </form>

@@ -35,6 +35,7 @@ const MESSAGES = {
 const WRONG_FIELDS = {
   email: 'This is not an email address.',
   host: 'The name of the mail server is not valid. It has no https:// or smtp:// in front.',
+  password: 'Enter the password of the mailbox.',
   from: 'The sender has to be an email address, or a name with the address in < >.',
 };
 
@@ -47,7 +48,7 @@ async function request(method, path, body, headers = {}) {
   }
   if (!res.ok) {
     const { error, detail } = await res.json().catch(() => ({}));
-    if (error === 'mail-failed') throw new Failure(`The mail server did not accept it: ${detail}`);
+    if (error === 'mail-failed') throw new Failure(detail);
     if (detail in WRONG_FIELDS) throw new Failure(WRONG_FIELDS[detail]);
     if (error in MESSAGES) throw new Failure(MESSAGES[error], error);
   }
@@ -271,9 +272,13 @@ for (const link of document.querySelectorAll('.account-page')) {
 
 const mailServer = $('#mail-server');
 const PORTS = { tls: 465, starttls: 587 };
+/** What these ports are made for. Others can be either. */
+const SECURITY = { 465: 'tls', 587: 'starttls', 25: 'starttls' };
+let savedMail = {};
 
 async function loadMail() {
   const state = await request('GET', '/mail');
+  savedMail = state;
   const { host, port, security, user, password, from, reset } = mailServer.elements;
   hasMail = state.source !== null;
   $('#mail-state').textContent = {
@@ -287,9 +292,20 @@ async function loadMail() {
   user.value = state.user ?? '';
   from.value = state.from ?? '';
   password.value = '';
-  password.placeholder = state.user ? 'Unchanged' : '';
   reset.hidden = state.source !== 'page';
   $('#mail-test').hidden = !hasMail;
+  showMailChanges();
+}
+
+/** Tells whether the saved password still counts, and that a test does not use what is not saved. */
+function showMailChanges() {
+  const { host, port, security, user, password, from } = mailServer.elements;
+  const saved = savedMail;
+  const same = host.value.trim().toLowerCase() === saved.host && port.valueAsNumber === saved.port && user.value.trim() === saved.user;
+  password.required = !same && user.value.trim() !== '';
+  password.placeholder = same && saved.user ? 'Unchanged' : '';
+  $('#password-again').hidden = !password.required || !saved.user;
+  $('#unsaved').hidden = same && !password.value && security.value === saved.security && from.value.trim() === saved.from;
 }
 
 function openMail() {
@@ -303,7 +319,12 @@ function openMail() {
 $('#open-mail').addEventListener('click', openMail);
 $('#close-mail').addEventListener('click', () => mail.close());
 
-mailServer.elements.security.addEventListener('change', ({ target }) => (mailServer.elements.port.value = PORTS[target.value]));
+mailServer.addEventListener('input', ({ target }) => {
+  const { port, security } = mailServer.elements;
+  if (target === security) port.value = PORTS[security.value];
+  if (target === port) security.value = SECURITY[port.value] ?? security.value;
+  showMailChanges();
+});
 
 mailServer.addEventListener('submit', (event) => {
   event.preventDefault();
