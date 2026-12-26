@@ -4,14 +4,22 @@
   "description": "Zero-knowledge sync server for AnTaSync",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=26" },
+  "engines": {
+    "node": ">=26"
+  },
+  "bin": {
+    "antasync-server": "dist/antasync-server.cjs"
+  },
   "scripts": {
-    "start": "node src/main.ts",
+    "dev": "node --watch src/main.ts",
+    "build": "node build.mjs",
+    "start": "node dist/antasync-server.cjs",
     "test": "node --test",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
     "typescript": "^7.1.2"
   }
 }

@@ -31,12 +31,15 @@ Der Server braucht einen Namen im Internet oder im eigenen Netz und ein TLS-Zert
 
     cd deploy
     DOMAIN=sync.example.org docker compose up -d
-    docker compose exec antasync node src/main.ts setup-token
+    docker compose exec antasync antasync-server setup-token
 
 **Ohne Docker**, hinter einem eigenen Reverse Proxy oder mit eigenem Zertifikat:
 
-    cd server
-    ANTASYNC_DATA=/var/lib/antasync node src/main.ts
+    ANTASYNC_DATA=/var/lib/antasync node antasync-server.cjs
+
+`antasync-server.cjs` ist eine einzige ausführbare Datei mit allem, was der Server braucht, außer Node.js 26
+selbst. Sie liegt jedem Release bei. Selbst bauen: `cd server && npm ci && npm run build`, das Ergebnis ist
+`server/dist/antasync-server.cjs`.
 
 Das Einrichtungstoken aus der Datei `setup-token` im Datenordner braucht nur das erste Gerät.
 
@@ -56,7 +59,7 @@ Für ein Backup den Server anhalten und den Datenordner kopieren.
    Wiederherstellungsschlüssel sicher aufbewahren.
 2. **Jedes weitere Gerät:** auf einem verbundenen Gerät „Gerät koppeln“ öffnen und den QR-Code mit dem Handy
    scannen. Auf dem PC den Code als Text einfügen.
-3. **Alle Geräte verloren:** auf dem Server `node src/main.ts invite` ausführen und in der App „Retten“
+3. **Alle Geräte verloren:** auf dem Server `node antasync-server.cjs invite` ausführen und in der App „Retten“
    wählen. Dafür braucht es den Wiederherstellungsschlüssel.
 
 ### Linux
@@ -81,14 +84,14 @@ Speichers synchronisiert.
 Voraussetzungen: Node.js 26, Flutter 3.50, für Linux `clang cmake ninja-build libgtk-3-dev`, für Android das
 Android SDK.
 
-    cd server && npm ci && npm test && npm run typecheck
+    cd server && npm ci && npm test && npm run typecheck && npm run build
     cd packages/antasync_core && dart test        # startet den echten Server
     cd app && flutter test
     packaging/linux/build.sh                      # dist/antasync-linux-x86_64.tar.gz
     cd app && flutter build apk --release
     app/tool/test_android.sh                      # auf einem laufenden Emulator
 
-Ein Git-Tag wie `v0.1.0` baut auf GitHub ein Release mit beiden Paketen. Damit sich Android-Updates
+Ein Git-Tag wie `v0.1.0` baut auf GitHub ein Release mit Server, Linux-Paket und APK. Damit sich Android-Updates
 installieren lassen, müssen alle mit demselben Schlüssel signiert sein. Dafür im Repository die Secrets
 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` und `ANDROID_KEY_PASSWORD` anlegen.
 

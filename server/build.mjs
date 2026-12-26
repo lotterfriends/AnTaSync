@@ -1,0 +1,21 @@
+// Bündelt den Server in eine einzige ausführbare Datei, die nur Node.js 26 braucht:
+//
+//   dist/antasync-server.cjs  →  node dist/antasync-server.cjs
+import { chmod } from 'node:fs/promises';
+import { build } from 'esbuild';
+
+const outfile = 'dist/antasync-server.cjs';
+
+await build({
+  entryPoints: ['src/main.ts'],
+  outfile,
+  bundle: true,
+  platform: 'node',
+  target: 'node26',
+  format: 'cjs',
+  minify: true,
+  legalComments: 'none',
+  banner: { js: '#!/usr/bin/env node' },
+  logLevel: 'info',
+});
+await chmod(outfile, 0o755);
