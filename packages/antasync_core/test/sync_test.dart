@@ -1,0 +1,380 @@
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:antasync_core/antasync_core.dart';
+import 'package:antasync_core/src/api.dart';
+import 'package:antasync_core/src/crypto.dart';
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+
+import 'support.dart';
+
+void main() {
+  late TestServer server;
+  setUpAll(() async => server = await TestServer.start());
+  tearDownAll(() async {
+    await server.stop();
+    server.dataDir.deleteSync(recursive: true);
+  });
+
+  Future<(TestDevice, TestDevice)> pair() async {
+    final a = await TestDevice.first(server, 'PC');
+    return (a, await a.pair('Handy'));
+  }
+
+  test('new, changed and deleted files travel both ways', () async {
+    final (a, b) = await pair();
+    a.write('brief.txt', 'eins');
+    a.write('Ordner/tief/ü 😀.txt', 'zwei');
+    a.write('leer', '');
+    expect((await a.sync()).uploaded, 3);
+    expect((await b.sync()).downloaded, 3);
+    expect(b.contents, a.contents);
+    expect(
+      b.file('brief.txt').lastModifiedSync().millisecondsSinceEpoch,
+      a.file('brief.txt').lastModifiedSync().millisecondsSinceEpoch,
+    );
+
+    b.write('brief.txt', 'geändert');
+    b.delete('Ordner/tief/ü 😀.txt');
+    await b.sync();
+    await a.sync();
+    expect(a.contents, {'brief.txt': 'geändert', 'leer': ''});
+    expect(Directory(p.join(a.vault.config.folder, 'Ordner')).existsSync(), isFalse);
+
+    final idle = await a.sync();
+    expect([idle.uploaded, idle.downloaded, idle.deleted], [0, 0, 0]);
+  });
+
+  test('changes on both sides keep both versions', () async {
+    final (a, b) = await pair();
+    a.write('a.txt', 'alt');
+    await a.sync();
+    await b.sync();
+    a.write('a.txt', 'vom PC');
+    b.write('a.txt', 'vom Handy');
+    await a.sync();
+    final report = await b.sync();
+    expect(report.conflicts, hasLength(1));
+    expect(report.conflicts.single, startsWith('a (Konflikt Handy '));
+    await a.sync();
+    expect(a.contents, {'a.txt': 'vom PC', report.conflicts.single: 'vom Handy'});
+    expect(b.contents, a.contents);
+  });
+
+  test('the same content on both sides is no conflict', () async {
+    final (a, b) = await pair();
+    a.write('a.txt', 'gleich');
+    b.write('a.txt', 'gleich');
+    await a.sync();
+    final report = await b.sync();
+    expect([report.conflicts.length, report.uploaded, report.downloaded], [0, 0, 0]);
+  });
+
+  test('a change beats a deletion', () async {
+    final (a, b) = await pair();
+    a.write('x', 'alt');
+    a.write('y', 'alt');
+    a.write('z', 'bleibt');
+    await a.sync();
+    await b.sync();
+    a.delete('x');
+    b.write('x', 'neu');
+    a.write('y', 'neu');
+    b.delete('y');
+    await a.sync();
+    await b.sync();
+    await a.sync();
+    expect(a.contents, {'x': 'neu', 'y': 'neu', 'z': 'bleibt'});
+    expect(b.contents, a.contents);
+  });
+
+  test('a touched file is not sent again, and does not hide a deletion', () async {
+    final (a, b) = await pair();
+    a.write('x', '1');
+    a.write('y', '1');
+    await a.sync();
+    await b.sync();
+    b.file('x').setLastModifiedSync(DateTime(2020));
+    a.delete('x');
+    await a.sync();
+    final report = await b.sync();
+    expect([report.uploaded, report.deleted], [0, 1]);
+    expect(b.contents, {'y': '1'});
+  });
+
+  test('large files go in chunks, and only changed chunks are transferred', () async {
+    final (a, b) = await pair();
+    final data = Uint8List.fromList(List.generate(chunkSize * 3 + 17, (_) => Random().nextInt(256)));
+    a.file('groß.bin').writeAsBytesSync(data);
+    await a.sync();
+    await b.sync();
+    expect(b.file('groß.bin').readAsBytesSync(), data);
+
+    int stored() =>
+        Directory(p.join(server.dataDir.path, 'chunks', a.vault.keys.vaultId))
+            .listSync(recursive: true)
+            .whereType<File>()
+            .length;
+    final before = stored();
+    data[chunkSize + 5] ^= 1;
+    a.file('groß.bin').writeAsBytesSync(data);
+    await a.sync();
+    expect(stored(), before + 1);
+    await b.sync();
+    expect(b.file('groß.bin').readAsBytesSync(), data);
+  });
+
+  test('an interrupted download continues where it stopped, unless the part is damaged', () async {
+    final a = await TestDevice.first(server, 'PC');
+    final data = Uint8List.fromList(List.generate(chunkSize * 2 + 9, (_) => Random().nextInt(256)));
+    a.file('f').writeAsBytesSync(data);
+    await a.sync();
+    final manifest = a.vault.knownFiles().single;
+    final api = Api(a.vault.config.server, a.vault.config.token);
+    addTearDown(api.close);
+    final part = File(p.join(a.home.path, 'part'));
+    for (final (damage, fetched) in [(false, 1), (true, 2)]) {
+      final bytes = Uint8List.fromList(data.sublist(0, chunkSize * 2 + 3));
+      if (damage) bytes[chunkSize] ^= 1;
+      part.writeAsBytesSync(bytes);
+      var count = 0;
+      await fetchTo(part, manifest, api, a.vault.keys, onChunk: () => count++);
+      expect(part.readAsBytesSync(), data);
+      expect(count, fetched);
+    }
+  });
+
+  test('a renamed folder is moved, not downloaded again', () async {
+    final (a, b) = await pair();
+    a.write('alt/foto.jpg', 'inhalt');
+    a.write('z', 'z');
+    await a.sync();
+    await b.sync();
+    Directory(p.join(a.vault.config.folder, 'alt')).renameSync(p.join(a.vault.config.folder, 'neu'));
+    await a.sync();
+    // Without its chunks the server could not deliver the file.
+    Directory(p.join(server.dataDir.path, 'chunks', a.vault.keys.vaultId)).deleteSync(recursive: true);
+    await b.sync();
+    expect(b.contents, {'neu/foto.jpg': 'inhalt', 'z': 'z'});
+  });
+
+  test('a file can take the place of a folder and the other way round', () async {
+    final (a, b) = await pair();
+    a.write('x', 'Datei');
+    a.write('y/innen', 'Datei');
+    await a.sync();
+    await b.sync();
+    a.delete('x');
+    a.write('x/innen', 'neu 1');
+    Directory(p.join(a.vault.config.folder, 'y')).deleteSync(recursive: true);
+    a.write('y', 'neu 2');
+    await a.sync();
+    await b.sync();
+    expect(b.contents, {'x/innen': 'neu 1', 'y': 'neu 2'});
+  });
+
+  test('an emptied or missing folder does not delete anything elsewhere', () async {
+    final (a, b) = await pair();
+    for (var i = 0; i < 12; i++) {
+      a.write('$i', '$i');
+    }
+    await a.sync();
+    await b.sync();
+    final folder = Directory(a.vault.config.folder);
+    folder.renameSync('${folder.path}-weg');
+    await expectLater(a.sync(), throwsA(isA<FolderMissingException>()));
+    folder.createSync();
+    await expectLater(a.sync(), throwsA(isA<MassDeletionException>()));
+    await b.sync();
+    expect(b.contents, hasLength(12));
+
+    expect((await a.sync(allowMassDeletion: true)).deleted, 12);
+    await b.sync();
+    expect(b.contents, isEmpty);
+  });
+
+  test('links are neither followed nor written through', () async {
+    final (a, b) = await pair();
+    final outside = Directory(p.join(b.home.path, 'outside'))..createSync();
+    Link(p.join(b.vault.config.folder, 'dir')).createSync(outside.path);
+    a.write('dir/file', 'x');
+    await a.sync();
+    final report = await b.sync();
+    expect(report.issues.single.kind, IssueKind.fileError);
+    expect(outside.listSync(), isEmpty);
+  });
+
+  test('older versions and deleted files can be restored', () async {
+    final (a, b) = await pair();
+    a.write('a', 'eins');
+    a.write('b', 'b');
+    await a.sync();
+    a.write('a', 'zwei!');
+    await a.sync();
+    a.delete('a');
+    await a.sync();
+    final versions = await a.vault.history('a');
+    expect(versions.map((v) => (v.rev, v.manifest.deleted)), [(3, true), (2, false), (1, false)]);
+    await a.vault.restore(versions.last);
+    expect(a.contents, {'a': 'eins', 'b': 'b'});
+    await a.sync();
+    await b.sync();
+    expect(b.contents, {'a': 'eins', 'b': 'b'});
+  });
+
+  test('forgetting the state loses nothing', () async {
+    final (a, b) = await pair();
+    a.write('a', '1');
+    a.write('b', '1');
+    await a.sync();
+    await b.sync();
+    b.vault.resetState();
+    b.delete('a');
+    b.write('c', 'neu');
+    await b.sync();
+    await a.sync();
+    expect(a.contents, {'a': '1', 'b': '1', 'c': 'neu'});
+    expect(b.contents, a.contents);
+  });
+
+  test('the server sees neither names nor content', () async {
+    final a = await TestDevice.first(server, 'Geheimgerät');
+    a.write('Geheimordner/Geheimname.txt', 'Geheiminhalt');
+    await a.sync();
+    for (final file in server.dataDir.listSync(recursive: true).whereType<File>()) {
+      final raw = String.fromCharCodes(file.readAsBytesSync());
+      expect(raw.contains('Geheim'), isFalse, reason: file.path);
+      expect(raw.contains(encodeBase64Url(a.vault.keys.masterKey)), isFalse, reason: file.path);
+      expect(raw.contains(a.vault.config.token), isFalse, reason: file.path);
+    }
+  });
+
+  test('forged or replayed versions are not accepted', () async {
+    final (a, b) = await pair();
+    a.write('a', '1');
+    await a.sync();
+    await b.sync();
+    final api = Api(a.vault.config.server, a.vault.config.token);
+    addTearDown(api.close);
+    final fileId = await a.vault.keys.fileId('a');
+    final old = (await api.history(fileId)).single;
+    await api.commit(fileId, baseRev: 1, meta: old.meta, chunks: const []);
+    await expectLater(b.sync(), throwsA(isA<DecryptionException>()));
+    expect(b.contents, {'a': '1'});
+  });
+
+  test('a path out of the folder is refused even from a paired device', () async {
+    final (a, b) = await pair();
+    final api = Api(a.vault.config.server, a.vault.config.token);
+    addTearDown(api.close);
+    final keys = a.vault.keys;
+    const evil = Manifest(path: '../evil', size: 0, modifiedMs: 0, chunks: [], device: 'x');
+    final fileId = await keys.fileId(evil.path);
+    await api.commit(fileId, baseRev: 0, meta: await keys.sealMeta(fileId, 1, evil.toJson()), chunks: const []);
+    expect((await b.sync()).issues.single.kind, IssueKind.badName);
+    expect(File(p.join(b.home.path, 'evil')).existsSync(), isFalse);
+  });
+
+  test('a removed device is locked out', () async {
+    final (a, b) = await pair();
+    final other = (await a.vault.devices()).singleWhere((d) => !d.isThis);
+    expect(other.name, 'Handy');
+    await a.vault.removeDevice(other.id);
+    await expectLater(b.sync(), throwsA(isA<AuthException>()));
+  });
+
+  test('a server restored from a backup is noticed, and a new comparison repairs it', () async {
+    final own = await TestServer.start();
+    final a = await TestDevice.first(own, 'PC');
+    a.write('a', '1');
+    await a.sync();
+    await own.stop();
+    final backup = Directory('${own.dataDir.path}-backup');
+    addTearDown(() {
+      own.dataDir.deleteSync(recursive: true);
+      backup.deleteSync(recursive: true);
+    });
+    Process.runSync('cp', ['-a', own.dataDir.path, backup.path]);
+    await own.restart();
+    a.write('b', '2');
+    await a.sync();
+    await own.stop();
+    own.dataDir.deleteSync(recursive: true);
+    Process.runSync('cp', ['-a', backup.path, own.dataDir.path]);
+    await own.restart();
+    addTearDown(own.stop);
+
+    await expectLater(a.sync(), throwsA(isA<ServerRollbackException>()));
+    a.vault.resetState();
+    expect((await a.sync()).uploaded, 1);
+    expect(a.contents, {'a': '1', 'b': '2'});
+  });
+
+  test('two syncs of the same folder do not run at once', () async {
+    final a = await TestDevice.first(server, 'PC');
+    for (var i = 0; i < 20; i++) {
+      a.write('$i', '$i');
+    }
+    final first = a.sync();
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await expectLater(a.sync(), throwsA(isA<SyncBusyException>()));
+    await first;
+  });
+
+  test('joining works with the recovery key and an invite from the server', () async {
+    final a = await TestDevice.first(server, 'PC');
+    a.write('a', '1');
+    await a.sync();
+    final result = Process.runSync(
+      Platform.environment['NODE'] ?? 'node',
+      ['../../server/src/main.ts', 'invite', a.vault.keys.vaultId],
+      environment: {'ANTASYNC_DATA': server.dataDir.path},
+    );
+    final code = PairingCode(
+      server: server.url,
+      masterKey: await decodeRecoveryKey(await a.vault.keys.recoveryKey()),
+      invite: (result.stdout as String).trim().split('\n').last,
+    );
+    final home = Directory(p.join(a.home.path, 'neu'))..createSync();
+    final store = ConfigStore(p.join(home.path, 'config'));
+    final vault = await Vault.join(store, code: code, deviceName: 'Neu', folder: p.join(home.path, 'files'));
+    addTearDown(vault.close);
+    final engine = vault.engine();
+    await engine.sync();
+    engine.close();
+    expect(File(p.join(home.path, 'files', 'a')).readAsStringSync(), '1');
+    expect(FileStat.statSync(p.join(store.directory, 'config.json')).modeString(), 'rw-------');
+  });
+
+  test('random changes on three devices always end in the same state', () async {
+    final random = Random(42);
+    final a = await TestDevice.first(server, 'A');
+    final devices = [a, await a.pair('B'), await a.pair('C')];
+    const names = ['a', 'b', 'c', 'd/a', 'd/b', 'd/e/a'];
+    for (var round = 0; round < 25; round++) {
+      for (final device in devices) {
+        for (var i = 0; i < random.nextInt(4); i++) {
+          final name = names[random.nextInt(names.length)];
+          if (random.nextInt(3) == 0 && device.file(name).existsSync()) {
+            device.delete(name);
+          } else {
+            device.write(name, '${random.nextInt(1000)}');
+          }
+        }
+        if (random.nextBool()) await device.sync(allowMassDeletion: true);
+      }
+      // Now and then two of them at the same time.
+      await Future.wait([for (final d in devices.take(2)) d.sync(allowMassDeletion: true)]);
+    }
+    for (var i = 0; i < 2; i++) {
+      for (final device in devices) {
+        await device.sync(allowMassDeletion: true);
+      }
+    }
+    expect(devices[1].contents, devices[0].contents);
+    expect(devices[2].contents, devices[0].contents);
+    expect(devices[0].contents.keys.where((k) => k.startsWith('.')), isEmpty);
+  });
+}

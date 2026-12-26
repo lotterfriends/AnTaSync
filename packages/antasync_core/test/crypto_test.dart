@@ -1,0 +1,73 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:antasync_core/antasync_core.dart';
+import 'package:antasync_core/src/crypto.dart';
+import 'package:test/test.dart';
+
+void main() {
+  test('matches the published test vectors', () async {
+    final v = jsonDecode(File('../../docs/test-vectors.json').readAsStringSync()) as Map<String, dynamic>;
+    final chunk = v['chunk'] as Map<String, dynamic>;
+    final meta = v['meta'] as Map<String, dynamic>;
+    final keys = await VaultKeys.derive(decodeBase64Url(v['masterKey'] as String));
+    expect(keys.vaultId, v['vaultId']);
+    expect(await keys.fileId(v['path'] as String), v['fileId']);
+    expect(await keys.recoveryKey(), v['recoveryKey']);
+    final plaintext = decodeBase64Url(chunk['plaintext'] as String);
+    expect(await keys.chunkId(plaintext), chunk['id']);
+    expect(await keys.openChunk(chunk['id'] as String, decodeBase64Url(chunk['sealed'] as String)), plaintext);
+    expect(await keys.openMeta(v['fileId'] as String, meta['rev'] as int, meta['sealed'] as String), meta['json']);
+  });
+
+  test('metadata opens only for its own file and revision', () async {
+    final keys = await VaultKeys.generate();
+    final sealed = await keys.sealMeta('file', 3, '{}');
+    expect(await keys.openMeta('file', 3, sealed), '{}');
+    await expectLater(keys.openMeta('file', 4, sealed), throwsA(isA<DecryptionException>()));
+    await expectLater(keys.openMeta('other', 3, sealed), throwsA(isA<DecryptionException>()));
+  });
+
+  test('altered or swapped chunks are rejected', () async {
+    final keys = await VaultKeys.generate();
+    final a = utf8.encode('a'), b = utf8.encode('b');
+    final idA = await keys.chunkId(a), idB = await keys.chunkId(b);
+    final sealed = await keys.sealChunk(idA, a);
+    await expectLater(keys.openChunk(idB, sealed), throwsA(isA<DecryptionException>()));
+    for (final i in [0, 12, sealed.length - 1]) {
+      final altered = Uint8List.fromList(sealed)..[i] ^= 1;
+      await expectLater(keys.openChunk(idA, altered), throwsA(isA<DecryptionException>()));
+    }
+    await expectLater(keys.openChunk(idA, Uint8List(5)), throwsA(isA<DecryptionException>()));
+  });
+
+  test('the recovery key survives sloppy typing but not mistakes', () async {
+    final keys = await VaultKeys.generate();
+    final text = await keys.recoveryKey();
+    expect(await decodeRecoveryKey(text.toLowerCase().replaceAll('-', ' ')), keys.masterKey);
+    final wrong = (text[0] == 'A' ? 'B' : 'A') + text.substring(1);
+    await expectLater(decodeRecoveryKey(wrong), throwsFormatException);
+    await expectLater(decodeRecoveryKey('ABC'), throwsFormatException);
+  });
+
+  test('pairing codes and server addresses are checked', () {
+    for (final text in ['', 'https://example.org', 'antasync1:', 'antasync1:e30', 'antasync1:!!!']) {
+      expect(() => PairingCode.decode(text), throwsFormatException, reason: text);
+    }
+    expect('${checkServerUrl(' https://a.example/sync/ ')}', 'https://a.example/sync');
+    expect(() => checkServerUrl('ftp://a.example'), throwsFormatException);
+    expect(isPlainHttp(Uri.parse('http://192.168.1.5')), isTrue);
+    expect(isPlainHttp(Uri.parse('http://127.0.0.1:1')), isFalse);
+    expect(isPlainHttp(Uri.parse('https://a.example')), isFalse);
+  });
+
+  test('unsafe paths are recognised', () {
+    for (final path in ['', '/etc/passwd', '../x', 'a/../../x', 'a//b', './a', 'a/', 'a\u0000b']) {
+      expect(isValidPath(path, windows: false), isFalse, reason: path);
+    }
+    expect(isValidPath(r'a\b', windows: false), isTrue);
+    expect(isValidPath(r'a\b', windows: true), isFalse);
+    expect(isValidPath('..a/b..', windows: false), isTrue);
+  });
+}

@@ -1,0 +1,95 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:antasync_core/antasync_core.dart';
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+
+const setupToken = 'setup-token-for-the-tests';
+
+/// The real server, on a random port. Needs Node.js 26 as `node`, or named by `$NODE`.
+class TestServer {
+  TestServer._(this._process, this.url, this.dataDir);
+
+  Process _process;
+  final Uri url;
+  final Directory dataDir;
+
+  static Future<TestServer> start() async {
+    final socket = await ServerSocket.bind('127.0.0.1', 0);
+    final port = socket.port;
+    await socket.close();
+    final dir = Directory.systemTemp.createTempSync('antasync-server-');
+    return TestServer._(await _spawn(port, dir), Uri.parse('http://127.0.0.1:$port'), dir);
+  }
+
+  static Future<Process> _spawn(int port, Directory dir) async {
+    final process = await Process.start(
+      Platform.environment['NODE'] ?? 'node',
+      [p.normalize(p.absolute('../../server/src/main.ts'))],
+      environment: {'ANTASYNC_DATA': dir.path, 'ANTASYNC_PORT': '$port', 'ANTASYNC_SETUP_TOKEN': setupToken},
+    );
+    process.stderr.listen(stderr.add);
+    await process.stdout.transform(utf8.decoder).firstWhere((text) => text.contains('listening'));
+    return process;
+  }
+
+  Future<void> stop() async {
+    _process.kill(ProcessSignal.sigkill);
+    await _process.exitCode;
+  }
+
+  Future<void> restart() async => _process = await _spawn(url.port, dataDir);
+}
+
+/// A device with its own folder, configuration and state.
+class TestDevice {
+  TestDevice._(this.vault, this.store, this.home);
+
+  final Vault vault;
+  final ConfigStore store;
+  final Directory home;
+
+  static Future<TestDevice> _setUp(String name, Future<Vault> Function(ConfigStore, String folder) open) async {
+    final home = Directory.systemTemp.createTempSync('antasync-$name-');
+    addTearDown(() => home.deleteSync(recursive: true));
+    final store = ConfigStore(p.join(home.path, 'config'));
+    final vault = await open(store, p.join(home.path, 'files'));
+    addTearDown(vault.close);
+    return TestDevice._(vault, store, home);
+  }
+
+  static Future<TestDevice> first(TestServer server, String name) => _setUp(
+    name,
+    (store, folder) =>
+        Vault.create(store, server: server.url, setupToken: setupToken, deviceName: name, folder: folder),
+  );
+
+  Future<TestDevice> pair(String name) async {
+    final code = PairingCode.decode((await vault.createPairingCode()).code.encode());
+    return _setUp(name, (store, folder) => Vault.join(store, code: code, deviceName: name, folder: folder));
+  }
+
+  Future<SyncReport> sync({bool allowMassDeletion = false}) async {
+    final engine = vault.engine();
+    try {
+      return await engine.sync(allowMassDeletion: allowMassDeletion);
+    } finally {
+      engine.close();
+    }
+  }
+
+  File file(String path) => File(p.join(vault.config.folder, path));
+
+  void write(String path, String text) => file(path)
+    ..parent.createSync(recursive: true)
+    ..writeAsStringSync(text);
+
+  void delete(String path) => file(path).deleteSync();
+
+  /// Everything in the folder, hidden leftovers included.
+  Map<String, String> get contents => {
+    for (final f in Directory(vault.config.folder).listSync(recursive: true, followLinks: false).whereType<File>())
+      p.relative(f.path, from: vault.config.folder): f.readAsStringSync(),
+  };
+}

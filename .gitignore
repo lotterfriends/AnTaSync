@@ -1,0 +1,16 @@
+node_modules/
+/dist/
+/server/data/
+.dart_tool/
+build/
+*.log
+.DS_Store
+.idea/
+.vscode/
+*.iml
+# Secrets
+*.keystore
+*.jks
+key.properties
+config.json
+setup-token

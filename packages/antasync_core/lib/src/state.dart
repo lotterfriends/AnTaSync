@@ -1,0 +1,151 @@
+import 'dart:async';
+
+import 'package:sqlite3/sqlite3.dart';
+
+import 'crypto.dart';
+import 'manifest.dart';
+
+/// The local file as it was when it last matched the server.
+typedef Base = ({int rev, int size, int modifiedUs, int changedUs, String content});
+
+/// The newest version of a file the server told us about.
+typedef Remote = ({String fileId, int rev, Manifest manifest});
+
+/// What this device remembers between syncs. Holds file names, but no file content or keys.
+class SyncState {
+  SyncState(String path) : _db = path.isEmpty ? sqlite3.openInMemory() : sqlite3.open(path) {
+    _db.execute('''
+      PRAGMA busy_timeout = 5000;
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = NORMAL;
+      CREATE TABLE IF NOT EXISTS info (key TEXT PRIMARY KEY, value) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS remote (
+        path TEXT PRIMARY KEY, file_id TEXT NOT NULL, rev INTEGER NOT NULL, manifest TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS base (
+        path TEXT PRIMARY KEY, rev INTEGER NOT NULL, size INTEGER NOT NULL,
+        modified_us INTEGER NOT NULL, changed_us INTEGER NOT NULL, content TEXT NOT NULL
+      );
+    ''');
+  }
+
+  final Database _db;
+
+  void close() => _db.close();
+
+  T transaction<T>(T Function() body) {
+    _db.execute('BEGIN IMMEDIATE');
+    try {
+      final result = body();
+      _db.execute('COMMIT');
+      return result;
+    } on Object {
+      _db.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  Object? _info(String key) {
+    final rows = _db.select('SELECT value FROM info WHERE key = ?', [key]);
+    return rows.isEmpty ? null : rows.first['value'];
+  }
+
+  void _setInfo(String key, Object value) =>
+      _db.execute('INSERT INTO info VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value', [key, value]);
+
+  int get cursor => _info('cursor') as int? ?? 0;
+  set cursor(int value) => _setInfo('cursor', value);
+
+  DateTime? get lastSync {
+    final ms = _info('last_sync') as int?;
+    return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+
+  set lastSync(DateTime? value) => _setInfo('last_sync', value!.millisecondsSinceEpoch);
+
+  Map<String, Remote> remotes() => {
+    for (final row in _db.select('SELECT * FROM remote'))
+      row['path'] as String: (
+        fileId: row['file_id'] as String,
+        rev: row['rev'] as int,
+        manifest: Manifest.fromJson(row['manifest'] as String),
+      ),
+  };
+
+  int remoteRev(String path) {
+    final rows = _db.select('SELECT rev FROM remote WHERE path = ?', [path]);
+    return rows.isEmpty ? 0 : rows.first['rev'] as int;
+  }
+
+  void setRemote(Remote remote) => _db.execute(
+    'INSERT INTO remote VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET '
+    'file_id = excluded.file_id, rev = excluded.rev, manifest = excluded.manifest',
+    [remote.manifest.path, remote.fileId, remote.rev, remote.manifest.toJson()],
+  );
+
+  Map<String, Base> bases() => {
+    for (final row in _db.select('SELECT * FROM base'))
+      row['path'] as String: (
+        rev: row['rev'] as int,
+        size: row['size'] as int,
+        modifiedUs: row['modified_us'] as int,
+        changedUs: row['changed_us'] as int,
+        content: row['content'] as String,
+      ),
+  };
+
+  void setBase(String path, Base base) => _db.execute('INSERT OR REPLACE INTO base VALUES (?, ?, ?, ?, ?, ?)', [
+    path,
+    base.rev,
+    base.size,
+    base.modifiedUs,
+    base.changedUs,
+    base.content,
+  ]);
+
+  void removeBase(String path) => _db.execute('DELETE FROM base WHERE path = ?', [path]);
+
+  void reset() =>
+      _db.execute("DELETE FROM base; DELETE FROM remote; DELETE FROM info WHERE key IN ('cursor', 'last_sync');");
+
+  // --- Lease --------------------------------------------------------------------------------
+
+  static const _leaseTime = Duration(seconds: 45);
+
+  /// Makes sure only one process or isolate syncs at a time. The lease runs out on its own if
+  /// its holder is killed. Returns null if another holder is active.
+  Lease? acquireLease() {
+    final owner = encodeBase64Url(randomBytes(12));
+    final acquired = transaction(() {
+      final until = _info('lease_until') as int? ?? 0;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      // An end far in the future means the clock was set back.
+      if (until > now && until - now <= _leaseTime.inMilliseconds) return false;
+      _setInfo('lease_owner', owner);
+      _extendLease();
+      return true;
+    });
+    return acquired ? Lease._(this, owner) : null;
+  }
+
+  void _extendLease() => _setInfo('lease_until', DateTime.now().add(_leaseTime).millisecondsSinceEpoch);
+}
+
+class Lease {
+  Lease._(this._state, this._owner) {
+    _timer = Timer.periodic(const Duration(seconds: 10), (_) => _ifHeld(_state._extendLease));
+  }
+
+  final SyncState _state;
+  final String _owner;
+  late final Timer _timer;
+
+  void _ifHeld(void Function() action) => _state.transaction(() {
+    if (_state._info('lease_owner') == _owner) action();
+  });
+
+  void release() {
+    _timer.cancel();
+    _ifHeld(() => _state._setInfo('lease_until', 0));
+  }
+}

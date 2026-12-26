@@ -1,0 +1,19 @@
+# Server with automatic TLS. Usage: DOMAIN=sync.example.org docker compose up -d
+services:
+  antasync:
+    build: ../server
+    restart: unless-stopped
+    # Lets the server finish running requests.
+    init: true
+    volumes:
+      - antasync-data:/data
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    command: caddy reverse-proxy --from ${DOMAIN:?Set DOMAIN to the name of your server} --to antasync:8484
+    volumes:
+      - caddy-data:/data
+volumes:
+  antasync-data:
+  caddy-data:
