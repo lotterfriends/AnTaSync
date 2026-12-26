@@ -240,18 +240,21 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
       if (!ID.test(id)) throw bad('fileId');
       if (parts.length === 3 && req.method === 'PUT') {
         const body = await readJson(req, MAX_META_BYTES);
+        const { versioned } = body;
+        if (versioned !== undefined && typeof versioned !== 'boolean') throw bad('versioned');
         const result = await store.commit(
           vaultId,
           id,
           counter(body['baseRev'], 'baseRev'),
           text(body, 'meta', BASE64URL, MAX_META_BYTES),
           idList(body, 'chunks'),
+          versioned,
         );
         if (result.status === 'no-vault') throw new HttpError(401, 'unauthorized');
         if (result.status === 'conflict') throw new HttpError(409, 'conflict', { rev: result.rev });
         if (result.status === 'missing-chunks') throw new HttpError(422, 'missing-chunks', { missing: result.missing });
         notify(vaultId);
-        return sendJson(res, 200, { rev: result.rev, seq: result.seq });
+        return sendJson(res, 200, { rev: result.rev, seq: result.seq, ...(versioned !== undefined && { versioned }) });
       }
       if (parts.length === 3 && req.method === 'GET') {
         const current = await store.current(vaultId, id);

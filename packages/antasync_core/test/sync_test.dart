@@ -508,6 +508,44 @@ void main() {
     expect(b.contents, {'a': '1', 'new': ''});
   });
 
+  test('a file can be exempt from versioning, for all devices', () async {
+    final (a, b) = await pair();
+    Future<List<int>> revs() async => [for (final v in await b.vault.history('log')) v.rev];
+    a.write('log', '1');
+    await expectLater(a.vault.setVersioned('log', false), throwsA(isA<NotOnServerException>()));
+    await a.sync();
+    a.write('log', '2');
+    await a.sync();
+    await b.sync();
+
+    await a.vault.setVersioned('log', false);
+    expect(await revs(), [3]);
+    // Changed at the same time as the setting, which is no conflict.
+    b.write('log', 'three');
+    expect((await b.sync()).conflicts, isEmpty);
+    expect(await revs(), [4]);
+    expect((await a.sync()).downloaded, 1);
+    expect(a.contents, {'log': 'three'});
+    expect(b.contents, {'log': 'three'});
+
+    // It stays like that if the file is deleted and created again. Until then, it can be restored.
+    a.delete('log');
+    await a.sync();
+    await expectLater(a.vault.setVersioned('log', true), throwsA(isA<NotOnServerException>()));
+    expect(await revs(), [5, 4]);
+    await b.sync();
+    b.write('log', 'four');
+    await b.sync();
+    expect(await revs(), [6]);
+    expect(b.vault.knownFiles().single.versioned, isFalse);
+
+    await b.vault.setVersioned('log', true);
+    await a.sync();
+    a.write('log', 'five');
+    await a.sync();
+    expect(await revs(), [8, 7, 6]);
+  });
+
   test('fields of a newer version survive a change of the file', () async {
     final (a, b) = await pair();
     final keys = a.vault.keys;

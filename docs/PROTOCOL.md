@@ -56,13 +56,16 @@ After decrypting, the client must compute the chunk id from the plaintext again 
   "modified": 1766725200000,
   "chunks": ["<chunk id>", "…"],
   "device": "Laptop",
-  "deleted": true
+  "deleted": true,
+  "versioned": false
 }
 ```
 
 - `path` is relative, separated by `/`, and compared byte by byte (no Unicode normalisation).
 - `modified` is in milliseconds since 1970 (UTC).
 - `deleted` is only present for deleted files. Then `size` is 0 and `chunks` is empty.
+- `versioned` is `false` if the server does not keep older versions of the file, and missing otherwise. It belongs to the
+  path: a deletion, and a file created again, take it over from the current version. See “Files without versioning”.
 - `path`, `size`, `modified` and `chunks` are required. Without `device`, clients show the author as unknown.
 - Later versions may add fields. A client ignores those it does not know, and copies them from the current version when
   it writes a new one. Only a deletion drops them.
@@ -112,7 +115,7 @@ local machine, or explicit consent of the user) and do not follow redirects.
 | `DELETE /vault`                       | `{vaultId}`                            | 204. Erases the whole vault, see below                             |
 | `GET /changes?since=N&epoch=E&wait=S` |                                        | `{changes: [{fileId, rev, seq, meta}], cursor, epoch, more, head}` |
 | `GET /files/:fileId`                  |                                        | `{fileId, rev, seq, meta}`: the current version                    |
-| `PUT /files/:fileId`                  | `{baseRev, meta, chunks}`              | `{rev, seq}`                                                       |
+| `PUT /files/:fileId`                  | `{baseRev, meta, chunks, versioned?}`  | `{rev, seq, versioned?}`                                           |
 | `GET /files/:fileId/history`          |                                        | `{versions: [{rev, meta, createdAt}]}`, newest first               |
 | `DELETE /history`                     |                                        | 204. Deletes all versions but the current ones, see below          |
 | `GET /usage`                          |                                        | `{used, old, limit}` in bytes, see below                           |
@@ -158,6 +161,20 @@ other files and with downloads, and tell the user.
 
 A deletion alone makes no room, because the older versions stay for the retention time. `DELETE /history` deletes them at
 once and for good, for all files, together with chunks of unfinished uploads that are older than an hour. Clients should ask the user first.
+
+### Files without versioning
+
+Older versions of a file that changes very often can take up a lot of room. With `versioned: false` in `PUT /files/:fileId`
+the server deletes all versions of the file but the new one, with the chunks that only they needed, and does the same with
+every later commit. Only when a commit without chunks deletes or empties the file, its last content stays for the retention
+time. `versioned: true` ends this. Without the field, it stays as it is, so a client that does not know about it does
+no harm. The answer repeats the field. If it is missing there, the server is too old and keeps all versions.
+
+The server cannot read the metadata, and the other devices only see those. So a client always sends the same value in both.
+To change the setting, it commits the current version again with the same content. A version whose content is that of the
+last sync is therefore no conflict with a local change.
+
+The chunks of an outdated version can disappear during its download. On a 404 the client looks for a newer version.
 
 ### Following changes
 

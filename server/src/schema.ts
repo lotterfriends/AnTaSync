@@ -1,7 +1,7 @@
 import type { Database } from './database.ts';
 
 /** Raise it with every change of the tables, and add the step from the version before to `createSchema`. */
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 const DIALECTS = {
   sqlite: { id: 'TEXT', hash: 'BLOB', int: 'INTEGER', text: 'TEXT', words: 'TEXT', table: 'STRICT', keyed: 'STRICT, WITHOUT ROWID' },
@@ -58,6 +58,10 @@ export async function createSchema(db: Database): Promise<void> {
     PRIMARY KEY (vault_id, file_id), UNIQUE (vault_id, seq),
     FOREIGN KEY (vault_id) REFERENCES vaults (id)
   ) ${keyed}`);
+  // Version 6: whether older versions of the file are kept.
+  if (before < 6 && !(await hasColumn(db, 'files', 'versioned'))) {
+    await db.run(`ALTER TABLE files ADD COLUMN versioned ${int} NOT NULL DEFAULT 1`);
+  }
   await db.run(`CREATE TABLE IF NOT EXISTS versions (
     vault_id ${id} NOT NULL, file_id ${id} NOT NULL, rev ${int} NOT NULL,
     meta ${text} NOT NULL, created_at ${int} NOT NULL, superseded_at ${int},

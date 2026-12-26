@@ -20,6 +20,7 @@ AnTaSync: end-to-end encrypted file sync
   antasync remove DEVICE-ID                      Lock a device out
   antasync history PATH                          Show the versions of a file
   antasync restore PATH REVISION                 Bring back an old version
+  antasync versioning PATH on|off                Keep older versions of a file or not, for all devices
   antasync folder FOLDER [--move]                Sync another folder (and move the files there)
   antasync storage                               Show how much room is taken up on the server
   antasync delete-old-versions                   Make room: delete all older versions and deleted files
@@ -120,6 +121,28 @@ Future<void> _run(ArgResults args) async {
       if (version == null) throw _UserError('This version does not exist (any more).');
       await vault.restore(version);
       stdout.writeln('Restored. The next sync sends it to the other devices.');
+    case 'versioning':
+      final path = _argument(rest, 0, 'path');
+      final versioned = switch (_argument(rest, 1, 'on or off')) {
+        'on' => true,
+        'off' => false,
+        _ => throw _UserError('Say "on" or "off".'),
+      };
+      if (!versioned) {
+        stdout.write(
+          'This deletes the older versions of $path on ${vault.config.server}, and keeps no new ones. They cannot be '
+          'restored any more.\nThe current file stays. Type DELETE to go on: ',
+        );
+        if (stdin.readLineSync(encoding: utf8)?.trim() != 'DELETE') throw _UserError('Nothing was changed.');
+      }
+      try {
+        await vault.setVersioned(path, versioned);
+      } on NotOnServerException {
+        throw _UserError('The server does not have this file. Sync it first.');
+      }
+      stdout.writeln(
+        versioned ? 'Older versions are kept from now on.' : 'Only the current version is kept from now on.',
+      );
     case 'folder':
       final changed = vault.changeFolder(_argument(rest, 0, 'folder'), move: args.flag('move'));
       stdout.writeln('Now syncing ${changed.config.folder}. Restart AnTaSync if it is running.');
@@ -298,6 +321,7 @@ String _describe(SyncStatus status) => switch (status.problem) {
   SyncProblem.damagedData => 'Unexpected data from the server: ${status.detail}',
   SyncProblem.serverError => switch (status.detail) {
     '403 invalid-invite' => 'The invite has expired, was already used or belongs to another vault.',
+    '200 protocol-mismatch' => 'AnTaSync and the server do not match. Please update both.',
     '200 not-antasync' => 'There is no AnTaSync server at this address.',
     '507 storage-full' => 'The server is out of storage.',
     _ => 'The server reports an error: ${status.detail}',

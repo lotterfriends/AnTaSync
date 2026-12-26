@@ -15,6 +15,9 @@ import 'state.dart';
 typedef VaultDevice = ({String id, String name, DateTime createdAt, DateTime lastSeen, bool isThis});
 typedef FileVersion = ({int rev, Manifest manifest, DateTime createdAt});
 
+/// The server does not have this file (any more).
+class NotOnServerException implements Exception {}
+
 /// Everything around a vault except the sync itself: setting up, devices, older versions.
 class Vault {
   Vault._(this.config, this.keys, this._store) : _api = Api(config.server, config.token);
@@ -229,6 +232,33 @@ class Vault {
       }
     }
     return versions;
+  }
+
+  /// Decides, for all devices, whether the server keeps older versions of a file. If not, it deletes those it has. Only
+  /// the last content before a deletion is still kept for a while.
+  Future<void> setVersioned(String path, bool versioned) async {
+    final fileId = await keys.fileId(path);
+    for (var attempt = 1; ; attempt++) {
+      try {
+        final current = await _api.file(fileId);
+        final manifest = await keys.openManifest(fileId, current.rev, current.meta);
+        if (manifest.deleted) throw NotOnServerException();
+        final changed = manifest.withVersioned(versioned, device: config.deviceName);
+        final understood = await _api.commit(
+          fileId,
+          baseRev: current.rev,
+          meta: await keys.sealMeta(fileId, current.rev + 1, changed.toJson()),
+          chunks: changed.chunks,
+          versioned: versioned,
+        );
+        if (!understood) throw ApiException(200, 'protocol-mismatch');
+        return;
+      } on ApiException catch (e) {
+        if (e.status == 404) throw NotOnServerException();
+        // The file was changed in between, which is likely for those this is meant for.
+        if (e.code != 'conflict' || attempt == 10) rethrow;
+      }
+    }
   }
 
   /// Puts an older version back into the folder. The next sync sends it to the other devices.
