@@ -90,10 +90,9 @@ export async function createSchema(db: Database): Promise<void> {
     id ${id} PRIMARY KEY, credential_id ${text} NOT NULL, public_key ${text} NOT NULL, origin ${text} NOT NULL,
     mac ${id} NOT NULL, name ${words}, created_at ${int} NOT NULL, last_used ${int}
   ) ${table}`);
-  // Codes that were sent by email. `id` is the hash of the address.
+  // Codes that were sent by email. `id` is the hash of the request, which only the browser that asked knows.
   await db.run(`CREATE TABLE IF NOT EXISTS email_codes (
-    id ${id} PRIMARY KEY, code_hash ${id} NOT NULL, tries ${int} NOT NULL, sent_at ${int} NOT NULL,
-    sent_count ${int} NOT NULL, count_since ${int} NOT NULL
+    id ${id} PRIMARY KEY, email_hash ${id} NOT NULL, code_hash ${id} NOT NULL, tries ${int} NOT NULL, sent_at ${int} NOT NULL
   ) ${table}`);
   if (!stored) await db.run("INSERT INTO info (name, value) VALUES ('schema', ?)", String(SCHEMA_VERSION));
   else if (before < SCHEMA_VERSION) {

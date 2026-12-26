@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, randomInt } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { EMAIL, MAX_EMAIL } from './admin.ts';
+import { EMAIL, MAX_EMAIL, normalizeEmail } from './email.ts';
 import { bad, checkSameOrigin, HttpError, readJson, sameSecret, sendChunk, sendJson, SessionCookie, VAULT_ID } from './http.ts';
 import type { Store, VaultInfo } from './store.ts';
 
@@ -9,9 +9,32 @@ const HOUR = 60 * MINUTE;
 const SESSION_MS = 24 * HOUR;
 const CODE = /^[0-9]{8}$/;
 const CODE_LIMITS = { maxTries: 5, validMs: 15 * MINUTE };
-const SEND_LIMITS = { pauseMs: MINUTE, count: 5, perMs: HOUR };
+const REQUEST = /^[A-Za-z0-9_-]{22}$/;
+/** Lower for one client than for one address, so that nobody alone can use up the codes of someone else. */
+const MAX_CODES_PER_CLIENT = 5;
+const MAX_CODES_PER_ADDRESS = 15;
 /** For all addresses together, so that nobody uses the server to send lots of mail. */
 const MAX_MAILS_PER_HOUR = 100;
+
+/** This computer and private networks, where a proxy may be, for example in another container. */
+const NEARBY = /^(::ffff:)?(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|^::1$|^f[cd]/i;
+
+/**
+ * Tells apart who asks. Behind a proxy nearby, that is the address the proxy added last. What anyone on the internet
+ * sends about themselves is not believed.
+ */
+export function clientOf(req: IncomingMessage): string {
+  const direct = req.socket.remoteAddress;
+  const isProxy = direct === undefined || NEARBY.test(direct);
+  const forwarded = isProxy ? String(req.headers['x-forwarded-for'] ?? '').split(',').at(-1)!.trim() : '';
+  const address = (forwarded || (direct ?? '')).replace(/^::ffff:/, '');
+  if (!address.includes(':')) return address;
+  // With IPv6, one connection has a whole /64.
+  const [head = '', tail] = address.split('::');
+  const groups = head.split(':').filter(Boolean);
+  const rest = tail === undefined ? 0 : 8 - groups.length;
+  return [...groups, ...Array<string>(rest).fill('0')].slice(0, 4).join(':');
+}
 
 export type SendMail = (to: string, subject: string, text: string) => Promise<void>;
 
@@ -24,7 +47,8 @@ export type Account = (req: IncomingMessage, res: ServerResponse, parts: string[
  */
 export function createAccount(store: Store, sendMail: SendMail, changed: (vaultId: string) => void): Account {
   const cookie = new SessionCookie('antasync-account', '/v1/account');
-  let sent: number[] = [];
+  let mails: number[] = [];
+  let requests: { client: string; time: number }[] = [];
 
   let key: Promise<string> | undefined;
   async function loadKey(): Promise<string> {
@@ -50,26 +74,41 @@ export function createAccount(store: Store, sendMail: SendMail, changed: (vaultI
   function emailFrom(body: Record<string, unknown>): string {
     const value = body['email'];
     if (typeof value !== 'string') throw bad('email');
-    const email = value.trim().toLowerCase();
+    const email = value.trim();
     if (email.length > MAX_EMAIL || !EMAIL.test(email)) throw bad('email');
-    return email;
+    return normalizeEmail(email);
   }
 
-  async function sendCode(email: string): Promise<void> {
+  function countRequest(client: string): void {
+    const now = Date.now();
+    requests = requests.filter(({ time }) => time > now - HOUR);
+    if (requests.filter((request) => request.client === client).length >= MAX_CODES_PER_CLIENT) {
+      throw new HttpError(429, 'too-many-requests');
+    }
+    requests.push({ client, time: now });
+  }
+
+  async function sendCode(request: string, email: string): Promise<void> {
     if ((await store.vaultsOf(email)).length === 0) return;
     const now = Date.now();
-    sent = sent.filter((time) => time > now - HOUR);
-    if (sent.length >= MAX_MAILS_PER_HOUR) return console.error('Too many sign-in codes within an hour, sending no more.');
+    mails = mails.filter((time) => time > now - HOUR);
     const code = String(randomInt(1e8)).padStart(8, '0');
-    if (!(await store.saveEmailCode(email, code, SEND_LIMITS))) return;
-    sent.push(now);
-    await sendMail(
-      email,
-      'Your AnTaSync code',
-      `Your code to sign in to AnTaSync is ${code.slice(0, 4)} ${code.slice(4)}\n\n` +
-        'It is valid for 15 minutes and works once. By entering it you also confirm this email address.\n\n' +
-        'If you did not ask for it, ignore this message, and do not give the code to anyone.\n',
-    );
+    if (mails.length >= MAX_MAILS_PER_HOUR || !(await store.saveEmailCode(request, email, code, MAX_CODES_PER_ADDRESS))) {
+      return console.warn('Too many sign-in codes within an hour, one was not sent.');
+    }
+    mails.push(now);
+    try {
+      await sendMail(
+        email,
+        'Your AnTaSync code',
+        `Your code to sign in to AnTaSync is ${code.slice(0, 4)} ${code.slice(4)}\n\n` +
+          'It is valid for 15 minutes and works once. By entering it you also confirm this email address.\n\n' +
+          'If you did not ask for it, ignore this message, and do not give the code to anyone.\n',
+      );
+    } catch (error) {
+      await store.forgetEmailCode(request);
+      throw error;
+    }
   }
 
   /** Everything but the operator's own settings. */
@@ -88,14 +127,22 @@ export function createAccount(store: Store, sendMail: SendMail, changed: (vaultI
     if (route === 'POST /code') {
       const email = emailFrom(await readJson(req));
       // The answer is the same for every address and does not wait, so that nobody learns who uses this server.
-      sendCode(email).catch((error: unknown) => console.error('Could not send a sign-in code:', (error as Error).message));
-      return done();
+      countRequest(clientOf(req));
+      const request = randomBytes(16).toString('base64url');
+      sendCode(request, email).catch((error: unknown) => console.error('Could not send a sign-in code:', (error as Error).message));
+      // Only the browser that asked can use the code, so nobody else can use up its tries.
+      return sendJson(res, 200, { request });
     }
     if (route === 'POST /session') {
       const body = await readJson(req);
       const email = emailFrom(body);
-      const code = body['code'];
-      if (typeof code !== 'string' || !CODE.test(code) || !(await store.redeemEmailCode(email, code, CODE_LIMITS))) {
+      const { code, request } = body;
+      if (typeof request !== 'string' || !REQUEST.test(request)) throw bad('request');
+      if (
+        typeof code !== 'string' ||
+        !CODE.test(code) ||
+        !(await store.redeemEmailCode(request, email, code, CODE_LIMITS))
+      ) {
         throw new HttpError(401, 'wrong-code');
       }
       const session = `${Buffer.from(email).toString('base64url')}.${Date.now() + SESSION_MS}`;
