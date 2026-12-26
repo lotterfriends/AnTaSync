@@ -1,5 +1,8 @@
 import type { Database } from './database.ts';
 
+/** Raise it with every change of the tables, and add the step from the version before to `createSchema`. */
+const SCHEMA_VERSION = 1;
+
 const DIALECTS = {
   sqlite: { id: 'TEXT', hash: 'BLOB', int: 'INTEGER', text: 'TEXT', table: 'STRICT', keyed: 'STRICT, WITHOUT ROWID' },
   postgres: { id: 'TEXT', hash: 'BYTEA', int: 'BIGINT', text: 'TEXT', table: '', keyed: '' },
@@ -16,6 +19,11 @@ const DIALECTS = {
 
 export async function createSchema(db: Database): Promise<void> {
   const { id, hash, int, text, table, keyed } = DIALECTS[db.kind];
+  await db.run(`CREATE TABLE IF NOT EXISTS info (name ${id} PRIMARY KEY, value ${id} NOT NULL) ${keyed}`);
+  const [stored] = await db.all("SELECT value FROM info WHERE name = 'schema'");
+  if (Number(stored?.['value'] ?? 0) > SCHEMA_VERSION) {
+    throw new Error('It was already used by a newer version of the server. Please update this one.');
+  }
   await db.run(`CREATE TABLE IF NOT EXISTS vaults (
     id ${id} PRIMARY KEY, seq ${int} NOT NULL DEFAULT 0, created_at ${int} NOT NULL
   ) ${table}`);
@@ -52,4 +60,13 @@ export async function createSchema(db: Database): Promise<void> {
     PRIMARY KEY (vault_id, id),
     FOREIGN KEY (vault_id) REFERENCES vaults (id)
   ) ${keyed}`);
+  // Which run of the server made the commits from `first_seq` on. See `Store.changes`.
+  await db.run(`CREATE TABLE IF NOT EXISTS epochs (
+    vault_id ${id} NOT NULL, id ${id} NOT NULL, first_seq ${int} NOT NULL,
+    PRIMARY KEY (vault_id, id), UNIQUE (vault_id, first_seq),
+    FOREIGN KEY (vault_id) REFERENCES vaults (id)
+  ) ${keyed}`);
+  // Vaults that are gone, but may have left chunk files behind.
+  await db.run(`CREATE TABLE IF NOT EXISTS deleted_vaults (id ${id} PRIMARY KEY) ${keyed}`);
+  if (!stored) await db.run("INSERT INTO info (name, value) VALUES ('schema', ?)", String(SCHEMA_VERSION));
 }

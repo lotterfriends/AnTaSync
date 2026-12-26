@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, readdirSync, rmSync } from 'node:fs';
-import { mkdir, open, readdir, rename, rm, unlink, type FileHandle } from 'node:fs/promises';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdir, open, rename, rm, unlink, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openDatabase, type Database, type Queries } from './database.ts';
 import { createSchema } from './schema.ts';
@@ -23,11 +23,24 @@ export interface Change {
   meta: string;
 }
 
+export interface ChangePage {
+  changes: Change[];
+  cursor: number;
+  more: boolean;
+  head: number;
+  epoch: string;
+}
+
+export type Registration = { deviceId: string; token: string };
+
 export type CommitResult =
   | { status: 'ok'; rev: number; seq: number }
   | { status: 'conflict'; rev: number }
   | { status: 'no-vault' }
   | { status: 'missing-chunks'; missing: string[] };
+
+/** The chosen device id is taken. */
+export class DeviceExistsError extends Error {}
 
 const newToken = (): string => randomBytes(32).toString('base64url');
 const placeholders = (count: number, one = '?'): string => Array(count).fill(one).join(', ');
@@ -48,6 +61,8 @@ export class Store {
   readonly #tmpDir: string;
   /** The last operation on each chunk that changes both its row and its file. */
   readonly #chunkLocks = new Map<string, Promise<unknown>>();
+  /** Stands for this run of the server. A restored backup never knows the epochs that came after it. */
+  readonly #epoch = randomBytes(16).toString('hex');
 
   private constructor(db: Database, dataDir: string) {
     this.#db = db;
@@ -62,11 +77,43 @@ export class Store {
     const db = await openDatabase(databaseUrl, dataDir);
     try {
       await createSchema(db);
-      return new Store(db, dataDir);
+      const store = new Store(db, dataDir);
+      await store.#checkPair(join(dataDir, 'instance'));
+      return store;
     } catch (error) {
       await db.close();
       throw error;
     }
+  }
+
+  /**
+   * Makes sure that database and data folder belong together. With another database, all chunks would be unknown,
+   * and with another folder, they would all be missing.
+   */
+  async #checkPair(file: string): Promise<void> {
+    let inFolder: string | undefined;
+    try {
+      inFolder = readFileSync(file, 'utf8').trim();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    const [row] = await this.#db.all("SELECT value FROM info WHERE name = 'instance'");
+    const inDatabase = row && String(row['value']);
+    if (inFolder && inFolder === inDatabase) return;
+
+    const hasVaults = (await this.listVaults()).length > 0;
+    const hasChunks = readdirSync(this.#chunkDir).length > 0;
+    // One side without the mark is fine if it is still empty, or if neither has one yet (up to version 0.1).
+    const fits = inDatabase ? !inFolder && !hasVaults && !hasChunks : hasVaults ? !inFolder : !hasChunks;
+    if (!fits) {
+      throw new Error(
+        'It does not belong to this data folder. Set ANTASYNC_DATA and ANTASYNC_DATABASE_URL as they were before. ' +
+          'To start anew with another database, use an empty data folder. Nothing was changed.',
+      );
+    }
+    const instance = inDatabase ?? inFolder ?? randomBytes(16).toString('hex');
+    if (!inFolder) writeFileSync(file, instance + '\n', { mode: 0o600, flush: true });
+    if (!inDatabase) await this.#db.run("INSERT INTO info (name, value) VALUES ('instance', ?)", instance);
   }
 
   close(): Promise<void> {
@@ -80,7 +127,7 @@ export class Store {
 
   // --- Vaults and devices -------------------------------------------------------------------
 
-  createVault(vaultId: string, encName: string): Promise<{ deviceId: string; token: string } | undefined> {
+  createVault(vaultId: string, deviceId: string, encName: string): Promise<Registration | undefined> {
     return this.#db.transaction(async (tx) => {
       const created = await tx.run(
         this.#db.kind === 'mysql'
@@ -89,7 +136,10 @@ export class Store {
         vaultId,
         Date.now(),
       );
-      return created === 0 ? undefined : this.#addDevice(tx, vaultId, encName);
+      if (created === 0) return undefined;
+      // The same key again after a deletion: its new chunks must not be taken for leftovers.
+      await tx.run('DELETE FROM deleted_vaults WHERE id = ?', vaultId);
+      return this.#addDevice(tx, vaultId, deviceId, encName);
     });
   }
 
@@ -106,10 +156,11 @@ export class Store {
       // Nothing new can refer to the vault while its row is held.
       const [vault] = await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
       if (!vault) return false;
-      for (const table of ['version_chunks', 'versions', 'files', 'chunks', 'invites', 'devices']) {
+      for (const table of ['version_chunks', 'versions', 'files', 'chunks', 'epochs', 'invites', 'devices']) {
         await tx.run(`DELETE FROM ${table} WHERE vault_id = ?`, vaultId);
       }
       await tx.run('DELETE FROM vaults WHERE id = ?', vaultId);
+      await tx.run('INSERT INTO deleted_vaults (id) VALUES (?)', vaultId);
       return true;
     });
     if (deleted) await this.#removeChunkDir(vaultId);
@@ -126,9 +177,9 @@ export class Store {
     return this.#db.kind === 'sqlite' ? '' : ' FOR UPDATE';
   }
 
-  async #addDevice(tx: Queries, vaultId: string, encName: string): Promise<{ deviceId: string; token: string }> {
+  async #addDevice(tx: Queries, vaultId: string, deviceId: string, encName: string): Promise<Registration> {
+    if ((await tx.all('SELECT 1 FROM devices WHERE id = ?', deviceId)).length > 0) throw new DeviceExistsError();
     const token = newToken();
-    const deviceId = randomBytes(16).toString('hex');
     const now = Date.now();
     await tx.run(
       'INSERT INTO devices (id, vault_id, token_hash, enc_name, created_at, last_seen) VALUES (?, ?, ?, ?, ?, ?)',
@@ -168,28 +219,45 @@ export class Store {
     }));
   }
 
-  async removeDevice(vaultId: string, deviceId: string): Promise<boolean> {
-    return (await this.#db.run('DELETE FROM devices WHERE vault_id = ? AND id = ?', vaultId, deviceId)) > 0;
+  /** Also withdraws all open invites, because the device could come back with one of them. */
+  removeDevice(vaultId: string, deviceId: string): Promise<boolean> {
+    return this.#db.transaction(async (tx) => {
+      const removed = await tx.run('DELETE FROM devices WHERE vault_id = ? AND id = ?', vaultId, deviceId);
+      if (removed > 0) await tx.run('DELETE FROM invites WHERE vault_id = ?', vaultId);
+      return removed > 0;
+    });
   }
 
-  async createInvite(vaultId: string, ttlMs: number): Promise<{ invite: string; expiresAt: number }> {
-    const invite = newToken();
-    const expiresAt = Date.now() + ttlMs;
-    await this.#db.run(
-      'INSERT INTO invites (token_hash, vault_id, expires_at) VALUES (?, ?, ?)',
-      digest(invite),
-      vaultId,
-      expiresAt,
-    );
-    return { invite, expiresAt };
+  /** Without `deviceId`, the operator of the server invites. Returns undefined if the device was just removed. */
+  createInvite(
+    vaultId: string,
+    ttlMs: number,
+    deviceId?: string,
+  ): Promise<{ invite: string; expiresAt: number } | undefined> {
+    return this.#db.transaction(async (tx) => {
+      // Holding the row of the device makes its removal wait, and then take this invite along.
+      if (deviceId && (await tx.all(`SELECT id FROM devices WHERE id = ?${this.#forUpdate}`, deviceId)).length === 0) {
+        return undefined;
+      }
+      const invite = newToken();
+      const expiresAt = Date.now() + ttlMs;
+      await tx.run(
+        'INSERT INTO invites (token_hash, vault_id, expires_at) VALUES (?, ?, ?)',
+        digest(invite),
+        vaultId,
+        expiresAt,
+      );
+      return { invite, expiresAt };
+    });
   }
 
   /** Uses up the invite and registers a device. Returns undefined for an unknown, used or expired invite. */
   redeemInvite(
     invite: string,
     vaultId: string,
+    deviceId: string,
     encName: string,
-  ): Promise<{ deviceId: string; token: string } | undefined> {
+  ): Promise<Registration | undefined> {
     return this.#db.transaction(async (tx) => {
       const used = await tx.run(
         'DELETE FROM invites WHERE token_hash = ? AND vault_id = ? AND expires_at > ?',
@@ -197,16 +265,33 @@ export class Store {
         vaultId,
         Date.now(),
       );
-      return used === 0 ? undefined : this.#addDevice(tx, vaultId, encName);
+      return used === 0 ? undefined : this.#addDevice(tx, vaultId, deviceId, encName);
     });
   }
 
   // --- File versions ------------------------------------------------------------------------
 
-  async changes(
-    vaultId: string,
-    since: number,
-  ): Promise<{ changes: Change[]; cursor: number; more: boolean; head: number }> {
+  /** The run of the server that made the commit `seq`, or '' if there is none on record. */
+  async #epochAt(vaultId: string, seq: number): Promise<string> {
+    const [row] = await this.#db.all(
+      'SELECT id FROM epochs WHERE vault_id = ? AND first_seq <= ? ORDER BY first_seq DESC LIMIT 1',
+      vaultId,
+      seq,
+    );
+    return String(row?.['id'] ?? '');
+  }
+
+  /**
+   * What was committed after `since`. Returns undefined if `epoch` does not fit to `since`: the client got its cursor
+   * from a history that is gone, because an older backup was restored, even if `seq` has caught up since then.
+   */
+  async changes(vaultId: string, since: number, epoch?: string): Promise<ChangePage | undefined> {
+    if (epoch !== undefined && epoch !== (await this.#epochAt(vaultId, since))) return undefined;
+    const page = await this.#changes(vaultId, since);
+    return { ...page, epoch: await this.#epochAt(vaultId, page.cursor) };
+  }
+
+  async #changes(vaultId: string, since: number): Promise<Omit<ChangePage, 'epoch'>> {
     const [vault] = await this.#db.all('SELECT seq FROM vaults WHERE id = ?', vaultId);
     const head = Number(vault?.['seq'] ?? 0);
     const joined = `FROM files f
@@ -262,6 +347,9 @@ export class Store {
       const rev = baseRev + 1;
       const seq = Number(vault['seq']) + 1;
       await tx.run('UPDATE vaults SET seq = ? WHERE id = ?', seq, vaultId);
+      if ((await tx.all('SELECT 1 FROM epochs WHERE vault_id = ? AND id = ?', vaultId, this.#epoch)).length === 0) {
+        await tx.run('INSERT INTO epochs (vault_id, id, first_seq) VALUES (?, ?, ?)', vaultId, this.#epoch, seq);
+      }
       await tx.run(
         'UPDATE versions SET superseded_at = ? WHERE vault_id = ? AND file_id = ? AND rev = ?',
         now,
@@ -451,10 +539,12 @@ export class Store {
         });
       }
     }
-    // What is left of vaults whose deletion was cut off. Listed before the vaults, so that a new one is safe.
-    const dirs = await readdir(this.#chunkDir);
-    const vaults = new Set(await this.listVaults());
-    for (const vaultId of dirs) if (!vaults.has(vaultId)) await this.#removeChunkDir(vaultId);
+    // What is left of deleted vaults, because the server stopped halfway or an upload was still running. Only folders
+    // on record are removed: one that is merely unknown may belong to another database.
+    for (const row of await this.#db.all('SELECT id FROM deleted_vaults')) {
+      await this.#removeChunkDir(String(row['id']));
+      await this.#db.run('DELETE FROM deleted_vaults WHERE id = ?', String(row['id']));
+    }
     return { versions, chunks };
   }
 }

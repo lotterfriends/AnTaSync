@@ -43,8 +43,8 @@ async function printInvite(store: Store, requested: string | undefined): Promise
   const vaults = await store.listVaults();
   const vaultId = requested ?? (vaults.length === 1 ? vaults[0] : undefined);
   if (!vaultId || !vaults.includes(vaultId)) fail(`Name one of these vaults: ${vaults.join(', ') || '(none)'}`);
-  const { invite } = await store.createInvite(vaultId, RECOVERY_INVITE_TTL);
-  console.log(`Invite for vault ${vaultId}, valid once within the next hour:\n${invite}`);
+  const created = await store.createInvite(vaultId, RECOVERY_INVITE_TTL);
+  console.log(`Invite for vault ${vaultId}, valid once within the next hour:\n${created!.invite}`);
 }
 
 function serve(store: Store): void {
@@ -101,7 +101,7 @@ async function openStore(): Promise<Store> {
       const { code, message } = error as NodeJS.ErrnoException;
       // 57P03: PostgreSQL is starting up.
       const starting = code === 'ECONNREFUSED' || code === 'ENOTFOUND' || code === 'EAI_AGAIN' || code === '57P03';
-      if (left === 0 || !starting) fail(`Could not open the database: ${message || code}`);
+      if (left === 0 || !starting) fail(`Could not use the database: ${message || code}`);
       if (left === 15) console.log('Waiting for the database ...');
       await sleep(2000);
     }
