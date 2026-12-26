@@ -23,6 +23,7 @@ AnTaSync: end-to-end encrypted file sync
   antasync recovery-key                          Show the recovery key
   antasync reset                                 Compare everything again next time (deletes nothing)
   antasync leave                                 Sign this device out (the files stay)
+  antasync delete-server-data                    Delete everything on the server, for all devices
 
 Options:
 ''';
@@ -116,6 +117,14 @@ Future<void> _run(ArgResults args) async {
     case 'leave':
       await vault.leave();
       stdout.writeln('Signed out. The files in ${vault.config.folder} are still there.');
+    case 'delete-server-data':
+      stdout.write(
+        'This deletes all files, versions and devices of your vault on ${vault.config.server}, for good and for all '
+        'devices.\nThe files in the synced folders stay, but are no longer synced. Type DELETE to go on: ',
+      );
+      if (stdin.readLineSync(encoding: utf8)?.trim() != 'DELETE') throw _UserError('Nothing was deleted.');
+      await vault.deleteFromServer();
+      stdout.writeln('Deleted. The files in ${vault.config.folder} are still there.');
     default:
       throw _UserError('Unknown command: $command. See "antasync --help".');
   }

@@ -99,6 +99,7 @@ local machine, or explicit consent of the user) and do not follow redirects.
 | `POST /invites`               |                              | 201 `{invite, expiresAt}`                                   |
 | `GET /devices`                |                              | `{devices: [{deviceId, encName, createdAt, lastSeen}]}`     |
 | `DELETE /devices/:deviceId`   |                              | 204                                                         |
+| `DELETE /vault`               | `{vaultId}`                  | 204. Erases the whole vault, see below                      |
 | `GET /changes?since=N&wait=S` |                              | `{changes: [{fileId, rev, seq, meta}], cursor, more, head}` |
 | `GET /files/:fileId`          |                              | `{fileId, rev, seq, meta}`: the current version             |
 | `PUT /files/:fileId`          | `{baseRev, meta, chunks}`    | `{rev, seq}`                                                |
@@ -112,7 +113,7 @@ Errors have the form `{error: "<code>"}`:
 | Status | Code             | Meaning                                                              |
 | ------ | ---------------- | -------------------------------------------------------------------- |
 | 400    | `bad-request`    | Malformed request, `detail` names the field                          |
-| 401    | `unauthorized`   | Unknown token, or the device was removed                             |
+| 401    | `unauthorized`   | Unknown token, or the device or the whole vault was removed          |
 | 403    | `invalid-invite` | The invite is unknown, used, expired or belongs to another vault     |
 | 404    | `not-found`      |                                                                      |
 | 409    | `conflict`       | `baseRev` is not current, `rev` names the current revision           |
@@ -120,6 +121,12 @@ Errors have the form `{error: "<code>"}`:
 | 413    | `too-large`      |                                                                      |
 | 422    | `missing-chunks` | `missing` names chunks that still have to be uploaded                |
 | 507    | `storage-full`   |                                                                      |
+
+### Deleting a vault
+
+`DELETE /vault` erases the devices, invites, files, versions and chunks of the vault at once and for good. Any device
+of the vault may do this. `vaultId` has to be its own vault, as a safeguard against stray requests. From then on every
+token of the vault answers with 401. Clients should ask the user for an explicit confirmation, and keep local files.
 
 ### Following changes
 

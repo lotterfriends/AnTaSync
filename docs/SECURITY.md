@@ -23,6 +23,14 @@ files nor to change them unnoticed.
 - Delete data or refuse to deliver it. This is why sync is not a backup.
 - Show an old state to a **newly** paired device. Devices that know a newer state notice it.
 
+## Deleting your data
+
+- Deleting a file leaves its older versions on the server for the retention time (30 days by default). After that an
+  encrypted note remains that the file existed, so that devices that were away for long learn about the deletion.
+- “Delete all data on the server” erases the whole vault at once: files, versions, notes about deleted files, names of
+  devices, access tokens and invites. The only copies left are backups that the operator of the server made.
+- Every connected device can do this, also a stolen one until it is locked out. Sync does not replace a backup.
+
 ## What is out of scope
 
 - **The devices themselves.** The files are stored there unencrypted, and the key next to them: on Linux in

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readdirSync, rmSync } from 'node:fs';
-import { mkdir, open, rename, unlink, type FileHandle } from 'node:fs/promises';
+import { mkdir, open, readdir, rename, rm, unlink, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openDatabase, type Database, type Queries } from './database.ts';
 import { createSchema } from './schema.ts';
@@ -26,6 +26,7 @@ export interface Change {
 export type CommitResult =
   | { status: 'ok'; rev: number; seq: number }
   | { status: 'conflict'; rev: number }
+  | { status: 'no-vault' }
   | { status: 'missing-chunks'; missing: string[] };
 
 const newToken = (): string => randomBytes(32).toString('base64url');
@@ -94,6 +95,35 @@ export class Store {
 
   async listVaults(): Promise<string[]> {
     return (await this.#db.all('SELECT id FROM vaults ORDER BY created_at')).map((r) => String(r['id']));
+  }
+
+  /**
+   * Erases a vault: devices, invites, files with all versions, and the chunks. Returns false if there is none.
+   * Should the server stop halfway, the next cleanup removes the chunk files that are left.
+   */
+  async deleteVault(vaultId: string): Promise<boolean> {
+    const deleted = await this.#db.transaction(async (tx) => {
+      // Nothing new can refer to the vault while its row is held.
+      const [vault] = await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
+      if (!vault) return false;
+      for (const table of ['version_chunks', 'versions', 'files', 'chunks', 'invites', 'devices']) {
+        await tx.run(`DELETE FROM ${table} WHERE vault_id = ?`, vaultId);
+      }
+      await tx.run('DELETE FROM vaults WHERE id = ?', vaultId);
+      return true;
+    });
+    if (deleted) await this.#removeChunkDir(vaultId);
+    return deleted;
+  }
+
+  #removeChunkDir(vaultId: string): Promise<void> {
+    // An upload may add a file at the same moment. It removes that again itself, so another try helps.
+    return rm(join(this.#chunkDir, vaultId), { recursive: true, force: true, maxRetries: 5 });
+  }
+
+  /** Added to a query inside a transaction to hold the row. SQLite runs one transaction at a time anyway. */
+  get #forUpdate(): string {
+    return this.#db.kind === 'sqlite' ? '' : ' FOR UPDATE';
   }
 
   async #addDevice(tx: Queries, vaultId: string, encName: string): Promise<{ deviceId: string; token: string }> {
@@ -218,8 +248,8 @@ export class Store {
   commit(vaultId: string, fileId: string, baseRev: number, meta: string, chunkIds: string[]): Promise<CommitResult> {
     return this.#db.transaction(async (tx): Promise<CommitResult> => {
       // Holding the row of the vault makes commits take turns, so that `seq` becomes visible in order.
-      const lock = this.#db.kind === 'sqlite' ? '' : ' FOR UPDATE';
-      const [vault] = await tx.all(`SELECT seq FROM vaults WHERE id = ?${lock}`, vaultId);
+      const [vault] = await tx.all(`SELECT seq FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
+      if (!vault) return { status: 'no-vault' };
       const [file] = await tx.all('SELECT rev FROM files WHERE vault_id = ? AND file_id = ?', vaultId, fileId);
       const current = Number(file?.['rev'] ?? 0);
       if (current !== baseRev) return { status: 'conflict', rev: current };
@@ -230,7 +260,7 @@ export class Store {
 
       const now = Date.now();
       const rev = baseRev + 1;
-      const seq = Number(vault!['seq']) + 1;
+      const seq = Number(vault['seq']) + 1;
       await tx.run('UPDATE vaults SET seq = ? WHERE id = ?', seq, vaultId);
       await tx.run(
         'UPDATE versions SET superseded_at = ? WHERE vault_id = ? AND file_id = ? AND rev = ?',
@@ -346,13 +376,19 @@ export class Store {
           chunkId,
         );
         if (known > 0) return;
-        await this.#db.run(
-          'INSERT INTO chunks (vault_id, id, size, touched_at) VALUES (?, ?, ?, ?)',
-          vaultId,
-          chunkId,
-          data.length,
-          now,
-        );
+        try {
+          await this.#db.run(
+            'INSERT INTO chunks (vault_id, id, size, touched_at) VALUES (?, ?, ?, ?)',
+            vaultId,
+            chunkId,
+            data.length,
+            now,
+          );
+        } catch (error) {
+          // For example because the vault was just deleted. No file may stay behind without a row.
+          await unlink(target).catch(() => {});
+          throw error;
+        }
       });
     } catch (error) {
       await unlink(tmp).catch(() => {});
@@ -415,6 +451,10 @@ export class Store {
         });
       }
     }
+    // What is left of vaults whose deletion was cut off. Listed before the vaults, so that a new one is safe.
+    const dirs = await readdir(this.#chunkDir);
+    const vaults = new Set(await this.listVaults());
+    for (const vaultId of dirs) if (!vaults.has(vaultId)) await this.#removeChunkDir(vaultId);
     return { versions, chunks };
   }
 }

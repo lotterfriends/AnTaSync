@@ -116,10 +116,17 @@ async function main(): Promise<void> {
     const store = await openStore();
     await printInvite(store, argument);
     await store.close();
+  } else if (command === 'delete-vault') {
+    if (!argument) fail('Name the vault to delete. This cannot be undone.');
+    const store = await openStore();
+    const deleted = await store.deleteVault(argument);
+    await store.close();
+    if (!deleted) fail(`There is no vault ${argument}.`);
+    console.log(`Deleted vault ${argument} with everything in it.`);
   } else if (command === 'setup-token') {
     console.log(loadSetupToken());
   } else {
-    fail('Usage: antasync-server [serve | setup-token | invite [vaultId]]');
+    fail('Usage: antasync-server [serve | setup-token | invite [vaultId] | delete-vault vaultId]');
   }
 }
 

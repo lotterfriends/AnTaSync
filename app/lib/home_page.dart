@@ -182,6 +182,18 @@ class StatusView extends StatelessWidget {
     }
   }
 
+  Future<void> _deleteServerData(BuildContext context) async {
+    final yes = await showDialog<bool>(context: context, builder: (_) => const _DeleteServerDataDialog());
+    if (yes != true || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await controller.deleteServerData();
+      messenger.showSnackBar(const SnackBar(content: Text('Your data on the server is deleted.')));
+    } on Exception catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Not deleted. ${describeError(e)}')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final vault = controller.vault!;
@@ -247,6 +259,12 @@ class StatusView extends StatelessWidget {
             title: const Text('Sign this device out'),
             onTap: () => _leave(context),
           ),
+          ListTile(
+            leading: const Icon(Icons.delete_forever_outlined),
+            title: const Text('Delete all data on the server'),
+            subtitle: const Text('For all devices. The files in your folders stay.'),
+            onTap: () => _deleteServerData(context),
+          ),
           if (!Platform.isAndroid)
             ListTile(
               leading: const Icon(Icons.close),
@@ -256,6 +274,59 @@ class StatusView extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// Asks to type a word, because there is no way back.
+class _DeleteServerDataDialog extends StatefulWidget {
+  const _DeleteServerDataDialog();
+
+  @override
+  State<_DeleteServerDataDialog> createState() => _DeleteServerDataDialogState();
+}
+
+class _DeleteServerDataDialogState extends State<_DeleteServerDataDialog> {
+  static const _word = 'DELETE';
+  bool _confirmed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: const Text('Delete all data on the server?'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 16,
+        children: [
+          const Text(
+            'All files, older versions, deleted files and devices of your vault are erased on the server at once. '
+            'This cannot be undone, not even with the recovery key.\n\n'
+            'The files in the synced folders stay on every device, but are no longer synced.',
+          ),
+          TextField(
+            autofocus: true,
+            autocorrect: false,
+            decoration: const InputDecoration(labelText: 'Type $_word to confirm'),
+            onChanged: (text) => setState(() => _confirmed = text.trim() == _word),
+          ),
+        ],
+      ),
+      scrollable: true,
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+        FilledButton(
+          style: _confirmed
+              ? ButtonStyle(
+                  backgroundColor: WidgetStatePropertyAll(colors.error),
+                  foregroundColor: WidgetStatePropertyAll(colors.onError),
+                )
+              : null,
+          onPressed: _confirmed ? () => Navigator.pop(context, true) : null,
+          child: const Text('Delete everything'),
+        ),
+      ],
     );
   }
 }

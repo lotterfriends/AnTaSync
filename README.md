@@ -63,6 +63,9 @@ If you have to name yourself as the operator, put your own pages into the folder
 For a backup, stop the server and copy the data folder, together with a dump of the database if you use PostgreSQL or
 MySQL. Both have to be from the same time.
 
+If someone asks you as the operator to delete their data, and no device of theirs is connected any more, run
+`antasync-server delete-vault <vaultId>`.
+
 ### PostgreSQL and MySQL
 
 By default the server keeps its database in an SQLite file. **Stay with it unless you have a reason not to.** A database
@@ -119,6 +122,8 @@ your own user, without root.
 - **Sync** has the settings. “Change” next to the folder syncs another one, and moves your files there if you like.
   “Appearance” switches between light, dark and the setting of the system. Colors, accent color and font come from
   the desktop, or on Android 12 and later from the wallpaper.
+- “Delete all data on the server”, also under **Sync**, erases your vault on the server for good and for all devices.
+  The files in the synced folders stay. The command is `antasync delete-server-data`.
 - The **tray icon** shows the state of the sync and opens the app or the folder. Closing the window does not stop
   syncing, “Quit” does.
 

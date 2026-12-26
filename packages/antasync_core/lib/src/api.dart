@@ -159,6 +159,9 @@ class Api {
     ];
   }
 
+  Future<void> deleteVault(String vaultId) =>
+      _send('DELETE', '/vault', json: {'vaultId': vaultId}, timeout: const Duration(minutes: 10));
+
   Future<void> removeDevice(String deviceId) => _send('DELETE', '/devices/$deviceId');
 
   /// Files changed after [since]. With [waitSeconds], an empty answer is held back until there is one.
