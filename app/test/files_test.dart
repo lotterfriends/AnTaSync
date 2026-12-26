@@ -4,11 +4,11 @@ import 'dart:typed_data';
 import 'package:antasync/controller.dart';
 import 'package:antasync/main.dart';
 import 'package:antasync_core/antasync_core.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('the file view browses, renames and deletes', (tester) async {
+  testWidgets('the file view browses, renames and deletes, and the appearance can be set', (tester) async {
     tester.view.physicalSize = const Size(1000, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -55,6 +55,15 @@ void main() {
     await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
     expect(letter.parent.listSync(), isEmpty);
+
+    await tester.tap(find.text('Sync'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Like the system'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Dark').last);
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(find.text('Appearance'))).brightness, Brightness.dark);
+    expect(AppController(store).themeMode, ThemeMode.dark);
 
     await tester.pumpWidget(const SizedBox());
   });
