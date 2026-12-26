@@ -147,6 +147,17 @@ test('long change lists come in pages', async () => {
   assert.deepEqual([second.changes.length, second.more, second.cursor], [1, false, 501]);
 });
 
+test('a chunk whose file is lost can be uploaded again', async () => {
+  const { vaultId, token } = await newVault();
+  const chunk = id();
+  await call('PUT', `/chunks/${chunk}`, token, randomBytes(100));
+  rmSync(join(dir, 'chunks', vaultId), { recursive: true });
+  assert.equal((await call('GET', `/chunks/${chunk}`, token)).status, 404);
+  assert.deepEqual((await call('POST', '/chunks/missing', token, { ids: [chunk] })).json.missing, [chunk]);
+  await call('PUT', `/chunks/${chunk}`, token, randomBytes(100));
+  assert.equal((await call('GET', `/chunks/${chunk}`, token)).status, 200);
+});
+
 test('cleanup keeps current versions and drops old ones with their chunks', async () => {
   const { vaultId } = await newVault();
   const [oldChunk, newChunk, file] = [id(), id(), id()];
@@ -156,10 +167,10 @@ test('cleanup keeps current versions and drops old ones with their chunks', asyn
   store.commit(vaultId, file, 1, 'eA', [newChunk]);
 
   store.cleanup(60_000, 0);
-  assert.ok(store.findChunk(vaultId, oldChunk), 'still within the retention');
+  assert.ok(store.hasChunk(vaultId, oldChunk), 'still within the retention');
   store.cleanup(-1, -1);
-  assert.equal(store.findChunk(vaultId, oldChunk), undefined);
-  assert.ok(store.findChunk(vaultId, newChunk));
+  assert.equal(store.hasChunk(vaultId, oldChunk), false);
+  assert.ok(store.hasChunk(vaultId, newChunk));
   const files = readdirSync(join(dir, 'chunks', vaultId), { recursive: true }).map(String);
   assert.ok(files.some((f) => f.endsWith(newChunk)) && !files.some((f) => f.endsWith(oldChunk)));
   assert.deepEqual(store.history(vaultId, file).map((v) => v.rev), [2]);

@@ -28,15 +28,15 @@ void main() {
     workerA.status.listen((s) => last = s);
 
     a.write('new.txt', 'hello');
-    await eventually(() => b.contents['new.txt'] == 'hello');
+    await eventually(() => b.read('new.txt') == 'hello');
     b.write('Folder/reply.txt', 'hello too');
-    await eventually(() => a.contents['Folder/reply.txt'] == 'hello too');
+    await eventually(() => a.read('Folder/reply.txt') == 'hello too');
 
     await server.stop();
     a.write('offline.txt', 'x');
     await eventually(() => last?.phase == SyncPhase.offline);
     await server.restart();
-    await eventually(() => b.contents['offline.txt'] == 'x', seconds: 40);
+    await eventually(() => b.read('offline.txt') == 'x', seconds: 40);
 
     await eventually(() => last?.phase == SyncPhase.idle);
     var updates = 0;

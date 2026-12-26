@@ -6,9 +6,10 @@ import 'messages.dart';
 
 /// All files of the vault, deleted ones included.
 class FilesPage extends StatefulWidget {
-  const FilesPage({super.key, required this.controller});
+  const FilesPage({super.key, required this.controller, this.onlyDeleted = false});
 
   final AppController controller;
+  final bool onlyDeleted;
 
   @override
   State<FilesPage> createState() => _FilesPageState();
@@ -17,7 +18,7 @@ class FilesPage extends StatefulWidget {
 class _FilesPageState extends State<FilesPage> {
   late final List<Manifest> _files = widget.controller.vault!.knownFiles();
   String _filter = '';
-  bool _onlyDeleted = false;
+  late bool _onlyDeleted = widget.onlyDeleted;
 
   @override
   Widget build(BuildContext context) {
@@ -59,7 +60,7 @@ class _FilesPageState extends State<FilesPage> {
                         onTap: () => Navigator.push(
                           context,
                           MaterialPageRoute<void>(
-                            builder: (_) => _HistoryPage(controller: widget.controller, path: shown[i].path),
+                            builder: (_) => HistoryPage(controller: widget.controller, path: shown[i].path),
                           ),
                         ),
                       ),
@@ -72,17 +73,18 @@ class _FilesPageState extends State<FilesPage> {
   }
 }
 
-class _HistoryPage extends StatefulWidget {
-  const _HistoryPage({required this.controller, required this.path});
+/// The versions of one file.
+class HistoryPage extends StatefulWidget {
+  const HistoryPage({super.key, required this.controller, required this.path});
 
   final AppController controller;
   final String path;
 
   @override
-  State<_HistoryPage> createState() => _HistoryPageState();
+  State<HistoryPage> createState() => _HistoryPageState();
 }
 
-class _HistoryPageState extends State<_HistoryPage> {
+class _HistoryPageState extends State<HistoryPage> {
   bool _busy = false;
 
   Future<void> _restore(FileVersion version) async {

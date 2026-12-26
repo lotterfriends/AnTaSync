@@ -65,13 +65,25 @@ For a backup, stop the server and copy the data folder.
 ### Linux
 
 Unpack `antasync-linux-x86_64.tar.gz` and run `./install.sh`. It sets up the app and the `antasync` command for
-your own user, without root. Closing the window does not stop syncing, “Quit” does.
+your own user, without root.
+
+- **Files** shows the synced folder and what is still on its way. Open, add, rename, move and delete files there, or
+  bring back older versions. Changes made with any other program are synced just the same.
+- **Sync** has the settings. “Change” next to the folder syncs another one, and moves your files there if you like.
+- The **tray icon** shows the state of the sync and opens the app or the folder. Closing the window does not stop
+  syncing, “Quit” does.
+
+The tray icon needs `libayatana-appindicator3` (`libayatana-appindicator3-1` on Debian and Ubuntu,
+`libayatana-appindicator` on Arch, `libayatana-appindicator-gtk3` on Fedora), and GNOME also needs the extension
+“AppIndicator and KStatusNotifierItem Support”. Without them everything else works, and starting AnTaSync again
+brings the window back.
 
 Without a graphical interface:
 
     antasync create --server https://sync.example.org --folder ~/AnTaSync
     systemctl --user enable --now antasync
     antasync pair
+    antasync folder ~/Sync --move                 # sync another folder; stop the service before
 
 ### Android
 

@@ -6,6 +6,7 @@ import 'api.dart';
 import 'config.dart';
 import 'crypto.dart';
 import 'engine.dart';
+import 'file_manager.dart';
 import 'files.dart';
 import 'manifest.dart';
 import 'pairing.dart';
@@ -143,6 +144,44 @@ class Vault {
       state.close();
     }
   }
+
+  FileManager get files => FileManager(config.folder, _store.statePath);
+
+  /// Syncs another folder from now on. No sync may be running.
+  ///
+  /// With [move], the files go along, which needs a [folder] that is missing or empty. Without it,
+  /// whatever is in the new folder is merged with the vault, and the old folder stays as it is.
+  Vault changeFolder(String folder, {required bool move}) {
+    final from = config.folder;
+    final to = p.normalize(p.absolute(folder));
+    if (p.equals(from, to)) return this;
+    if (p.isWithin(from, to) || p.isWithin(to, from)) throw FileOperationException(FileOperationError.intoItself);
+    if (move) {
+      final target = Directory(to);
+      if (target.existsSync()) {
+        if (!isEmptyFolder(to)) throw FileOperationException(FileOperationError.exists);
+        target.deleteSync();
+      } else {
+        target.parent.createSync(recursive: true);
+      }
+      try {
+        Directory(from).renameSync(to);
+      } on FileSystemException {
+        target.createSync();
+        rethrow;
+      }
+    } else {
+      Directory(to).createSync(recursive: true);
+      // Compared with the old state, everything missing in the new folder would look deleted.
+      resetState();
+    }
+    final changed = config.withFolder(to);
+    _store.save(changed);
+    close();
+    return Vault._(changed, keys, _store);
+  }
+
+  static bool isEmptyFolder(String path) => !Directory(path).existsSync() || Directory(path).listSync().isEmpty;
 
   /// All files known to the vault, deleted ones included.
   List<Manifest> knownFiles() {

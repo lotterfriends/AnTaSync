@@ -5,9 +5,14 @@ import 'package:path/path.dart' as p;
 
 import 'crypto.dart';
 import 'manifest.dart';
+import 'state.dart';
 
 /// Size and times of a local file. Equal stats are taken to mean equal content.
 typedef FileInfo = ({int size, int modifiedUs, int changedUs});
+
+extension FileInfoMatch on FileInfo {
+  bool matches(Base base) => size == base.size && modifiedUs == base.modifiedUs && changedUs == base.changedUs;
+}
 
 /// The file is not as it was a moment ago. The next pass will look at it again.
 class FileChangedException implements Exception {}

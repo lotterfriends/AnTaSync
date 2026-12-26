@@ -79,6 +79,18 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     await _start();
   }
 
+  /// Syncs another folder from now on. See [Vault.changeFolder].
+  Future<void> changeFolder(String folder, {required bool move}) async {
+    await _stop();
+    try {
+      vault = vault!.changeFolder(folder, move: move);
+      status = const SyncStatus(SyncPhase.starting);
+      notifyListeners();
+    } finally {
+      await _start();
+    }
+  }
+
   /// Signs this device off. With [force], also if the server cannot be told.
   Future<void> leave({bool force = false}) async {
     final leaving = vault!;

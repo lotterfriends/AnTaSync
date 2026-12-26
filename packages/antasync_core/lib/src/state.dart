@@ -83,8 +83,23 @@ class SyncState {
     [remote.manifest.path, remote.fileId, remote.rev, remote.manifest.toJson()],
   );
 
-  Map<String, Base> bases() => {
-    for (final row in _db.select('SELECT * FROM base'))
+  Map<String, Base> bases() => basesBelow('');
+
+  /// [prefix] is empty, or a folder with a `/` at the end. In byte order, `0` follows `/`.
+  ResultSet _below(String columns, String prefix, String condition) => prefix.isEmpty
+      ? _db.select('SELECT $columns WHERE $condition')
+      : _db.select('SELECT $columns WHERE $condition AND path > ? AND path < ?', [
+          prefix,
+          '${prefix.substring(0, prefix.length - 1)}0',
+        ]);
+
+  /// Paths below [prefix] that exist on the server.
+  List<String> livePathsBelow(String prefix) => [
+    for (final row in _below('path FROM remote', prefix, "manifest ->> 'deleted' IS NULL")) row['path'] as String,
+  ];
+
+  Map<String, Base> basesBelow(String prefix) => {
+    for (final row in _below('* FROM base', prefix, 'TRUE'))
       row['path'] as String: (
         rev: row['rev'] as int,
         size: row['size'] as int,

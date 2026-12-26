@@ -1,0 +1,133 @@
+import 'dart:io';
+
+import 'package:antasync_core/antasync_core.dart';
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+
+import 'support.dart';
+
+void main() {
+  late TestServer server;
+  setUpAll(() async => server = await TestServer.start());
+  tearDownAll(() async {
+    await server.stop();
+    server.dataDir.deleteSync(recursive: true);
+  });
+
+  List<(String, EntryState)> states(TestDevice device, [String dir = '']) => [
+    for (final e in device.vault.files.list(dir)) (e.path, e.state),
+  ];
+
+  Matcher refuses(FileOperationError reason) =>
+      throwsA(isA<FileOperationException>().having((e) => e.reason, 'reason', reason));
+
+  test('the list shows what is synced, pending and still to come', () async {
+    final a = await TestDevice.first(server, 'PC');
+    final b = await a.pair('Phone');
+    a.write('sub/deep/x', '1');
+    a.write('B', '1');
+    a.write('a', '1');
+    a.write('sub0', '1');
+    await a.sync();
+    a.write('B', 'changed');
+    a.write('.antasync-tmp/part', 'x');
+    expect(states(a), [
+      ('sub', EntryState.synced),
+      ('a', EntryState.synced),
+      ('B', EntryState.pending),
+      ('sub0', EntryState.synced),
+    ]);
+    expect(states(a, 'sub/deep'), [('sub/deep/x', EntryState.synced)]);
+
+    await b.sync();
+    b.delete('a');
+    b.vault.resetState();
+    expect(states(b).where((e) => e.$1 == 'a'), isEmpty, reason: 'nothing known about the server');
+    await b.sync();
+    expect(states(b).toSet(), states(b).map((e) => (e.$1, EntryState.synced)).toSet());
+  });
+
+  test('files that have not arrived yet are listed, deleted ones are not', () async {
+    final a = await TestDevice.first(server, 'PC');
+    a.write('sub/x', '1');
+    a.write('empty', '');
+    a.write('empty too', '');
+    await a.sync();
+    final b = await a.pair('Phone');
+    // The server knows about sub/x, but can no longer deliver it.
+    Directory(p.join(server.dataDir.path, 'chunks', a.vault.keys.vaultId)).deleteSync(recursive: true);
+    final report = await b.sync();
+    expect(report.issues.map((i) => (i.kind, i.path)), [(IssueKind.damaged, 'sub/x')]);
+    b.delete('empty');
+    expect(states(b), [('sub', EntryState.remoteOnly), ('empty too', EntryState.synced)]);
+    expect(states(b, 'sub').isEmpty, isFalse);
+  });
+
+  test('file operations reach the other devices', () async {
+    final a = await TestDevice.first(server, 'PC');
+    final b = await a.pair('Phone');
+    final files = a.vault.files;
+    final outside = File(p.join(a.home.path, 'photo.jpg'))..writeAsStringSync('1');
+    files.createFolder('', 'album');
+    expect(await files.import(outside.path, 'album'), 'album/photo.jpg');
+    outside.writeAsStringSync('2');
+    expect(await files.import(outside.path, 'album'), 'album/photo (2).jpg');
+    await a.sync();
+    files.move('album/photo.jpg', '', 'first.jpg');
+    files.move('album', '', 'holiday');
+    await a.sync();
+    await b.sync();
+    expect(b.contents, {'first.jpg': '1', 'holiday/photo (2).jpg': '2'});
+    files.delete('holiday');
+    await a.sync();
+    await b.sync();
+    expect(b.contents, {'first.jpg': '1'});
+  });
+
+  test('refuses names and moves that would lose or hide files', () async {
+    final a = await TestDevice.first(server, 'PC');
+    final files = a.vault.files;
+    a.write('a', '1');
+    a.write('d/b', '1');
+    expect(() => files.move('a', 'd', 'b'), refuses(FileOperationError.exists));
+    expect(() => files.move('d', 'd', 'x'), refuses(FileOperationError.intoItself));
+    for (final name in ['..', '', 'x/y', '.antasync-x']) {
+      expect(() => files.move('a', '', name), refuses(FileOperationError.invalidName), reason: name);
+    }
+    expect(a.contents, {'a': '1', 'd/b': '1'});
+  });
+
+  Future<Map<String, String>> syncAt(Vault vault) async {
+    final engine = vault.engine();
+    final report = await engine.sync();
+    engine.close();
+    expect([report.uploaded, report.deleted, report.conflicts.length], [0, 0, 0]);
+    final root = vault.config.folder;
+    return {
+      for (final f in Directory(root).listSync(recursive: true).whereType<File>())
+        p.relative(f.path, from: root): f.readAsStringSync(),
+    };
+  }
+
+  test('changing the folder moves the files or fetches them again', () async {
+    final a = await TestDevice.first(server, 'PC');
+    a.write('d/x', '1');
+    a.write('y', '1');
+    await a.sync();
+    final old = a.vault.config.folder;
+    expect(() => a.vault.changeFolder(p.join(old, 'd'), move: false), refuses(FileOperationError.intoItself));
+    expect(() => a.vault.changeFolder(a.home.path, move: true), refuses(FileOperationError.intoItself));
+
+    final moved = a.vault.changeFolder(p.join(a.home.path, 'new', 'place'), move: true);
+    addTearDown(moved.close);
+    expect(Directory(old).existsSync(), isFalse);
+    expect(await syncAt(moved), {'d/x': '1', 'y': '1'});
+
+    final fresh = moved.changeFolder(p.join(a.home.path, 'other'), move: false);
+    addTearDown(fresh.close);
+    expect(await syncAt(fresh), {'d/x': '1', 'y': '1'});
+    expect(File(p.join(moved.config.folder, 'y')).existsSync(), isTrue);
+    expect(a.store.load()!.folder, fresh.config.folder);
+    expect(() => fresh.changeFolder(moved.config.folder, move: true), refuses(FileOperationError.exists));
+  });
+}

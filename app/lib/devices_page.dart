@@ -108,6 +108,11 @@ class DevicesPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Devices')),
+    floatingActionButton: FloatingActionButton.extended(
+      onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => PairingPage(vault: vault))),
+      icon: const Icon(Icons.qr_code),
+      label: const Text('Pair a device'),
+    ),
     body: Loader(
       load: vault.devices,
       builder: (context, devices, reload) => PageBody(

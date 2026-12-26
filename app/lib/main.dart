@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'background.dart';
 import 'controller.dart';
+import 'desktop.dart';
 import 'home_page.dart';
 import 'setup_page.dart';
 
@@ -10,6 +13,7 @@ Future<void> main() async {
   await initBackgroundSync();
   final controller = AppController(await openConfigStore());
   await controller.init();
+  if (Platform.isLinux) await TrayIcon(controller).show();
   runApp(AnTaSyncApp(controller: controller));
 }
 

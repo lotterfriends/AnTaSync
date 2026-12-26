@@ -85,6 +85,15 @@ class TestDevice {
     ..parent.createSync(recursive: true)
     ..writeAsStringSync(text);
 
+  /// The content of a file that may come and go at any time.
+  String? read(String path) {
+    try {
+      return file(path).readAsStringSync();
+    } on FileSystemException {
+      return null;
+    }
+  }
+
   void delete(String path) => file(path).deleteSync();
 
   /// Everything in the folder, hidden leftovers included.

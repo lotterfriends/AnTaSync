@@ -13,9 +13,38 @@ String describeError(Object error) => switch (error) {
   ApiException(code: 'storage-full') => 'The server is out of storage.',
   ApiException(:final status, :final code) => 'The server reports an error ($status $code).',
   DecryptionException() => 'The data on the server is damaged or was tampered with.',
+  FileOperationException(:final reason) => switch (reason) {
+    FileOperationError.invalidName => 'This name cannot be used.',
+    FileOperationError.exists => 'There is already something with this name.',
+    FileOperationError.intoItself => 'One of these folders is inside the other.',
+  },
   FolderMissingException() => 'The folder is not there.',
   FileSystemException(:final path) => 'No access to ${path ?? 'the file'}.',
   _ => '$error',
+};
+
+IconData statusIcon(SyncStatus status) => switch (status.phase) {
+  SyncPhase.starting || SyncPhase.syncing => Icons.sync,
+  SyncPhase.idle => status.issues.isEmpty ? Icons.check_circle : Icons.warning_amber,
+  SyncPhase.offline => Icons.cloud_off,
+  SyncPhase.busy => Icons.hourglass_empty,
+  SyncPhase.needsAttention => Icons.error_outline,
+};
+
+String statusTitle(SyncStatus status) => switch (status.phase) {
+  SyncPhase.starting || SyncPhase.syncing => 'Syncing …',
+  SyncPhase.idle when status.issues.isEmpty => 'Everything is up to date',
+  SyncPhase.idle => 'Up to date except for ${status.issues.length} files',
+  SyncPhase.offline => 'Server unreachable',
+  SyncPhase.busy => 'Another sync is running',
+  SyncPhase.needsAttention => switch (status.problem) {
+    SyncProblem.signedOut => 'No longer connected',
+    SyncProblem.folderMissing => 'Folder is missing',
+    SyncProblem.massDeletion => 'Many files are missing',
+    SyncProblem.serverRollback => 'Server is behind',
+    SyncProblem.serverError => 'Server error',
+    _ => 'Unexpected error',
+  },
 };
 
 String describeIssue(SyncIssue issue) => switch (issue.kind) {
