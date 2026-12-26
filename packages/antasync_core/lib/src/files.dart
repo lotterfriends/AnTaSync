@@ -87,7 +87,12 @@ class LocalFolder {
       return File(p.join(_tmp.path, 'caseprobe')).existsSync();
     } finally {
       probe.deleteSync();
-      clearTemp();
+      try {
+        // Not recursive: partial downloads of an earlier sync must stay.
+        _tmp.deleteSync();
+      } on FileSystemException {
+        // Still in use.
+      }
     }
   }
 
