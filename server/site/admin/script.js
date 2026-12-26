@@ -276,13 +276,11 @@ async function loadMail() {
   const state = await request('GET', '/mail');
   const { host, port, security, user, password, from, reset } = mailServer.elements;
   hasMail = state.source !== null;
-  $('#mail-state').textContent = state.lost
-    ? 'The settings can no longer be read, because the password of this page was changed. Please enter them again.'
-    : {
-        page: 'On.',
-        environment: 'On, with the settings from ANTASYNC_SMTP_URL. If you save others here, those apply instead.',
-        null: 'Off. Your mail provider tells you what to enter.',
-      }[state.source];
+  $('#mail-state').textContent = {
+    page: 'On.',
+    environment: 'On, with the settings from ANTASYNC_SMTP_URL. If you save others here, those apply instead.',
+    null: 'Off. Your mail provider tells you what to enter.',
+  }[state.source];
   host.value = state.host ?? '';
   security.value = state.security ?? 'tls';
   port.value = state.port ?? PORTS.tls;
@@ -290,7 +288,7 @@ async function loadMail() {
   from.value = state.from ?? '';
   password.value = '';
   password.placeholder = state.user ? 'Unchanged' : '';
-  reset.hidden = state.source !== 'page' && !state.lost;
+  reset.hidden = state.source !== 'page';
   $('#mail-test').hidden = !hasMail;
 }
 

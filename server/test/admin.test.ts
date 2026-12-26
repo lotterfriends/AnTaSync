@@ -29,7 +29,7 @@ before(async () => {
   // Always SQLite: the other tests may be using the database server. They cover the queries there.
   store = await Store.open(dir, undefined, 1000);
   sink = await startMailSink();
-  const mail = new Mail(store, PASSWORD);
+  const mail = new Mail(store);
   server = createServer(createApp(store, SETUP, { site: loadSite(dir, { homepage: false, admin: true, account: true }), adminPassword: PASSWORD, mail }).handler);
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -302,7 +302,7 @@ test('the mail server is set up on the page', async () => {
   for (const [method, path] of [['GET', '/mail'], ['PUT', '/mail'], ['DELETE', '/mail'], ['POST', '/mail/test'], ['POST', '/invitations']] as const) {
     assert.equal((await fetch(`${base}/v1/admin${path}`, { method, ...(method !== 'GET' && { body: '{}' }) })).status, 401);
   }
-  assert.deepEqual(await mailState(), { source: null, lost: false });
+  assert.deepEqual(await mailState(), { source: null });
   assert.equal((await overview()).mail, false);
   assert.equal(await errorOf(await admin('POST', '/mail/test', { email: 'a@example.org' })), 'mail-off');
   const asked = await fetch(`${base}/v1/account/code`, { method: 'POST', body: '{"email":"a@example.org"}' });
@@ -320,7 +320,7 @@ test('the mail server is set up on the page', async () => {
   assert.equal((await mailState())['source'], null);
 
   assert.equal((await admin('PUT', '/mail', { ...mailServer(), password: 'a#b/ü' })).status, 204);
-  assert.deepEqual(await mailState(), { source: 'page', lost: false, ...mailServer() });
+  assert.deepEqual(await mailState(), { source: 'page', ...mailServer() });
   assert.deepEqual(sink.login, ['mail@example.org', 'a#b/ü']);
   // The password stays if none is given, but does not go to another server.
   assert.equal((await admin('PUT', '/mail', { ...mailServer(), from: 'mail@example.org' })).status, 204);
@@ -333,9 +333,6 @@ test('the mail server is set up on the page', async () => {
   await admin('PUT', '/mail', { ...mailServer(), password: 'a#b/ü' });
   assert.equal((await admin('POST', '/mail/test', { email: 'a@example.org' })).status, 204);
   assert.equal(sink.messages.at(-1)?.to, 'a@example.org');
-  assert.ok(!(await store.sealed('mail'))!.includes('example'));
-  // With another password of the operator, nobody can read them.
-  assert.deepEqual(await new Mail(store, 'another-password-here').state(), { source: null, lost: true });
 });
 
 test('an invitation lets one person in', async () => {

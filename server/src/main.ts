@@ -125,7 +125,7 @@ async function serve(store: Store): Promise<void> {
   }
 
   const mailServer = mailServerFromEnv();
-  const mail = adminPassword || mailServer ? new Mail(store, adminPassword, mailServer) : undefined;
+  const mail = adminPassword || mailServer ? new Mail(store, mailServer) : undefined;
 
   const show = { homepage: homepage === 'on', admin: adminPassword !== undefined, account: mail !== undefined };
   const site = loadSite(join(dataDir, 'legal'), show);

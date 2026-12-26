@@ -526,17 +526,17 @@ export class Store {
     });
   }
 
-  /** Something encrypted, of any length. See seal.ts. */
-  async sealed(name: string): Promise<string | undefined> {
-    const [row] = await this.#db.all('SELECT value FROM sealed WHERE name = ?', name);
+  /** Something longer that the operator entered on the admin page. */
+  async longSetting(name: string): Promise<string | undefined> {
+    const [row] = await this.#db.all('SELECT value FROM settings WHERE name = ?', name);
     return row && String(row['value']);
   }
 
   /** Undefined removes it. */
-  changeSealed(name: string, value: string | undefined): Promise<void> {
+  changeLongSetting(name: string, value: string | undefined): Promise<void> {
     return this.#db.transaction(async (tx) => {
-      await tx.run('DELETE FROM sealed WHERE name = ?', name);
-      if (value !== undefined) await tx.run('INSERT INTO sealed (name, value) VALUES (?, ?)', name, value);
+      await tx.run('DELETE FROM settings WHERE name = ?', name);
+      if (value !== undefined) await tx.run('INSERT INTO settings (name, value) VALUES (?, ?)', name, value);
     });
   }
 

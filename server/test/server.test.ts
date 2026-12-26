@@ -520,12 +520,12 @@ test('an invitation is good for one vault, until it expires', async () => {
   await store.cleanup(1e12, 1e12);
   assert.ok(!(await store.listInvitations()).some(({ email }) => email === invitation.email));
 
-  assert.equal(await store.sealed('test'), undefined);
-  await store.changeSealed('test', 'x'.repeat(5000));
-  await store.changeSealed('test', 'y'.repeat(5000));
-  assert.equal(await store.sealed('test'), 'y'.repeat(5000));
-  await store.changeSealed('test', undefined);
-  assert.equal(await store.sealed('test'), undefined);
+  assert.equal(await store.longSetting('test'), undefined);
+  await store.changeLongSetting('test', 'x'.repeat(5000));
+  await store.changeLongSetting('test', 'ü🏠'.repeat(1000));
+  assert.equal(await store.longSetting('test'), 'ü🏠'.repeat(1000));
+  await store.changeLongSetting('test', undefined);
+  assert.equal(await store.longSetting('test'), undefined);
 });
 
 test('a code from an email works once, and confirms the address', async () => {
