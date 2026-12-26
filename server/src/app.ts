@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import type { Site } from './site.ts';
-import { DeviceExistsError, type ChangePage, type Device, type Store } from './store.ts';
+import { DeviceExistsError, QuotaError, type ChangePage, type Device, type Store } from './store.ts';
 
 export const PROTOCOL_VERSION = 1;
 /** 4 MiB plaintext + 12 byte nonce + 16 byte tag. */
@@ -190,6 +190,14 @@ export function createApp(store: Store, setupToken: string, site?: Site): App {
       return sendJson(res, 201, invite);
     }
 
+    if (route === 'GET /v1/usage') return sendJson(res, 200, await store.usage(vaultId));
+
+    if (route === 'DELETE /v1/history') {
+      await store.deleteOldVersions(vaultId);
+      res.writeHead(204).end();
+      return;
+    }
+
     if (route === 'GET /v1/devices') return sendJson(res, 200, { devices: await store.listDevices(vaultId) });
 
     if (route === 'GET /v1/changes') {
@@ -223,7 +231,8 @@ export function createApp(store: Store, setupToken: string, site?: Site): App {
     if (route === 'POST /v1/chunks/missing') {
       const ids = idList(await readJson(req, MAX_IDS_PER_CHECK * 50), 'ids');
       if (ids.length > MAX_IDS_PER_CHECK) throw bad('ids');
-      return sendJson(res, 200, { missing: await store.missingChunks(vaultId, ids) });
+      const missing = await store.missingChunks(vaultId, ids);
+      return sendJson(res, 200, { missing, free: await store.free(vaultId) });
     }
 
     const [, collection, id = '', sub] = parts;
@@ -296,6 +305,8 @@ export function createApp(store: Store, setupToken: string, site?: Site): App {
           sendJson(res, error.status, { error: error.code, ...error.extra });
         } else if (error instanceof DeviceExistsError) {
           sendJson(res, 409, { error: 'device-exists' });
+        } else if (error instanceof QuotaError) {
+          sendJson(res, 507, { error: 'quota-exceeded' });
         } else if ((error as NodeJS.ErrnoException).code === 'ENOSPC') {
           sendJson(res, 507, { error: 'storage-full' });
         } else {

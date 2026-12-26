@@ -42,6 +42,22 @@ export type CommitResult =
 /** The chosen device id is taken. */
 export class DeviceExistsError extends Error {}
 
+/** The vault has no room for what should be stored. */
+export class QuotaError extends Error {}
+
+/** In bytes. `old` is the part of `used` that goes away with the older versions, `limit` is null without a limit. */
+export interface Usage {
+  used: number;
+  old: number;
+  limit: number | null;
+}
+
+/**
+ * A version without chunks and with no more metadata than this is stored even if the vault is full. The server cannot
+ * tell deletions from other versions, and they have to get through, because they are the way to make room.
+ */
+const ALWAYS_ALLOWED_META = 16 * 1024;
+
 const newToken = (): string => randomBytes(32).toString('base64url');
 const placeholders = (count: number, one = '?'): string => Array(count).fill(one).join(', ');
 
@@ -68,6 +84,11 @@ async function syncDir(path: string): Promise<void> {
   }
 }
 
+/** Selects the chunks that no version refers to and that were not touched after a point in time. */
+const UNUSED = `touched_at <= ? AND NOT EXISTS (
+  SELECT 1 FROM version_chunks v WHERE v.vault_id = chunks.vault_id AND v.chunk_id = chunks.id
+)`;
+
 const digest = (token: string): Buffer => createHash('sha256').update(token).digest();
 
 /**
@@ -82,9 +103,14 @@ export class Store {
   readonly #chunkLocks = new Map<string, Promise<unknown>>();
   /** Stands for this run of the server. A restored backup never knows the epochs that came after it. */
   readonly #epoch = randomBytes(16).toString('hex');
+  /** The bytes that each vault takes up, as far as needed since the last cleanup. */
+  readonly #used = new Map<string, Promise<{ bytes: number }>>();
+  /** For vaults without a limit of their own. In bytes, 0 for no limit. */
+  readonly #defaultQuota: number;
 
-  private constructor(db: Database, dataDir: string) {
+  private constructor(db: Database, dataDir: string, defaultQuota: number) {
     this.#db = db;
+    this.#defaultQuota = defaultQuota;
     this.#chunkDir = join(dataDir, 'chunks');
     this.#tmpDir = join(dataDir, 'tmp');
     mkdirSync(this.#chunkDir, { recursive: true, mode: 0o700 });
@@ -92,11 +118,11 @@ export class Store {
   }
 
   /** Chunks are always files in `dataDir`. The database is there as well, unless `databaseUrl` names another. */
-  static async open(dataDir: string, databaseUrl?: string): Promise<Store> {
+  static async open(dataDir: string, databaseUrl?: string, defaultQuota = 0): Promise<Store> {
     const db = await openDatabase(databaseUrl, dataDir);
     try {
       await createSchema(db);
-      const store = new Store(db, dataDir);
+      const store = new Store(db, dataDir, defaultQuota);
       await store.#checkPair(join(dataDir, 'instance'));
       return store;
     } catch (error) {
@@ -187,6 +213,7 @@ export class Store {
       await tx.run('INSERT INTO deleted_vaults (id) VALUES (?)', vaultId);
       return true;
     });
+    this.#used.delete(vaultId);
     if (deleted) await this.#removeChunkDir(vaultId);
     return deleted;
   }
@@ -293,6 +320,97 @@ export class Store {
     });
   }
 
+  // --- Storage limit ------------------------------------------------------------------------
+
+  /** Limits a vault to `bytes`, 0 for no limit, null for the default. Applies at once. False if there is no such vault. */
+  async setQuota(vaultId: string, bytes: number | null): Promise<boolean> {
+    // Written out, because a parameter that is null has no type in PostgreSQL.
+    const changed =
+      bytes === null
+        ? await this.#db.run('UPDATE vaults SET quota = NULL WHERE id = ?', vaultId)
+        : await this.#db.run('UPDATE vaults SET quota = ? WHERE id = ?', bytes, vaultId);
+    return changed > 0;
+  }
+
+  async #limit(vaultId: string): Promise<number | null> {
+    const [row] = await this.#db.all('SELECT quota FROM vaults WHERE id = ?', vaultId);
+    return Number(row?.['quota'] ?? this.#defaultQuota) || null;
+  }
+
+  /** Counts everything stored for a vault: chunks, also those of older versions and unfinished uploads, and metadata. */
+  #usedBy(vaultId: string): Promise<{ bytes: number }> {
+    const known = this.#used.get(vaultId);
+    if (known) return known;
+    const counted = (async () => {
+      const [chunks] = await this.#db.all('SELECT SUM(size) AS bytes FROM chunks WHERE vault_id = ?', vaultId);
+      const [meta] = await this.#db.all('SELECT SUM(LENGTH(meta)) AS bytes FROM versions WHERE vault_id = ?', vaultId);
+      return { bytes: Number(chunks?.['bytes'] ?? 0) + Number(meta?.['bytes'] ?? 0) };
+    })();
+    this.#used.set(vaultId, counted);
+    counted.catch(() => this.#used.delete(vaultId));
+    return counted;
+  }
+
+  /**
+   * Adds `bytes` to what the vault takes up, or throws a `QuotaError`. The result takes them off again. If everything is
+   * counted anew at the same moment, a running upload may be missing in it until the next cleanup.
+   */
+  async #reserve(vaultId: string, bytes: number, always = false): Promise<() => void> {
+    const limit = await this.#limit(vaultId);
+    const used = await this.#usedBy(vaultId);
+    // Nothing may wait between looking and adding.
+    if (!always && bytes > 0 && limit !== null && used.bytes + bytes > limit) throw new QuotaError();
+    used.bytes += bytes;
+    return () => void (used.bytes -= bytes);
+  }
+
+  /** The bytes that still fit into the vault, or null without a limit. */
+  async free(vaultId: string): Promise<number | null> {
+    const limit = await this.#limit(vaultId);
+    return limit === null ? null : Math.max(0, limit - (await this.#usedBy(vaultId)).bytes);
+  }
+
+  async usage(vaultId: string): Promise<Usage> {
+    const [chunks] = await this.#db.all(
+      `SELECT SUM(size) AS bytes FROM chunks WHERE vault_id = ?
+       AND EXISTS (SELECT 1 FROM version_chunks c WHERE c.vault_id = chunks.vault_id AND c.chunk_id = chunks.id)
+       AND NOT EXISTS (
+         SELECT 1 FROM version_chunks c
+         JOIN versions v ON v.vault_id = c.vault_id AND v.file_id = c.file_id AND v.rev = c.rev
+         WHERE c.vault_id = chunks.vault_id AND c.chunk_id = chunks.id AND v.superseded_at IS NULL
+       )`,
+      vaultId,
+    );
+    const [meta] = await this.#db.all(
+      'SELECT SUM(LENGTH(meta)) AS bytes FROM versions WHERE vault_id = ? AND superseded_at IS NOT NULL',
+      vaultId,
+    );
+    return {
+      used: (await this.#usedBy(vaultId)).bytes,
+      old: Number(chunks?.['bytes'] ?? 0) + Number(meta?.['bytes'] ?? 0),
+      limit: await this.#limit(vaultId),
+    };
+  }
+
+  /** Drops all versions but the current ones before their time, with the chunks that only they needed. */
+  async deleteOldVersions(vaultId: string): Promise<void> {
+    const chunkIds = await this.#db.transaction(async (tx) => {
+      // No commit may supersede another version in between.
+      await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
+      const rows = await tx.all(
+        `SELECT DISTINCT c.chunk_id FROM version_chunks c
+         JOIN versions v ON v.vault_id = c.vault_id AND v.file_id = c.file_id AND v.rev = c.rev
+         WHERE v.vault_id = ? AND v.superseded_at IS NOT NULL`,
+        vaultId,
+      );
+      await tx.run('DELETE FROM versions WHERE vault_id = ? AND superseded_at IS NOT NULL', vaultId);
+      return rows.map((row) => String(row['chunk_id']));
+    });
+    // Without the usual grace period. If a device wants to use one of them right now, its commit is told what is missing.
+    for (const chunkId of chunkIds) await this.#removeUnused(vaultId, chunkId, Date.now());
+    this.#used.delete(vaultId);
+  }
+
   // --- File versions ------------------------------------------------------------------------
 
   /** The run of the server that made the commit `seq`, or '' if there is none on record. */
@@ -354,7 +472,26 @@ export class Store {
   }
 
   /** Stores a new version if the caller built on the current one (compare and swap on `baseRev`). */
-  commit(vaultId: string, fileId: string, baseRev: number, meta: string, chunkIds: string[]): Promise<CommitResult> {
+  async commit(
+    vaultId: string,
+    fileId: string,
+    baseRev: number,
+    meta: string,
+    chunkIds: string[],
+  ): Promise<CommitResult> {
+    const always = chunkIds.length === 0 && meta.length <= ALWAYS_ALLOWED_META;
+    const release = await this.#reserve(vaultId, meta.length, always);
+    let stored = false;
+    try {
+      const result = await this.#commit(vaultId, fileId, baseRev, meta, chunkIds);
+      stored = result.status === 'ok';
+      return result;
+    } finally {
+      if (!stored) release();
+    }
+  }
+
+  #commit(vaultId: string, fileId: string, baseRev: number, meta: string, chunkIds: string[]): Promise<CommitResult> {
     return this.#db.transaction(async (tx): Promise<CommitResult> => {
       // Holding the row of the vault makes commits take turns, so that `seq` becomes visible in order.
       const [vault] = await tx.all(`SELECT seq FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
@@ -479,9 +616,11 @@ export class Store {
       const dir = dirname(target);
       await mkdir(dir, { recursive: true, mode: 0o700 });
       await this.#lockChunk(vaultId, chunkId, async () => {
-        await rename(tmp, target);
+        const [stored] = await this.#db.all('SELECT size FROM chunks WHERE vault_id = ? AND id = ?', vaultId, chunkId);
+        const release = await this.#reserve(vaultId, data.length - Number(stored?.['size'] ?? 0));
         let known: boolean | undefined;
         try {
+          await rename(tmp, target);
           // Without this, a power failure could lose the file although its content is on the disk. The folders above may
           // be new as well.
           for (const changed of [dir, dirname(dir), this.#chunkDir]) await syncDir(changed);
@@ -503,6 +642,7 @@ export class Store {
             now,
           );
         } catch (error) {
+          release();
           // For example because the vault was just deleted. No file may stay behind without a row.
           known ??= await this.hasChunk(vaultId, chunkId).catch(() => true);
           if (!known) await unlink(target).catch(() => {});
@@ -526,6 +666,7 @@ export class Store {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
         // Lost, for example on a damaged disk. Forgetting it lets a device upload it again.
         await this.#db.run('DELETE FROM chunks WHERE vault_id = ? AND id = ?', vaultId, chunkId);
+        this.#used.delete(vaultId);
         return undefined;
       }
     });
@@ -533,6 +674,18 @@ export class Store {
 
   async hasChunk(vaultId: string, chunkId: string): Promise<boolean> {
     return (await this.#db.all('SELECT 1 FROM chunks WHERE vault_id = ? AND id = ?', vaultId, chunkId)).length > 0;
+  }
+
+  /** Removes a chunk that no version refers to and that was not touched after `before`. False if it has to stay. */
+  #removeUnused(vaultId: string, chunkId: string, before: number): Promise<boolean> {
+    return this.#lockChunk(vaultId, chunkId, async () => {
+      const sql = `DELETE FROM chunks WHERE vault_id = ? AND id = ? AND ${UNUSED}`;
+      if ((await this.#db.run(sql, vaultId, chunkId, before)) === 0) return false;
+      await unlink(this.#chunkPath(vaultId, chunkId)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      return true;
+    });
   }
 
   // --- Cleanup ------------------------------------------------------------------------------
@@ -546,28 +699,16 @@ export class Store {
     await this.#db.run('DELETE FROM invites WHERE expires_at <= ?', now);
     const versions = await this.#db.run('DELETE FROM versions WHERE superseded_at <= ?', now - retentionMs);
 
-    const unused = `touched_at <= ? AND NOT EXISTS (
-      SELECT 1 FROM version_chunks v WHERE v.vault_id = chunks.vault_id AND v.chunk_id = chunks.id
-    )`;
     let chunks = 0;
     for (let found = BATCH; found === BATCH; ) {
       const orphans = await this.#db.all(
-        `SELECT vault_id, id FROM chunks WHERE ${unused} LIMIT ${BATCH}`,
+        `SELECT vault_id, id FROM chunks WHERE ${UNUSED} LIMIT ${BATCH}`,
         now - chunkGraceMs,
       );
       found = orphans.length;
       for (const row of orphans) {
-        const vaultId = String(row['vault_id']);
-        const chunkId = String(row['id']);
-        await this.#lockChunk(vaultId, chunkId, async () => {
-          // Checked again, because a device may have asked for the chunk in the meantime.
-          const sql = `DELETE FROM chunks WHERE vault_id = ? AND id = ? AND ${unused}`;
-          if ((await this.#db.run(sql, vaultId, chunkId, now - chunkGraceMs)) === 0) return;
-          chunks++;
-          await unlink(this.#chunkPath(vaultId, chunkId)).catch((error: NodeJS.ErrnoException) => {
-            if (error.code !== 'ENOENT') throw error;
-          });
-        });
+        // Checks again, because a device may have asked for the chunk in the meantime.
+        if (await this.#removeUnused(String(row['vault_id']), String(row['id']), now - chunkGraceMs)) chunks++;
       }
     }
     // What is left of deleted vaults, because the server stopped halfway or an upload was still running. Only folders
@@ -576,6 +717,8 @@ export class Store {
       await this.#removeChunkDir(String(row['id']));
       await this.#db.run('DELETE FROM deleted_vaults WHERE id = ?', String(row['id']));
     }
+    // Counted anew when needed, which also corrects what went wrong in between.
+    this.#used.clear();
     return { versions, chunks };
   }
 }
