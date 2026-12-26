@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:antasync_core/antasync_core.dart';
+import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -116,20 +117,35 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
   File get _settingsFile => File(p.join(store.directory, 'settings.json'));
 
-  bool get wifiOnly {
+  late final Map<String, Object?> _settings = _loadSettings();
+
+  Map<String, Object?> _loadSettings() {
     try {
-      final json = jsonDecode(_settingsFile.readAsStringSync()) as Map<String, Object?>;
-      return json['wifiOnly'] != false;
+      return jsonDecode(_settingsFile.readAsStringSync()) as Map<String, Object?>;
     } on Object {
-      return true;
+      return {};
     }
   }
 
-  set wifiOnly(bool value) {
-    _settingsFile.writeAsStringSync(jsonEncode({'wifiOnly': value}));
-    unawaited(scheduleBackgroundSync(value));
+  void _set(String key, Object value) {
+    _settings[key] = value;
+    _settingsFile
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(jsonEncode(_settings));
     notifyListeners();
   }
+
+  bool get wifiOnly => _settings['wifiOnly'] != false;
+
+  set wifiOnly(bool value) {
+    _set('wifiOnly', value);
+    unawaited(scheduleBackgroundSync(value));
+  }
+
+  /// Light, dark, or whatever the system uses.
+  ThemeMode get themeMode => ThemeMode.values.asNameMap()[_settings['theme']] ?? ThemeMode.system;
+
+  set themeMode(ThemeMode value) => _set('theme', value.name);
 
   File get _autostartFile {
     final env = Platform.environment;

@@ -181,6 +181,19 @@ class StatusView extends StatelessWidget {
               onChanged: (value) => controller.autostart = value,
             ),
           ListTile(
+            leading: const Icon(Icons.brightness_6_outlined),
+            title: const Text('Appearance'),
+            trailing: DropdownButton<ThemeMode>(
+              value: controller.themeMode,
+              onChanged: (mode) => controller.themeMode = mode!,
+              items: const [
+                DropdownMenuItem(value: ThemeMode.system, child: Text('Like the system')),
+                DropdownMenuItem(value: ThemeMode.light, child: Text('Light')),
+                DropdownMenuItem(value: ThemeMode.dark, child: Text('Dark')),
+              ],
+            ),
+          ),
+          ListTile(
             leading: const Icon(Icons.key),
             title: const Text('Recovery key'),
             onTap: () async {

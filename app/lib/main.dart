@@ -22,19 +22,22 @@ class AnTaSyncApp extends StatelessWidget {
 
   final AppController controller;
 
-  ThemeData _theme(Brightness brightness) => ThemeData(
+  static final _light = _theme(Brightness.light);
+  static final _dark = _theme(Brightness.dark);
+
+  static ThemeData _theme(Brightness brightness) => ThemeData(
     colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF00696E), brightness: brightness),
   );
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'AnTaSync',
-    theme: _theme(Brightness.light),
-    darkTheme: _theme(Brightness.dark),
-    home: ListenableBuilder(
-      listenable: controller,
-      builder: (context, _) =>
-          controller.vault == null ? SetupPage(controller: controller) : HomePage(controller: controller),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, _) => MaterialApp(
+      title: 'AnTaSync',
+      theme: _light,
+      darkTheme: _dark,
+      themeMode: controller.themeMode,
+      home: controller.vault == null ? SetupPage(controller: controller) : HomePage(controller: controller),
     ),
   );
 }
