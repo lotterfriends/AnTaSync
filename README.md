@@ -90,7 +90,8 @@ Android SDK.
     cd app && flutter build apk --release
     app/tool/test_android.sh                      # on a running emulator
 
-A git tag such as `v0.1.0` builds a draft release on GitHub with the server, the Linux package and the APK.
+Creating a release with a tag such as `v0.1.0` on GitHub builds the server, the Linux package and the APK and
+attaches them. If you only push the tag, a draft release is created.
 Android only installs an update if it is signed with the same key as before. For that, add the secrets
 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` to the
 repository.
