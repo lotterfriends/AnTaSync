@@ -5,7 +5,8 @@ import 'dart:typed_data';
 import 'package:antasync_core/antasync_core.dart';
 import 'package:antasync_core/src/api.dart';
 import 'package:antasync_core/src/crypto.dart';
-import 'package:antasync_core/src/files.dart' show setMode;
+import 'package:antasync_core/src/files.dart' show LocalFolder, setMode;
+import 'package:antasync_core/src/state.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -776,6 +777,49 @@ void main() {
     await b.sync();
     expect(b.contents, a.contents);
     expect(b.contents.keys, unorderedEquals(['big', 'small', 'other']));
+  });
+
+  test('renaming in a full vault does not lose the file on other devices', () async {
+    final (a, b) = await pair();
+    a.write('old/a', 'x' * 30000);
+    await a.sync();
+    await b.sync();
+    server.setQuota(a.vault.keys.vaultId, 1000);
+    a.rename('old', 'new');
+    expect((await a.sync()).issues, isEmpty);
+    await b.sync();
+    expect(b.contents, {'new/a': 'x' * 30000});
+  });
+
+  test('a file and its copy need the room only once', () async {
+    final a = await TestDevice.first(server, 'A');
+    server.setQuota(a.vault.keys.vaultId, 50000);
+    for (final name in ['a', 'b', 'c']) {
+      a.write(name, 'x' * 30000);
+    }
+    expect((await a.sync()).issues, isEmpty);
+  });
+
+  test('a file that does not fit is not read again until it changes', () async {
+    final a = await TestDevice.first(server, 'A');
+    server.setQuota(a.vault.keys.vaultId, 10000);
+    a.write('big', 'x' * 30000);
+    expect((await a.sync()).issues.single.kind, IssueKind.quota);
+    final info = LocalFolder(a.vault.config.folder).stat('big')!;
+    String? known() {
+      final state = SyncState(a.store.statePath);
+      try {
+        return state.refused('big', size: info.size, modifiedUs: info.modifiedUs, changedUs: info.changedUs);
+      } finally {
+        state.close();
+      }
+    }
+
+    expect(known(), isNotNull);
+    expect((await a.sync()).issues.single.kind, IssueKind.quota);
+    a.write('big', 'small now');
+    expect((await a.sync()).uploaded, 1);
+    expect(known(), isNull);
   });
 
   test('large files uploaded together do not leave parts of themselves in a full vault', () async {

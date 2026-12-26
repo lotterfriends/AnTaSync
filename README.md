@@ -73,6 +73,9 @@ may be running meanwhile, and follows at once:
     antasync-server quota
     antasync-server quota <vaultId> 5
 
+**If you update a server from before there was a limit,** it applies to the vaults that are already there as well. At the
+start, the server names those that are over it. They keep everything, but get no new content until you raise their limit.
+
 Whoever has the setup token can create more than one vault, so keep it to yourself if the limit matters.
 
 For a backup, stop the server and copy the data folder, together with a dump of the database if you use PostgreSQL or

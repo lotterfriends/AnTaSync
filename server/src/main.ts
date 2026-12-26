@@ -73,6 +73,18 @@ async function changeQuota(store: Store, vaultId: string | undefined, limit: str
   }
 }
 
+/** After an update or a change of the default, some may already be over the limit. */
+async function warnAboutFullVaults(store: Store): Promise<void> {
+  for (const id of await store.listVaults()) {
+    const { used, limit } = await store.usage(id);
+    if (limit === null || used <= limit) continue;
+    console.warn(
+      `Vault ${id} takes up ${(used / GB).toFixed(1)} GB of ${limit / GB} GB and gets no new content. ` +
+        `To raise its limit: antasync-server quota ${id} <GB>`,
+    );
+  }
+}
+
 function serve(store: Store): void {
   const port = numberFromEnv('ANTASYNC_PORT', 8484);
   const host = env['ANTASYNC_HOST'] ?? '127.0.0.1';
@@ -91,6 +103,7 @@ function serve(store: Store): void {
       : createHttpServer(app.handler);
 
   store.clearTemp();
+  void warnAboutFullVaults(store).catch((error: unknown) => console.error('Could not check the storage limits:', error));
   const clean = async (): Promise<void> => {
     try {
       const removed = await store.cleanup(retention, 24 * HOUR);
