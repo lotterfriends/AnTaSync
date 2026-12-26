@@ -20,6 +20,8 @@ AnTaSync: end-to-end encrypted file sync
   antasync history PATH                          Show the versions of a file
   antasync restore PATH REVISION                 Bring back an old version
   antasync folder FOLDER [--move]                Sync another folder (and move the files there)
+  antasync storage                               Show how much room is taken up on the server
+  antasync delete-old-versions                   Make room: delete all older versions and deleted files
   antasync recovery-key                          Show the recovery key
   antasync reset                                 Compare everything again next time (deletes nothing)
   antasync leave                                 Sign this device out (the files stay)
@@ -120,6 +122,16 @@ Future<void> _run(ArgResults args) async {
     case 'folder':
       final changed = vault.changeFolder(_argument(rest, 0, 'folder'), move: args.flag('move'));
       stdout.writeln('Now syncing ${changed.config.folder}. Restart AnTaSync if it is running.');
+    case 'storage':
+      _printUsage(await vault.usage());
+    case 'delete-old-versions':
+      stdout.write(
+        'This deletes all older versions and deleted files on ${vault.config.server}. They cannot be restored any '
+        'more.\nThe current files stay. Type DELETE to go on: ',
+      );
+      if (stdin.readLineSync(encoding: utf8)?.trim() != 'DELETE') throw _UserError('Nothing was deleted.');
+      await vault.deleteOldVersions();
+      _printUsage(await vault.usage());
     case 'recovery-key':
       stdout.writeln(await vault.keys.recoveryKey());
     case 'reset':
@@ -139,6 +151,13 @@ Future<void> _run(ArgResults args) async {
     default:
       throw _UserError('Unknown command: $command. See "antasync --help".');
   }
+}
+
+void _printUsage(StorageUsage usage) {
+  String mb(int bytes) => '${(bytes / 1e6).toStringAsFixed(1)} MB';
+  final limit = usage.limit;
+  stdout.writeln('${mb(usage.used)}${limit == null ? '' : ' of ${mb(limit)}'} used on the server.');
+  if (usage.old > 0) stdout.writeln('${mb(usage.old)} of it by older versions and deleted files.');
 }
 
 String _argument(List<String> rest, int index, String name) =>
@@ -254,6 +273,7 @@ void _printIssue(SyncIssue issue) {
     IssueKind.link => 'A symbolic link took its place, what is behind it is not synced',
     IssueKind.fileError => 'Error (${issue.detail})',
     IssueKind.damaged => 'Damaged or altered on the server, or from a newer version of AnTaSync',
+    IssueKind.quota => 'No room left on the server, see "antasync storage"',
   };
   stderr.writeln('$what: ${issue.path.isEmpty ? p.current : issue.path}');
 }

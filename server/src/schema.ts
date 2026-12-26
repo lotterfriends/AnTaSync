@@ -1,7 +1,7 @@
 import type { Database } from './database.ts';
 
 /** Raise it with every change of the tables, and add the step from the version before to `createSchema`. */
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const DIALECTS = {
   sqlite: { id: 'TEXT', hash: 'BLOB', int: 'INTEGER', text: 'TEXT', table: 'STRICT', keyed: 'STRICT, WITHOUT ROWID' },
@@ -21,12 +21,16 @@ export async function createSchema(db: Database): Promise<void> {
   const { id, hash, int, text, table, keyed } = DIALECTS[db.kind];
   await db.run(`CREATE TABLE IF NOT EXISTS info (name ${id} PRIMARY KEY, value ${id} NOT NULL) ${keyed}`);
   const [stored] = await db.all("SELECT value FROM info WHERE name = 'schema'");
-  if (Number(stored?.['value'] ?? 0) > SCHEMA_VERSION) {
+  const before = Number(stored?.['value'] ?? 0);
+  if (before > SCHEMA_VERSION) {
     throw new Error('It was already used by a newer version of the server. Please update this one.');
   }
   await db.run(`CREATE TABLE IF NOT EXISTS vaults (
     id ${id} PRIMARY KEY, seq ${int} NOT NULL DEFAULT 0, created_at ${int} NOT NULL
   ) ${table}`);
+  // Version 2: how many bytes the vault may take up. NULL stands for the default of the server, 0 for no limit. Whether
+  // the column is there is looked up, because a new table does not have it either, and a server may stop halfway.
+  if (before < 2 && !(await hasColumn(db, 'vaults', 'quota'))) await db.run(`ALTER TABLE vaults ADD COLUMN quota ${int}`);
   await db.run(`CREATE TABLE IF NOT EXISTS devices (
     id ${id} PRIMARY KEY, vault_id ${id} NOT NULL, token_hash ${hash} NOT NULL UNIQUE, enc_name ${text} NOT NULL,
     created_at ${int} NOT NULL, last_seen ${int} NOT NULL,
@@ -69,4 +73,20 @@ export async function createSchema(db: Database): Promise<void> {
   // Vaults that are gone, but may have left chunk files behind.
   await db.run(`CREATE TABLE IF NOT EXISTS deleted_vaults (id ${id} PRIMARY KEY) ${keyed}`);
   if (!stored) await db.run("INSERT INTO info (name, value) VALUES ('schema', ?)", String(SCHEMA_VERSION));
+  else if (before < SCHEMA_VERSION) {
+    await db.run("UPDATE info SET value = ? WHERE name = 'schema'", String(SCHEMA_VERSION));
+  }
+}
+
+async function hasColumn(db: Database, table: string, column: string): Promise<boolean> {
+  const found =
+    db.kind === 'sqlite'
+      ? await db.all('SELECT 1 FROM pragma_table_info(?) WHERE name = ?', table, column)
+      : await db.all(
+          `SELECT 1 FROM information_schema.columns WHERE table_name = ? AND column_name = ?
+           AND table_schema = ${db.kind === 'mysql' ? 'DATABASE()' : 'current_schema()'}`,
+          table,
+          column,
+        );
+  return found.length > 0;
 }

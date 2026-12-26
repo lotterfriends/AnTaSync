@@ -212,6 +212,11 @@ class Vault {
     }
   }
 
+  Future<StorageUsage> usage() => _api.usage();
+
+  /// Makes room on the server: older versions and deleted files cannot be restored afterwards.
+  Future<void> deleteOldVersions() => _api.deleteOldVersions();
+
   /// The versions the server still holds, newest first.
   Future<List<FileVersion>> history(String path) async {
     final fileId = await keys.fileId(path);

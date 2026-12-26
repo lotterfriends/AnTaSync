@@ -31,13 +31,17 @@ class SyncState {
         path TEXT PRIMARY KEY, rev INTEGER NOT NULL, size INTEGER NOT NULL,
         modified_us INTEGER NOT NULL, changed_us INTEGER NOT NULL, content TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS refused (
+        path TEXT PRIMARY KEY, size INTEGER NOT NULL, modified_us INTEGER NOT NULL, changed_us INTEGER NOT NULL,
+        content TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS unreadable (file_id TEXT PRIMARY KEY, rev INTEGER NOT NULL) WITHOUT ROWID;
     ''');
     if (version < _schemaVersion) _db.userVersion = _schemaVersion;
   }
 
   /// Raise it with every change of the tables, and add the step from the version before to the constructor.
-  static const _schemaVersion = 1;
+  static const _schemaVersion = 2;
 
   final Database _db;
 
@@ -155,8 +159,33 @@ class SyncState {
 
   void removeBase(String path) => _db.execute('DELETE FROM base WHERE path = ?', [path]);
 
+  /// The content of a file that did not fit into the vault, if it still looks the same. Saves reading it all again.
+  String? refused(String path, {required int size, required int modifiedUs, required int changedUs}) {
+    final rows = _db.select(
+      'SELECT content FROM refused WHERE path = ? AND size = ? AND modified_us = ? AND changed_us = ?',
+      [path, size, modifiedUs, changedUs],
+    );
+    return rows.isEmpty ? null : rows.first['content'] as String;
+  }
+
+  void setRefused(String path, String content, {required int size, required int modifiedUs, required int changedUs}) =>
+      _db.execute('INSERT OR REPLACE INTO refused VALUES (?, ?, ?, ?, ?)', [
+        path,
+        size,
+        modifiedUs,
+        changedUs,
+        content,
+      ]);
+
+  /// Forgets the refused files that are not in [paths].
+  void keepRefused(Set<String> paths) => transaction(() {
+    for (final row in _db.select('SELECT path FROM refused')) {
+      if (!paths.contains(row['path'])) _db.execute('DELETE FROM refused WHERE path = ?', [row['path']]);
+    }
+  });
+
   void reset() => _db.execute(
-    'DELETE FROM base; DELETE FROM remote; DELETE FROM unreadable; '
+    'DELETE FROM base; DELETE FROM remote; DELETE FROM refused; DELETE FROM unreadable; '
     "DELETE FROM info WHERE key IN ('cursor', 'epoch', 'last_sync');",
   );
 

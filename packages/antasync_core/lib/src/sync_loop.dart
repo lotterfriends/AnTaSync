@@ -96,8 +96,10 @@ class SyncLoop {
         final report = await _engine.sync(allowMassDeletion: allowMassDeletion);
         failures = 0;
         _emit(SyncStatus(SyncPhase.idle, lastSync: _engine.lastSync, issues: report.issues));
-        // Without a working watcher, look more often.
-        pause = _watch == null || report.issues.isNotEmpty ? const Duration(minutes: 1) : _rescanInterval;
+        // Without a working watcher, look more often. Not for a full vault: every look reads the files again.
+        pause = _watch == null || report.issues.any((issue) => issue.kind != IssueKind.quota)
+            ? const Duration(minutes: 1)
+            : _rescanInterval;
         unawaited(_listenForNews(_wake));
       } on SyncCancelledException {
         break;
