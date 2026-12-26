@@ -265,7 +265,7 @@ export class Store {
         createdAt: Number(row['created_at']),
         devices: Number(row['devices']),
         lastSeen: row['last_seen'] === null ? null : Number(row['last_seen']),
-        used: (await this.#usedBy(vaultId)).bytes,
+        used: await this.#total(vaultId),
         quota: row['quota'] === null ? null : Number(row['quota']),
       });
     }
