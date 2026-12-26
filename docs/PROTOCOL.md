@@ -147,17 +147,17 @@ token of the vault answers with 401. Clients should ask the user for an explicit
 ### Storage limit
 
 The operator can limit what a vault takes up. All its encrypted chunks and the metadata of all versions count, also older
-versions and chunks that no version uses yet. `GET /usage` returns `used`, `limit` (null if there is none) and `old`, the
-part of `used` that belongs to older versions only. `free` in the answer to `POST /chunks/missing` is what still fits, or
+versions and chunks that no version uses yet, and in addition 200 bytes for each version and 150 for each chunk it lists. `GET /usage` returns `used`, `limit` (null if there is none) and `old`, the
+part of `used` that `DELETE /history` removes. `free` in the answer to `POST /chunks/missing` is what still fits, or
 null.
 
-When there is no room, uploads and commits get `quota-exceeded`. Versions without chunks and with a `meta` of at most
-16 KiB are always accepted, so that deletions get through. A client should compare the size of the missing chunks with
+When there is no room, uploads of chunks get `quota-exceeded`. Commits still get through, so that files can be deleted and
+renamed, until the versions alone take up a tenth of the limit (at least 16 MB). A client should compare the size of the missing chunks with
 `free` before it uploads any: the chunks of an unfinished upload count until the server removes them. It should go on with
 other files and with downloads, and tell the user.
 
 A deletion alone makes no room, because the older versions stay for the retention time. `DELETE /history` deletes them at
-once and for good, for all files. Clients should ask the user first.
+once and for good, for all files, together with chunks of unfinished uploads that are older than an hour. Clients should ask the user first.
 
 ### Following changes
 

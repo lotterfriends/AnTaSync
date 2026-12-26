@@ -39,7 +39,12 @@ class FolderMissingException implements Exception {}
 class SyncCancelledException implements Exception {}
 
 /// The file does not fit into the vault any more.
-class QuotaException implements Exception {}
+class QuotaException implements Exception {
+  QuotaException({required this.othersPending});
+
+  /// Whether other uploads were under way, so that it may have looked fuller than it is.
+  final bool othersPending;
+}
 
 /// So many files are gone at once that it looks like an accident. Nothing was deleted elsewhere.
 class MassDeletionException implements Exception {
@@ -72,8 +77,8 @@ class SyncEngine {
   bool _cancelled = false;
   bool _lastPass = false;
 
-  /// Encrypted bytes that uploads under way have yet to send.
-  int _pendingBytes = 0;
+  /// The encrypted size of each chunk that uploads under way have yet to send. Files may share chunks.
+  final _pending = <String, int>{};
 
   DateTime? get lastSync => _state.lastSync;
 
@@ -115,6 +120,10 @@ class SyncEngine {
         if ((settled && !news) || _lastPass) break;
         report.issues.clear();
       }
+      _state.keepRefused({
+        for (final issue in report.issues)
+          if (issue.kind == IssueKind.quota) issue.path,
+      });
       if (report.issues.isEmpty) _folder.clearTemp();
       _state.lastSync = DateTime.now();
       return report;
@@ -495,6 +504,7 @@ class SyncEngine {
   Future<bool> _runAll(List<_Task> tasks, SyncReport report, void Function(String) onDone) async {
     var next = 0;
     var settled = true;
+    final again = <_Task>[];
     Object? fatal;
     StackTrace? fatalTrace;
     Future<void> worker() async {
@@ -509,7 +519,11 @@ class SyncEngine {
           report.issues.add((kind: IssueKind.fileError, path: task.path, detail: e.osError?.message ?? e.message));
         } on DecryptionException {
           report.issues.add((kind: IssueKind.damaged, path: task.path, detail: ''));
-        } on QuotaException {
+        } on QuotaException catch (e) {
+          if (e.othersPending) {
+            again.add(task);
+            continue;
+          }
           // Smaller files may still fit, and everything else goes on.
           report.issues.add((kind: IssueKind.quota, path: task.path, detail: ''));
         } on ApiException catch (e, trace) {
@@ -535,6 +549,11 @@ class SyncEngine {
     }
 
     await Future.wait([for (var i = 0; i < _parallelFiles; i++) worker()]);
+    // One at a time, when nothing else takes up room any more.
+    tasks = again.toList();
+    again.clear();
+    next = 0;
+    await worker();
     if (fatal != null) Error.throwWithStackTrace(fatal!, fatalTrace!);
     return settled;
   }
@@ -580,7 +599,8 @@ class SyncEngine {
     Remote? remote,
     SyncReport report,
   ) async {
-    final chunks = await _hash(path, local);
+    final known = _state.refused(path, size: local.size, modifiedUs: local.modifiedUs, changedUs: local.changedUs);
+    final chunks = known?.split('.') ?? await _hash(path, local);
     final content = chunks.join('.');
 
     if (news != null && !news.manifest.deleted && news.manifest.content == content) {
@@ -607,7 +627,14 @@ class SyncEngine {
       await _download(_Download(news, null, null), report);
       throw FileChangedException();
     }
-    await _upload(path, local, chunks, remote);
+    try {
+      await _upload(path, local, chunks, remote);
+    } on QuotaException {
+      if (known == null) {
+        _state.setRefused(path, content, size: local.size, modifiedUs: local.modifiedUs, changedUs: local.changedUs);
+      }
+      rethrow;
+    }
     report.uploaded++;
   }
 
@@ -643,7 +670,7 @@ class SyncEngine {
     final baseRev = remote?.rev ?? 0;
     final positions = <String, int>{for (var i = 0; i < chunks.length; i++) chunks[i]: i * chunkSize};
     final ids = positions.keys.toList();
-    var pending = 0;
+    final mine = <String>{};
     final file = await File(_folder.absolute(path)).open();
     try {
       int sealedSize(String id) => min(chunkSize, local.size - positions[id]!) + sealOverhead;
@@ -656,25 +683,32 @@ class SyncEngine {
         missing.addAll(answer.missing);
         free = answer.free;
       }
-      pending = missing.fold(0, (sum, id) => sum + sealedSize(id));
-      // Looked at first, because half a file would take up the rest of the room until the server cleans up. Metadata
-      // take up some as well: 62 bytes for each chunk, and a bit for the path.
-      final metadata = 1000 + path.length * 4 + chunks.length * 64;
-      if (free != null && missing.isNotEmpty && pending + metadata > free - _pendingBytes) {
-        pending = 0;
-        throw QuotaException();
+      // Looked at first, because half a file would take up the rest of the room until the server cleans up. The versions
+      // take up some as well: 214 bytes for each chunk, and a bit for the path.
+      final metadata = 1200 + path.length * 4 + chunks.length * 214;
+      final needed = missing.where((id) => !_pending.containsKey(id)).fold(0, (sum, id) => sum + sealedSize(id));
+      final taken = _pending.values.fold(0, (sum, size) => sum + size);
+      if (free != null && missing.isNotEmpty && needed + metadata > free - taken) {
+        throw QuotaException(othersPending: _pending.isNotEmpty);
       }
-      _pendingBytes += pending;
+      for (final id in missing) {
+        if (_pending.containsKey(id)) continue;
+        _pending[id] = sealedSize(id);
+        mine.add(id);
+      }
       for (final id in missing) {
         _checkCancelled();
         final plaintext = await readChunk(file, positions[id]!);
         if (await keys.chunkId(plaintext) != id) throw FileChangedException();
         await _api.putChunk(id, await keys.sealChunk(id, plaintext));
-        pending -= sealedSize(id);
-        _pendingBytes -= sealedSize(id);
+        _pending.remove(id);
       }
+    } on ApiException catch (e) {
+      // Another device was faster.
+      if (e.code == 'quota-exceeded') throw QuotaException(othersPending: false);
+      rethrow;
     } finally {
-      _pendingBytes -= pending;
+      mine.forEach(_pending.remove);
       await file.close();
     }
     if (_folder.stat(path) != local) throw FileChangedException();
