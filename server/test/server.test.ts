@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
 import { createApp, MAX_CHUNK_BYTES } from '../src/app.ts';
 import { Store } from '../src/store.ts';
@@ -45,13 +46,13 @@ async function call(method: string, path: string, token?: string, body?: object 
 
 async function newVault(): Promise<{ vaultId: string; token: string; deviceId: string }> {
   const vaultId = vault();
-  const { status, json } = await call('POST', '/vaults', SETUP, { vaultId, encName: 'bmFtZQ' });
+  const { status, json } = await call('POST', '/vaults', SETUP, { vaultId, deviceId: vault(), encName: 'bmFtZQ' });
   assert.equal(status, 201);
   return { vaultId, ...json };
 }
 
 test('only the setup token creates vaults, and a vault only once', async () => {
-  const body = { vaultId: vault(), encName: 'eA' };
+  const body = { vaultId: vault(), deviceId: vault(), encName: 'eA' };
   assert.equal((await call('POST', '/vaults', 'wrong', body)).status, 401);
   assert.equal((await call('POST', '/vaults', undefined, body)).status, 401);
   assert.equal((await call('POST', '/vaults', SETUP, body)).status, 201);
@@ -62,13 +63,13 @@ test('an invite works once and only for its vault', async () => {
   const a = await newVault();
   const b = await newVault();
   const { json } = await call('POST', '/invites', a.token);
-  const join = (vaultId: string) => call('POST', '/join', undefined, { invite: json.invite, vaultId, encName: 'eA' });
+  const join = (vaultId: string) => call('POST', '/join', undefined, { invite: json.invite, vaultId, deviceId: vault(), encName: 'eA' });
   assert.equal((await join(b.vaultId)).status, 403);
   assert.equal((await join(a.vaultId)).status, 201);
   assert.equal((await join(a.vaultId)).status, 403);
 
   const expired = await store.createInvite(a.vaultId, -1);
-  assert.equal(await store.redeemInvite(expired.invite, a.vaultId, 'eA'), undefined);
+  assert.equal(await store.redeemInvite(expired!.invite, a.vaultId, vault(), 'eA'), undefined);
 });
 
 test('a removed device loses access', async () => {
@@ -76,6 +77,30 @@ test('a removed device loses access', async () => {
   assert.equal((await call('GET', '/devices', a.token)).json.devices.length, 1);
   assert.equal((await call('DELETE', `/devices/${a.deviceId}`, a.token)).status, 204);
   assert.equal((await call('GET', '/devices', a.token)).status, 401);
+});
+
+test('removing a device withdraws the open invites', async () => {
+  const a = await newVault();
+  const join = async (token: string) => {
+    const { json } = await call('POST', '/invites', token);
+    return { invite: json.invite, vaultId: a.vaultId, deviceId: vault(), encName: 'eA' };
+  };
+  const thief = await call('POST', '/join', undefined, await join(a.token));
+  const wayBack = await join(thief.json.token);
+  assert.equal((await call('DELETE', `/devices/${thief.json.deviceId}`, a.token)).status, 204);
+  assert.equal((await call('POST', '/join', undefined, wayBack)).status, 403);
+  assert.equal(await store.createInvite(a.vaultId, 1000, thief.json.deviceId), undefined);
+});
+
+test('a device id is only given once, and a refused one does not use up the invite', async () => {
+  const a = await newVault();
+  const { json } = await call('POST', '/invites', a.token);
+  const body = { invite: json.invite, vaultId: a.vaultId, encName: 'eA' };
+  assert.equal((await call('POST', '/join', undefined, body)).status, 400);
+  const taken = await call('POST', '/join', undefined, { ...body, deviceId: a.deviceId });
+  assert.deepEqual([taken.status, taken.json.error], [409, 'device-exists']);
+  const deviceId = vault();
+  assert.equal((await call('POST', '/join', undefined, { ...body, deviceId })).json.deviceId, deviceId);
 });
 
 test('commits are compare-and-swap and need their chunks', async () => {
@@ -226,7 +251,7 @@ test('deleting a vault leaves nothing behind and does not touch others', async (
 
   assert.equal((await waiting).status, 401);
   assert.equal((await call('GET', '/changes?since=0', a.token)).status, 401);
-  assert.equal((await call('POST', '/join', undefined, { invite: json.invite, vaultId: a.vaultId, encName: 'eA' })).status, 403);
+  assert.equal((await call('POST', '/join', undefined, { invite: json.invite, vaultId: a.vaultId, deviceId: vault(), encName: 'eA' })).status, 403);
   assert.equal(await store.hasChunk(a.vaultId, chunk), false);
   assert.ok(!readdirSync(join(dir, 'chunks')).includes(a.vaultId));
   assert.ok(!(await store.listVaults()).includes(a.vaultId));
@@ -244,4 +269,101 @@ test('uploads during the deletion of a vault leave no files behind', async () =>
   await Promise.all([store.deleteVault(vaultId), Promise.allSettled([...uploads, ...commits])]);
   await store.cleanup(60_000, 60_000);
   assert.ok(!readdirSync(join(dir, 'chunks')).includes(vaultId));
+});
+
+/** Runs `work` with an SQLite store of its own, whatever database the other tests use. */
+async function withStore<T>(folder: string, work: (own: Store) => Promise<T>): Promise<T> {
+  const own = await Store.open(folder);
+  try {
+    return await work(own);
+  } finally {
+    await own.close();
+  }
+}
+
+test('a database that does not belong to the data folder is refused, and no chunk is lost', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'antasync-'));
+  const other = mkdtempSync(join(tmpdir(), 'antasync-'));
+  t.after(() => [folder, other].forEach((d) => rmSync(d, { recursive: true })));
+  const [vaultId, chunk] = [vault(), id()];
+  await withStore(folder, async (own) => {
+    await own.createVault(vaultId, vault(), 'eA');
+    await own.putChunk(vaultId, chunk, randomBytes(50));
+  });
+
+  renameSync(join(folder, 'antasync.db'), join(other, 'antasync.db'));
+  await assert.rejects(Store.open(folder), /does not belong/, 'empty database, full folder');
+  await assert.rejects(Store.open(other), /does not belong/, 'full database, empty folder');
+  rmSync(join(folder, 'antasync.db'));
+  renameSync(join(other, 'antasync.db'), join(folder, 'antasync.db'));
+  await withStore(folder, async (own) => {
+    await own.cleanup(0, 60_000);
+    assert.ok(await own.openChunk(vaultId, chunk).then((c) => c?.file.close().then(() => true)));
+  });
+});
+
+test('data from version 0.1, without the marks, is taken over', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'antasync-'));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const vaultId = vault();
+  await withStore(folder, async (own) => {
+    await own.createVault(vaultId, vault(), 'eA');
+    await own.putChunk(vaultId, id(), randomBytes(50));
+  });
+  const db = new DatabaseSync(join(folder, 'antasync.db'));
+  db.exec('DROP TABLE info; DROP TABLE epochs; DROP TABLE deleted_vaults');
+  db.close();
+  rmSync(join(folder, 'instance'));
+  await withStore(folder, async (own) => {
+    assert.equal((await own.commit(vaultId, id(), 0, 'eA', [])).status, 'ok');
+    assert.equal((await own.changes(vaultId, 0, ''))?.changes.length, 1);
+  });
+});
+
+test('a database of a newer server is refused', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'antasync-'));
+  t.after(() => rmSync(folder, { recursive: true }));
+  await withStore(folder, async () => {});
+  const db = new DatabaseSync(join(folder, 'antasync.db'));
+  db.exec("UPDATE info SET value = '999' WHERE name = 'schema'");
+  db.close();
+  await assert.rejects(Store.open(folder), /newer version/);
+});
+
+test('a restored backup is noticed, even if the server has caught up since', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'antasync-'));
+  const backup = `${folder}-backup`;
+  t.after(() => [folder, backup].forEach((d) => rmSync(d, { recursive: true })));
+  const [vaultId, file] = [vault(), id()];
+  const seen = await withStore(folder, async (own) => {
+    await own.createVault(vaultId, vault(), 'eA');
+    await own.commit(vaultId, file, 0, 'eA', []);
+    // Made while the server runs, so that the backup already knows the epoch.
+    cpSync(folder, backup, { recursive: true });
+    const before = (await own.changes(vaultId, 0))!;
+    await own.commit(vaultId, file, 1, 'eA', []);
+    return { before, after: (await own.changes(vaultId, before.cursor, before.epoch))! };
+  });
+  await withStore(folder, async (own) => {
+    assert.ok(await own.changes(vaultId, seen.after.cursor, seen.after.epoch), 'a restart alone changes nothing');
+  });
+
+  rmSync(folder, { recursive: true });
+  cpSync(backup, folder, { recursive: true });
+  await withStore(folder, async (own) => {
+    for (const rev of [1, 2]) await own.commit(vaultId, file, rev, 'eQ', []);
+    assert.equal(await own.changes(vaultId, seen.after.cursor, seen.after.epoch), undefined);
+    assert.equal((await own.changes(vaultId, seen.before.cursor, seen.before.epoch))?.changes.length, 1);
+  });
+});
+
+test('the request for changes checks the epoch', async () => {
+  const { vaultId, token } = await newVault();
+  assert.equal((await call('GET', '/changes?since=0&epoch=', token)).json.epoch, '');
+  await store.commit(vaultId, id(), 0, 'eA', []);
+  const { json } = await call('GET', '/changes?since=0', token);
+  assert.match(json.epoch, /^[0-9a-f]{32}$/);
+  assert.equal((await call('GET', `/changes?since=1&epoch=${json.epoch}`, token)).status, 200);
+  const wrong = await call('GET', `/changes?since=1&epoch=${vault()}`, token);
+  assert.deepEqual([wrong.status, wrong.json.error], [409, 'rolled-back']);
 });

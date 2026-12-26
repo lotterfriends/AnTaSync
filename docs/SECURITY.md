@@ -10,6 +10,7 @@ files nor to change them unnoticed.
 - Contents, file names, folders, times and device names are encrypted with AES-256-GCM.
 - Encrypted metadata is bound to its file and revision, chunks are bound to their content. Clients reject
   swapped, altered or outdated versions.
+- The encrypted name of a device is bound to the id of the device, so that the server cannot swap names.
 - File paths from the server cannot lead out of the synced folder, not even through symbolic links.
 - The server stores access tokens only as SHA-256 hashes.
 
@@ -28,7 +29,7 @@ files nor to change them unnoticed.
 - Deleting a file leaves its older versions on the server for the retention time (30 days by default). After that an
   encrypted note remains that the file existed, so that devices that were away for long learn about the deletion.
 - “Delete all data on the server” erases the whole vault at once: files, versions, notes about deleted files, names of
-  devices, access tokens and invites. The only copies left are backups that the operator of the server made.
+  devices, access tokens and invites. Only its random id stays for up to an hour, until the next cleanup. The only copies left are backups that the operator of the server made.
 - Every connected device can do this, also a stolen one until it is locked out. Sync does not replace a backup.
 
 ## What is out of scope
@@ -36,7 +37,7 @@ files nor to change them unnoticed.
 - **The devices themselves.** The files are stored there unencrypted, and the key next to them: on Linux in
   `~/.config/antasync/config.json` (readable only by the user), on Android in the private storage of the app,
   excluded from backups. Disk and phone should be encrypted.
-- **Devices that were locked out** lose access to the server but still know the key. If a device and its key
+- **Devices that were locked out** lose access to the server, together with all open pairing codes, but still know the key. If a device and its key
   fell into the hands of someone who can also get at the server data, create a new vault.
 - **Pairing code and recovery key.** Anyone with the recovery key and the server data can read everything.
 - **Connections without TLS.** The files stay encrypted, but the access token can be read on the way. The

@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import type { Site } from './site.ts';
-import type { Device, Store } from './store.ts';
+import { DeviceExistsError, type ChangePage, type Device, type Store } from './store.ts';
 
 export const PROTOCOL_VERSION = 1;
 /** 4 MiB plaintext + 12 byte nonce + 16 byte tag. */
@@ -16,6 +16,7 @@ const INVITE_TTL_MS = 15 * 60 * 1000;
 const ID = /^[A-Za-z0-9_-]{43}$/;
 const VAULT_ID = /^[0-9a-f]{32}$/;
 const DEVICE_ID = VAULT_ID;
+const EPOCH = /^[0-9a-f]{0,32}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
 
 class HttpError extends Error {
@@ -136,7 +137,11 @@ export function createApp(store: Store, setupToken: string, site?: Site): App {
     if (route === 'POST /v1/vaults') {
       if (!sameSecret(bearer(req), setupToken)) throw new HttpError(401, 'unauthorized');
       const body = await readJson(req);
-      const created = await store.createVault(text(body, 'vaultId', VAULT_ID), text(body, 'encName', BASE64URL));
+      const created = await store.createVault(
+        text(body, 'vaultId', VAULT_ID),
+        text(body, 'deviceId', DEVICE_ID),
+        text(body, 'encName', BASE64URL),
+      );
       if (!created) throw new HttpError(409, 'vault-exists');
       return sendJson(res, 201, created);
     }
@@ -146,6 +151,7 @@ export function createApp(store: Store, setupToken: string, site?: Site): App {
       const joined = await store.redeemInvite(
         text(body, 'invite', BASE64URL),
         text(body, 'vaultId', VAULT_ID),
+        text(body, 'deviceId', DEVICE_ID),
         text(body, 'encName', BASE64URL),
       );
       if (!joined) throw new HttpError(403, 'invalid-invite');
@@ -164,7 +170,7 @@ export function createApp(store: Store, setupToken: string, site?: Site): App {
     url: URL,
     parts: string[],
     route: string,
-    { vaultId }: Device,
+    { vaultId, deviceId }: Device,
   ): Promise<void> {
     if (route === 'DELETE /v1/vault') {
       // Naming the vault keeps a stray request from erasing everything.
@@ -175,24 +181,35 @@ export function createApp(store: Store, setupToken: string, site?: Site): App {
       return;
     }
 
-    if (route === 'POST /v1/invites') return sendJson(res, 201, await store.createInvite(vaultId, INVITE_TTL_MS));
+    if (route === 'POST /v1/invites') {
+      const invite = await store.createInvite(vaultId, INVITE_TTL_MS, deviceId);
+      if (!invite) throw new HttpError(401, 'unauthorized');
+      return sendJson(res, 201, invite);
+    }
 
     if (route === 'GET /v1/devices') return sendJson(res, 200, { devices: await store.listDevices(vaultId) });
 
     if (route === 'GET /v1/changes') {
       const since = counter(Number(url.searchParams.get('since') ?? 0), 'since');
       const wait = Math.min(counter(Number(url.searchParams.get('wait') ?? 0), 'wait'), MAX_WAIT_SECONDS);
+      const epoch = url.searchParams.get('epoch') ?? undefined;
+      if (epoch !== undefined && !EPOCH.test(epoch)) throw bad('epoch');
+      const changes = async (): Promise<ChangePage> => {
+        const page = await store.changes(vaultId, since, epoch);
+        if (!page) throw new HttpError(409, 'rolled-back');
+        return page;
+      };
       // Watching starts before looking, so that no commit slips through in between.
       const watch = watchVault(vaultId, wait, res);
       try {
-        let page = await store.changes(vaultId, since);
+        let page = await changes();
         // A cursor ahead of the server (restored from a backup) must be reported at once, not waited for.
         if (page.changes.length === 0 && page.head === since && wait > 0) {
           await watch.changed;
           if (res.destroyed) return;
           // The device or the whole vault may have been removed while waiting.
           if (!(await store.authenticate(bearer(req)))) throw new HttpError(401, 'unauthorized');
-          page = await store.changes(vaultId, since);
+          page = await changes();
         }
         return sendJson(res, 200, page);
       } finally {
@@ -274,6 +291,8 @@ export function createApp(store: Store, setupToken: string, site?: Site): App {
         res.setHeader('connection', 'close');
         if (error instanceof HttpError) {
           sendJson(res, error.status, { error: error.code, ...error.extra });
+        } else if (error instanceof DeviceExistsError) {
+          sendJson(res, 409, { error: 'device-exists' });
         } else if ((error as NodeJS.ErrnoException).code === 'ENOSPC') {
           sendJson(res, 507, { error: 'storage-full' });
         } else {

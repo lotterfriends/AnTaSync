@@ -43,7 +43,7 @@ class Vault {
     await VaultKeys.generate(),
     deviceName,
     folder,
-    (api, keys, name) => api.createVault(setupToken, keys.vaultId, name),
+    (api, keys, id, name) => api.createVault(setupToken, keys.vaultId, id, name),
   );
 
   /// Adds this device to an existing vault, with a code from another device or the recovery key.
@@ -58,7 +58,7 @@ class Vault {
     await VaultKeys.derive(code.masterKey),
     deviceName,
     folder,
-    (api, keys, name) => api.join(code.invite, keys.vaultId, name),
+    (api, keys, id, name) => api.join(code.invite, keys.vaultId, id, name),
   );
 
   static Future<Vault> _register(
@@ -67,22 +67,24 @@ class Vault {
     VaultKeys keys,
     String deviceName,
     String folder,
-    Future<({String deviceId, String token})> Function(Api, VaultKeys, String encName) register,
+    Future<String> Function(Api, VaultKeys, String deviceId, String encName) register,
   ) async {
     if (store.load() != null) throw StateError('This device already belongs to a vault.');
     final path = p.normalize(p.absolute(folder));
+    store.checkFolder(path);
     Directory(path).createSync(recursive: true);
     final api = Api(server);
     try {
       await api.checkHealth();
-      final device = await register(api, keys, await keys.sealDeviceName(deviceName));
+      final deviceId = encodeHex(randomBytes(16));
+      final token = await register(api, keys, deviceId, await keys.sealDeviceName(deviceId, deviceName));
       // Leftover state of another vault would be taken for deleted files.
       store.delete();
       final config = DeviceConfig(
         server: server,
         masterKey: keys.masterKey,
-        deviceId: device.deviceId,
-        token: device.token,
+        deviceId: deviceId,
+        token: token,
         deviceName: deviceName,
         folder: path,
       );
@@ -110,13 +112,22 @@ class Vault {
     for (final d in await _api.devices())
       (
         id: d.deviceId,
-        name: await keys.openDeviceName(d.encName),
+        name: await _deviceName(d),
         createdAt: d.createdAt,
         lastSeen: d.lastSeen,
         isThis: d.deviceId == config.deviceId,
       ),
   ];
 
+  Future<String> _deviceName(RemoteDevice device) async {
+    try {
+      return await keys.openDeviceName(device.deviceId, device.encName);
+    } on DecryptionException {
+      return 'Unknown device';
+    }
+  }
+
+  /// Also withdraws all open pairing codes.
   Future<void> removeDevice(String id) => _api.removeDevice(id);
 
   /// Signs this device off and forgets the vault. The synced files stay where they are.
@@ -163,6 +174,7 @@ class Vault {
     final to = p.normalize(p.absolute(folder));
     if (p.equals(from, to)) return this;
     if (p.isWithin(from, to) || p.isWithin(to, from)) throw FileOperationException(FileOperationError.intoItself);
+    _store.checkFolder(to);
     if (move) {
       final target = Directory(to);
       if (target.existsSync()) {
@@ -203,10 +215,15 @@ class Vault {
   /// The versions the server still holds, newest first.
   Future<List<FileVersion>> history(String path) async {
     final fileId = await keys.fileId(path);
-    return [
-      for (final v in await _api.history(fileId))
-        (rev: v.rev, manifest: Manifest.fromJson(await keys.openMeta(fileId, v.rev, v.meta)), createdAt: v.createdAt),
-    ];
+    final versions = <FileVersion>[];
+    for (final v in await _api.history(fileId)) {
+      try {
+        versions.add((rev: v.rev, manifest: await keys.openManifest(fileId, v.rev, v.meta), createdAt: v.createdAt));
+      } on DecryptionException {
+        // The others can still be restored.
+      }
+    }
+    return versions;
   }
 
   /// Puts an older version back into the folder. The next sync sends it to the other devices.
@@ -219,6 +236,7 @@ class Vault {
     final before = folder.stat(path);
     final tmp = File(folder.absolute('$reservedPrefix-restore-${encodeBase64Url(randomBytes(9))}'));
     try {
+      if (before != null) folder.copyMode(path, tmp..createSync());
       await fetchTo(tmp, version.manifest, _api, keys);
       folder.replace(path, tmp, before);
     } finally {
