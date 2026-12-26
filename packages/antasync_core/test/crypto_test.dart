@@ -21,6 +21,16 @@ void main() {
     expect(await keys.openMeta(v['fileId'] as String, meta['rev'] as int, meta['sealed'] as String), meta['json']);
   });
 
+  test('chunk ids cover chunks of any length', () async {
+    final v = jsonDecode(File('../../docs/test-vectors.json').readAsStringSync()) as Map<String, dynamic>;
+    final keys = await VaultKeys.derive(decodeBase64Url(v['masterKey'] as String));
+    // Longer than the blocks in which webcrypto takes its input. The id was computed with another implementation.
+    final bytes = [for (var i = 0; i < 10000; i++) i % 251];
+    const id = 'WmzSoNWIXPlnEW81RQsieLYnnVjLWGReDe3xji_6YhE';
+    expect(await keys.chunkId(Uint8List.fromList(bytes)), id);
+    expect(await keys.chunkId(Uint8List.sublistView(Uint8List.fromList([9, ...bytes]), 1)), id);
+  });
+
   test('metadata opens only for its own file and revision', () async {
     final keys = await VaultKeys.generate();
     final sealed = await keys.sealMeta('file', 3, '{}');
