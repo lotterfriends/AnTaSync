@@ -116,7 +116,7 @@ figcaption { margin-top: 14px; font-size: .95rem; color: var(--soft); }
 summary { cursor: pointer; font-weight: 650; min-height: 44px; margin-top: 16px; padding-block: 8px; color: var(--link); }
 
 .tint { background: var(--tint); }
-.files { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; margin-top: 36px; }
+.files { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 56px 40px; margin-top: 36px; }
 .files li { display: flex; flex-direction: column; align-items: start; gap: 10px; }
 .files h3 { font-size: 1.5rem; }
 .files .button { margin-top: auto; }

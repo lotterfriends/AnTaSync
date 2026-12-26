@@ -49,12 +49,26 @@ void add_item(GtkWidget* menu, const gchar* label, const gchar* action) {
   gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
 }
 
-void create_indicator() {
-  GModule* module = nullptr;
+// The library from the system, or else the one that some packages bring along, see packaging/linux/build.sh.
+GModule* open_library(const gchar* directory) {
   for (const gchar* library : {"libayatana-appindicator3.so.1", "libappindicator3.so.1"}) {
-    module = g_module_open(library, G_MODULE_BIND_LAZY);
-    if (module != nullptr) break;
+    GModule* module = g_module_open(library, G_MODULE_BIND_LAZY);
+    if (module != nullptr) return module;
   }
+  GModule* module = nullptr;
+  // Each one finds those it needs already loaded.
+  for (const gchar* library : {"libdbusmenu-glib.so.4", "libdbusmenu-gtk3.so.4", "libayatana-ido3-0.4.so.0",
+                               "libayatana-indicator3.so.7", "libayatana-appindicator3.so.1"}) {
+    g_autofree gchar* path = g_build_filename(directory, "lib", "tray", library, nullptr);
+    module = g_module_open(path, G_MODULE_BIND_LAZY);
+  }
+  return module;
+}
+
+void create_indicator() {
+  g_autofree gchar* executable = g_file_read_link("/proc/self/exe", nullptr);
+  g_autofree gchar* directory = g_path_get_dirname(executable != nullptr ? executable : ".");
+  GModule* module = open_library(directory);
   if (module == nullptr) return;
 
   IndicatorNew indicator_new = nullptr;
@@ -83,8 +97,6 @@ void create_indicator() {
   add_item(menu, "Quit", "quit");
   gtk_widget_show_all(menu);
 
-  g_autofree gchar* executable = g_file_read_link("/proc/self/exe", nullptr);
-  g_autofree gchar* directory = g_path_get_dirname(executable != nullptr ? executable : ".");
   g_autofree gchar* icons = g_build_filename(directory, "data", "flutter_assets", "assets", "tray", nullptr);
   tray.indicator = indicator_new(APPLICATION_ID, "antasync-syncing", kCategoryApplicationStatus);
   set_icon_theme_path(tray.indicator, icons);

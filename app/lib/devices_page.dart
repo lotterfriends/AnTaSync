@@ -1,9 +1,8 @@
-import 'dart:io';
-
 import 'package:antasync_core/antasync_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'desktop.dart';
 import 'messages.dart';
 
 /// Shows a code that brings another device into the vault.
@@ -115,7 +114,7 @@ class DevicesPage extends StatelessWidget {
     appBar: AppBar(
       title: const Text('Devices'),
       actions: [
-        if (Platform.isLinux)
+        if (isDesktop)
           FilledButton.icon(
             onPressed: () => _pair(context),
             icon: const Icon(Icons.qr_code),
@@ -124,7 +123,7 @@ class DevicesPage extends StatelessWidget {
         const SizedBox(width: 12),
       ],
     ),
-    floatingActionButton: Platform.isLinux
+    floatingActionButton: isDesktop
         ? null
         : FloatingActionButton.extended(
             onPressed: () => _pair(context),

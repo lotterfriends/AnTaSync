@@ -6,14 +6,19 @@ import 'package:flutter/services.dart';
 
 import 'controller.dart';
 import 'messages.dart';
+import 'windows.dart';
+
+/// Whether this is a PC: with a tray icon, dialogs of the system, and syncing that goes on without a window.
+final isDesktop = !Platform.isAndroid;
 
 /// Opens a file or folder with the program the desktop has chosen for it.
 Future<void> openWithDesktop(String path) async {
-  await Process.start('xdg-open', [path], mode: ProcessStartMode.detached);
+  if (Platform.isWindows) return shellOpen(path);
+  await Process.start(Platform.isMacOS ? 'open' : 'xdg-open', [path], mode: ProcessStartMode.detached);
 }
 
-/// Keeps the tray icon on Linux up to date and carries out its menu. The other side of the channel
-/// is linux/runner/tray.cc.
+/// Keeps the icon in the tray or menu bar up to date and carries out its menu. The other side of the channel is
+/// tray.cc for Linux, tray.cpp for Windows and Desktop.swift for macOS.
 class TrayIcon {
   TrayIcon(this._controller);
 
@@ -37,6 +42,9 @@ class TrayIcon {
     _controller.addListener(_update);
     _update();
   }
+
+  /// Windows keeps showing the icon of a program that just ends.
+  static Future<void> remove() => _channel.invokeMethod('removeTray');
 
   void _update() {
     final status = _controller.status;

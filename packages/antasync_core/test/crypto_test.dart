@@ -74,7 +74,12 @@ void main() {
       expect(isValidPath(path, windows: false), isFalse, reason: path);
     }
     expect(isValidPath(r'a\b', windows: false), isTrue);
-    expect(isValidPath(r'a\b', windows: true), isFalse);
+    for (final path in [r'a\b', 'a:b', 'what?', 'a./b', 'a /b', 'b/NUL', 'com1.txt', 'aux .log', 'a\u0001']) {
+      expect(isValidPath(path, windows: true), isFalse, reason: path);
+    }
+    for (final path in ['.hidden/a.b.c', 'console', 'com', 'Ärger & Co/ü [1].txt']) {
+      expect(isValidPath(path, windows: true), isTrue, reason: path);
+    }
     expect(isValidPath('..a/b..', windows: false), isTrue);
   });
 }
