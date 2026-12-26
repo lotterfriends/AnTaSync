@@ -282,8 +282,8 @@ void main() {
       b.write('photo.jpg', 'x');
       await b.sync();
       await a.sync();
-      b.file('photo.jpg').renameSync(b.file('Photo.jpg').path);
-      Directory(p.join(b.vault.config.folder, 'Folder')).renameSync(p.join(b.vault.config.folder, 'folder'));
+      b.rename('photo.jpg', 'Photo.jpg');
+      b.rename('Folder', 'folder');
       final report = await b.sync();
       expect(report.issues, isEmpty);
       await a.sync();
@@ -300,10 +300,9 @@ void main() {
       a.write('photo.jpg', 'x');
       await a.sync();
       await b.sync();
-      a.file('photo.jpg').renameSync(a.file('Photo.jpg').path);
-      final folder = p.join(a.vault.config.folder, 'Folder');
-      Directory(p.join(folder, 'Sub')).renameSync(p.join(folder, 'sub'));
-      Directory(folder).renameSync(p.join(a.vault.config.folder, 'folder'));
+      a.rename('photo.jpg', 'Photo.jpg');
+      a.rename('Folder/Sub', 'Folder/sub');
+      a.rename('Folder', 'folder');
       await a.sync();
       expect((await b.sync()).issues, isEmpty);
       final idle = await b.sync();
@@ -311,6 +310,87 @@ void main() {
       expect(b.contents, {'folder/sub/one': '1', 'folder/sub/two': '2', 'folder/sub/empty': '', 'Photo.jpg': 'x'});
       await a.sync();
       expect(a.contents, b.contents);
+    });
+
+    test('changes in a folder with a new spelling are neither lost nor taken for conflicts', () async {
+      final (a, b) = await pairCaseless();
+      for (final name in ['same', 'changed there', 'changed here', 'deleted', 'renamed', 'empty']) {
+        a.write('Folder/$name', name == 'empty' ? '' : name);
+      }
+      await a.sync();
+      await b.sync();
+      a.write('Folder/changed there', 'new there');
+      a.delete('Folder/deleted');
+      a.rename('Folder/renamed', 'Folder/Renamed');
+      a.rename('Folder', 'folder');
+      await a.sync();
+      b.write('Folder/changed here', 'new here');
+      b.write('Folder/new', 'new');
+      final report = await b.sync();
+      expect(report.issues, isEmpty);
+      expect(report.conflicts, isEmpty);
+      await a.sync();
+      expect(b.contents, {
+        'folder/same': 'same',
+        'folder/changed there': 'new there',
+        'folder/changed here': 'new here',
+        'folder/Renamed': 'renamed',
+        'folder/empty': '',
+        'folder/new': 'new',
+      });
+      expect(a.contents, b.contents);
+    });
+
+    test('an empty folder does not undo the spelling of another device', () async {
+      final (a, b) = await pairCaseless();
+      Directory(b.file('Camera').path).createSync();
+      a.write('camera/x', 'x');
+      await a.sync();
+      await b.sync();
+      await b.sync();
+      await a.sync();
+      expect(b.contents, {'camera/x': 'x'});
+      expect(a.contents, b.contents);
+    });
+
+    test('a file keeps its old name while the new one has no place', () async {
+      final (a, b) = await pairCaseless();
+      if (TestDevice.caseless!.path == Directory.systemTemp.path) {
+        return markTestSkipped('Needs a second file system that respects case.');
+      }
+      a.write('Folder/moved', '1');
+      a.write('Folder/stays', '2');
+      await a.sync();
+      await b.sync();
+      Directory(a.file('folder').path).createSync();
+      a.rename('Folder/moved', 'folder/moved');
+      await a.sync();
+      expect((await b.sync()).issues.single, (kind: IssueKind.caseCollision, path: 'folder/moved', detail: ''));
+      expect(b.contents, {'Folder/moved': '1', 'Folder/stays': '2'});
+      await a.sync();
+      expect(a.contents, {'folder/moved': '1', 'Folder/stays': '2'});
+
+      a.rename('Folder/stays', 'folder/stays');
+      await a.sync();
+      expect((await b.sync()).issues, isEmpty);
+      expect(b.contents, {'folder/moved': '1', 'folder/stays': '2'});
+    });
+
+    test('a link with another spelling in place of a file deletes nothing elsewhere', () async {
+      final (a, b) = await pairCaseless();
+      b.write('photo.jpg', 'x');
+      b.write('z', 'z');
+      await b.sync();
+      await a.sync();
+      b.delete('photo.jpg');
+      try {
+        Link(b.file('Photo.jpg').path).createSync(b.file('z').path);
+      } on FileSystemException {
+        return markTestSkipped('No links here.');
+      }
+      expect((await b.sync()).issues.single.kind, IssueKind.link);
+      await a.sync();
+      expect(a.contents, {'photo.jpg': 'x', 'z': 'z'});
     });
 
     test('a changed file with a new spelling is not lost', () async {

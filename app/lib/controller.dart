@@ -41,8 +41,20 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     return result;
   }
 
+  /// Runs [action] without a worker. Nothing can start one in the meantime.
+  Future<void> _paused(FutureOr<void> Function() action) => _enqueue(() async {
+    try {
+      await _stopNow();
+      await action();
+    } finally {
+      await _startNow();
+    }
+  });
+
   /// Does not throw: if the sync cannot start, that is its status.
-  Future<void> _start() => _enqueue(() async {
+  Future<void> _start() => _enqueue(_startNow);
+
+  Future<void> _startNow() async {
     if (_worker != null || vault == null) return;
     final SyncWorker worker;
     try {
@@ -57,13 +69,15 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       status = update;
       notifyListeners();
     });
-  });
+  }
 
-  Future<void> _stop() => _enqueue(() async {
+  Future<void> _stop() => _enqueue(_stopNow);
+
+  Future<void> _stopNow() async {
     final worker = _worker;
     _worker = null;
     await worker?.stop();
-  });
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -80,7 +94,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   void syncNow({bool allowMassDeletion = false}) {
     final worker = _worker;
     if (worker == null) {
-      // It could not start the last time.
+      // It could not start the last time, or something else comes first.
       unawaited(_start());
     } else {
       worker.syncNow(allowMassDeletion: allowMassDeletion);
@@ -97,23 +111,14 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// Compares everything anew. Files missing here come back from the server.
-  Future<void> compareAgain() async {
-    await _stop();
-    vault!.resetState();
-    await _start();
-  }
+  Future<void> compareAgain() => _paused(() => vault!.resetState());
 
   /// Syncs another folder from now on. See [Vault.changeFolder].
-  Future<void> changeFolder(String folder, {required bool move}) async {
-    await _stop();
-    try {
-      vault = vault!.changeFolder(folder, move: move);
-      status = const SyncStatus(SyncPhase.starting);
-      notifyListeners();
-    } finally {
-      await _start();
-    }
-  }
+  Future<void> changeFolder(String folder, {required bool move}) => _paused(() {
+    vault = vault!.changeFolder(folder, move: move);
+    status = const SyncStatus(SyncPhase.starting);
+    notifyListeners();
+  });
 
   /// Signs this device off. With [force], also if the server cannot be told.
   Future<void> leave({bool force = false}) => _end((vault) async => force ? vault.forget() : await vault.leave());
@@ -122,15 +127,10 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> deleteServerData() => _end((vault) => vault.deleteFromServer());
 
   Future<void> _end(Future<void> Function(Vault) action) async {
-    final leaving = vault!;
-    await _stop();
-    try {
-      await action(leaving);
-    } on Object {
-      await _start();
-      rethrow;
-    }
-    vault = null;
+    await _paused(() async {
+      await action(vault!);
+      vault = null;
+    });
     await cancelBackgroundSync();
     if (isDesktop) autostart = false;
     notifyListeners();

@@ -38,6 +38,17 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
     expect(controller.status.phase, SyncPhase.offline);
-    await controller.leave(force: true);
+
+    // While the device signs off, nothing can start the sync again.
+    final leaving = controller.leave(force: true);
+    controller.syncNow();
+    await Future<void>.delayed(Duration.zero);
+    controller.syncNow();
+    await leaving;
+    final last = controller.status;
+    controller.syncNow();
+    await Future<void>.delayed(const Duration(seconds: 1));
+    expect(controller.vault, isNull);
+    expect(controller.status, same(last));
   });
 }
