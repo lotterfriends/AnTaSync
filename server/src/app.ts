@@ -278,6 +278,11 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
           versioned: await store.isVersioned(vaultId, id),
         });
       }
+      if (parts.length === 3 && sub === 'history' && req.method === 'DELETE') {
+        if (!(await store.forgetHistory(vaultId, id))) throw new HttpError(404, 'unknown-file');
+        res.writeHead(204).end();
+        return;
+      }
       if (parts.length === 3 && sub === 'versioned' && req.method === 'PUT') {
         const { versioned } = await readJson(req);
         if (typeof versioned !== 'boolean') throw bad('versioned');

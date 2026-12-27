@@ -100,6 +100,15 @@ export interface FolderInfo {
   waiting: number;
 }
 
+/** What a vault says about itself when it gets into a folder. */
+export interface Membership {
+  /** Chosen by the client, which binds the name to it. */
+  memberId: string;
+  sealed: string;
+  /** For the others in the folder. Empty for someone who does not have the key yet. */
+  encName: string;
+}
+
 export interface FolderMember {
   memberId: string;
   owner: boolean;
@@ -732,13 +741,13 @@ export class Store {
   // --- Shared folders -------------------------------------------------------------------------
 
   /** Sharing takes a vault of its own for the folder, because its key must not open anything else. */
-  createFolder(ownerId: string, folderId: string, sealed: string, encName: string): Promise<'ok' | 'exists' | 'too-many'> {
+  createFolder(ownerId: string, folderId: string, me: Membership): Promise<'ok' | 'exists' | 'too-many'> {
     return this.#db.transaction(async (tx) => {
       await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, ownerId);
       if ((await this.#countFolders(tx, ownerId)) >= MAX_FOLDERS) return 'too-many';
-      if (!(await this.#insertVault(tx, folderId, true))) return 'exists';
+      if ((await this.#isMemberId(tx, me.memberId)) || !(await this.#insertVault(tx, folderId, true))) return 'exists';
       await tx.run('UPDATE vaults SET owner_id = ? WHERE id = ?', ownerId, folderId);
-      await this.#addMember(tx, { folderId, vaultId: ownerId, active: true, sealed, encName, publicKey: '', email: '' });
+      await this.#addMember(tx, folderId, ownerId, me, { active: true, publicKey: '', email: '' });
       return 'ok';
     });
   }
@@ -748,16 +757,22 @@ export class Store {
     return Number(row!['n']);
   }
 
+  async #isMemberId(tx: Queries, memberId: string): Promise<boolean> {
+    return (await tx.all('SELECT 1 FROM folder_members WHERE member_id = ?', memberId)).length > 0;
+  }
+
   async #addMember(
     tx: Queries,
-    m: { folderId: string; vaultId: string; active: boolean; sealed: string; encName: string; publicKey: string; email: string },
+    folderId: string,
+    vaultId: string,
+    { memberId, sealed, encName }: Membership,
+    { active, publicKey, email }: { active: boolean; publicKey: string; email: string },
   ): Promise<void> {
     await tx.run(
       `INSERT INTO folder_members
          (folder_id, vault_id, member_id, active, sealed, enc_name, public_key, grant_box, email, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
-      ...[m.folderId, m.vaultId, randomBytes(16).toString('hex'), Number(m.active), m.sealed, m.encName, m.publicKey],
-      ...[m.email, Date.now()],
+      ...[folderId, vaultId, memberId, Number(active), sealed, encName, publicKey, email, Date.now()],
     );
   }
 
@@ -913,7 +928,7 @@ export class Store {
   }
 
   /** A link lets everyone in who has it. An email works once, and its reader has to wait for the owner. */
-  joinFolder(token: string, vaultId: string, sealed: string, encName: string, publicKey: string): Promise<JoinResult> {
+  joinFolder(token: string, vaultId: string, me: Membership, publicKey: string): Promise<JoinResult> {
     return this.#db.transaction(async (tx): Promise<JoinResult> => {
       const tokenHash = digest(token).toString('hex');
       const [found] = await tx.all('SELECT folder_id FROM folder_invites WHERE token_hash = ?', tokenHash);
@@ -924,11 +939,11 @@ export class Store {
       const [invite] = await tx.all('SELECT * FROM folder_invites WHERE token_hash = ? AND expires_at > ?', tokenHash, Date.now());
       if (!folder || !invite) return { status: 'invalid' };
       const byEmail = invite['box'] === '';
-      if (byEmail !== (publicKey !== '')) return { status: 'invalid' };
+      if (byEmail !== (publicKey !== '') || (await this.#isMemberId(tx, me.memberId))) return { status: 'invalid' };
       const members = await tx.all('SELECT vault_id FROM folder_members WHERE folder_id = ?', folderId);
       if (members.some((row) => row['vault_id'] === vaultId)) return { status: 'member' };
       if (members.length >= MAX_MEMBERS || (await this.#countFolders(tx, vaultId)) >= MAX_FOLDERS) return { status: 'too-many' };
-      await this.#addMember(tx, { folderId, vaultId, active: !byEmail, sealed, encName, publicKey, email: String(invite['email']) });
+      await this.#addMember(tx, folderId, vaultId, me, { active: !byEmail, publicKey, email: String(invite['email']) });
       if (byEmail) await tx.run('DELETE FROM folder_invites WHERE id = ?', String(invite['id']));
       return { status: 'ok', folderId, ownerId: String(folder['owner_id']) };
     });
@@ -1275,6 +1290,23 @@ export class Store {
     });
     await this.#removeDropped(vaultId, unused, before);
     return found;
+  }
+
+  /** Deletes all versions of a file but the current one, also its last content if it was deleted. False if there is none. */
+  async forgetHistory(vaultId: string, fileId: string): Promise<boolean> {
+    const before = Date.now() - 1;
+    const unused = await this.#db.transaction(async (tx) => {
+      await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
+      const [file] = await tx.all('SELECT rev FROM files WHERE vault_id = ? AND file_id = ?', vaultId, fileId);
+      if (!file) return undefined;
+      const older = [vaultId, fileId, Number(file['rev'])];
+      const condition = 'vault_id = ? AND file_id = ? AND rev < ?';
+      const chunks = await tx.all(`SELECT DISTINCT chunk_id FROM version_chunks WHERE ${condition}`, ...older);
+      await tx.run(`DELETE FROM versions WHERE ${condition}`, ...older);
+      return chunks.map((chunk) => String(chunk['chunk_id']));
+    });
+    await this.#removeDropped(vaultId, unused, before);
+    return unused !== undefined;
   }
 
   /** Whether older versions of the file are kept. */

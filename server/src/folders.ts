@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { EMAIL, MAX_EMAIL, normalizeEmail } from './email.ts';
 import { BASE64URL, bad, HttpError, ID, readJson, sendJson, text, VAULT_ID } from './http.ts';
 import type { Mailer } from './mail.ts';
-import type { Store } from './store.ts';
+import type { Membership, Store } from './store.ts';
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -23,6 +23,12 @@ export async function followers(store: Store, vaultId: string): Promise<string[]
   const folders = (await store.listFolders(vaultId)).map(({ folderId }) => folderId);
   return [...folders, ...(await Promise.all(folders.map((id) => store.folderVaults(id)))).flat()];
 }
+
+const membershipFrom = (body: Record<string, unknown>, named = true): Membership => ({
+  memberId: text(body, 'memberId', VAULT_ID),
+  sealed: text(body, 'sealed', BASE64URL, MAX_BOX),
+  encName: named ? text(body, 'encName', BASE64URL) : '',
+});
 
 /** Answers the requests below `/v1/folders` and `/v1/folder-invites`. `parts` is the path from there on. */
 export type Folders = (req: IncomingMessage, res: ServerResponse, parts: string[], vaultId: string) => Promise<void>;
@@ -99,13 +105,7 @@ export function createFolders(store: Store, mailer: Mailer | undefined, changed:
       }
       if (req.method !== 'PUT') throw new HttpError(404, 'not-found');
       const publicKey = body['publicKey'] === undefined ? '' : text(body, 'publicKey', BASE64URL, 200);
-      const joined = await store.joinFolder(
-        token,
-        vaultId,
-        text(body, 'sealed', BASE64URL, MAX_BOX),
-        text(body, 'encName', BASE64URL),
-        publicKey,
-      );
+      const joined = await store.joinFolder(token, vaultId, membershipFrom(body, publicKey === ''), publicKey);
       if (joined.status === 'invalid') throw new HttpError(404, 'invalid-invite');
       if (joined.status === 'member') throw new HttpError(409, 'already-member');
       if (joined.status === 'too-many') throw new HttpError(409, 'too-many');
@@ -120,7 +120,7 @@ export function createFolders(store: Store, mailer: Mailer | undefined, changed:
       if (req.method !== 'POST') throw new HttpError(404, 'not-found');
       const body = await readJson(req);
       const created = text(body, 'folderId', VAULT_ID);
-      const result = await store.createFolder(vaultId, created, text(body, 'sealed', BASE64URL, MAX_BOX), text(body, 'encName', BASE64URL));
+      const result = await store.createFolder(vaultId, created, membershipFrom(body));
       if (result === 'exists') throw new HttpError(409, 'folder-exists');
       if (result === 'too-many') throw new HttpError(409, 'too-many');
       changed(vaultId);

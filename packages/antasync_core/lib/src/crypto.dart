@@ -48,6 +48,8 @@ class VaultKeys {
     this._chunkKeyKey,
     this._metaKey,
     this._nameKey,
+    this._folderKey,
+    this._memberKey,
   );
 
   final Uint8List masterKey;
@@ -57,6 +59,8 @@ class VaultKeys {
   final HmacSecretKey _chunkKeyKey;
   final AesGcmSecretKey _metaKey;
   final AesGcmSecretKey _nameKey;
+  final AesGcmSecretKey _folderKey;
+  final AesGcmSecretKey _memberKey;
 
   static Future<VaultKeys> generate() => derive(randomBytes(32));
 
@@ -77,6 +81,8 @@ class VaultKeys {
       await mac('chunk-key'),
       await aes('metadata'),
       await aes('device-name'),
+      await aes('folder'),
+      await aes('folder-member'),
     );
   }
 
@@ -121,6 +127,23 @@ class VaultKeys {
   Future<String> openDeviceName(String deviceId, String sealed) async =>
       utf8.decode(await _open(_nameKey, _decode(sealed, 'device name'), _nameContext(deviceId), 'device name'));
 
+  /// What the devices of this vault know about a shared folder, with its key.
+  Future<String> sealFolder(String folderId, String json) async =>
+      encodeBase64Url(await _seal(_folderKey, utf8.encode(json), utf8.encode('antasync/v1/folder\u0000$folderId')));
+
+  Future<String> openFolder(String folderId, String sealed) async => utf8.decode(
+    await _open(_folderKey, _decode(sealed, 'folder'), utf8.encode('antasync/v1/folder\u0000$folderId'), 'folder'),
+  );
+
+  /// The name of a member, with the keys of the shared folder. Bound to the member, like that of a device.
+  Uint8List _memberContext(String memberId) => utf8.encode('antasync/v1/folder-member\u0000$memberId');
+
+  Future<String> sealMemberName(String memberId, String name) async =>
+      encodeBase64Url(await _seal(_memberKey, utf8.encode(name), _memberContext(memberId)));
+
+  Future<String> openMemberName(String memberId, String sealed) async =>
+      utf8.decode(await _open(_memberKey, _decode(sealed, 'member name'), _memberContext(memberId), 'member name'));
+
   /// Opens and checks the metadata of a version, as docs/PROTOCOL.md asks for. Throws a [DecryptionException]
   /// if they were altered, belong to another file or revision, or are not understood.
   Future<Manifest> openManifest(String fileId, int rev, String sealed) async {
@@ -140,6 +163,17 @@ class VaultKeys {
     return [for (var i = 0; i < text.length; i += 5) text.substring(i, min(i + 5, text.length))].join('-');
   }
 }
+
+/// Derives a key for [seal] and [open] from a secret, and [length] bytes for other uses.
+Future<Uint8List> deriveBytes(Uint8List secret, List<int> label, [int length = 32]) async =>
+    (await HkdfSecretKey.importRawKey(secret)).deriveBits(length * 8, Hash.sha256, utf8.encode('antasync/v1'), label);
+
+Future<String> seal(Uint8List key, String text, String context) async =>
+    encodeBase64Url(await _seal(await AesGcmSecretKey.importRawKey(key), utf8.encode(text), utf8.encode(context)));
+
+Future<String> open(Uint8List key, String sealed, String context) async => utf8.decode(
+  await _open(await AesGcmSecretKey.importRawKey(key), _decode(sealed, 'key'), utf8.encode(context), 'key'),
+);
 
 /// Bytes that webcrypto can hash quickly. It takes its input apart with `skip(…).take(…)`, which for a [Uint8List]
 /// yields byte after byte. Here both return a view, which is copied at once. That makes it several times faster.
