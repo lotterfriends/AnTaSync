@@ -4,6 +4,9 @@ import { pipeline } from 'node:stream/promises';
 import type { Store } from './store.ts';
 
 const MAX_SMALL_BODY = 64 * 1024;
+/** 4 MiB plaintext + 12 byte nonce + 16 byte tag. */
+export const MAX_CHUNK_BYTES = 4 * 1024 * 1024 + 28;
+const MAX_META_BYTES = 32 * 1024 * 1024;
 
 /** Ids of files and chunks. */
 export const ID = /^[A-Za-z0-9_-]{43}$/;
@@ -88,6 +91,43 @@ export async function sendChunk(res: ServerResponse, store: Store, vaultId: stri
   if (!chunk) throw new HttpError(404, 'not-found');
   res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': chunk.size });
   await pipeline(chunk.file.createReadStream(), res);
+}
+
+export async function receiveChunk(
+  req: IncomingMessage,
+  res: ServerResponse,
+  store: Store,
+  vaultId: string,
+  chunkId: string,
+): Promise<void> {
+  if (!ID.test(chunkId)) throw bad('chunkId');
+  const data = await readBody(req, MAX_CHUNK_BYTES);
+  if (data.length <= 28) throw bad('chunk');
+  await store.putChunk(vaultId, chunkId, data);
+  res.writeHead(204).end();
+}
+
+/** Stores a new version of a file. Afterwards, the caller has to tell the devices of the vault. */
+export async function receiveVersion(
+  req: IncomingMessage,
+  res: ServerResponse,
+  store: Store,
+  vaultId: string,
+  fileId: string,
+): Promise<void> {
+  if (!ID.test(fileId)) throw bad('fileId');
+  const body = await readJson(req, MAX_META_BYTES);
+  const result = await store.commit(
+    vaultId,
+    fileId,
+    counter(body['baseRev'], 'baseRev'),
+    text(body, 'meta', BASE64URL, MAX_META_BYTES),
+    idList(body, 'chunks'),
+  );
+  if (result.status === 'no-vault') throw new HttpError(401, 'unauthorized');
+  if (result.status === 'conflict') throw new HttpError(409, 'conflict', { rev: result.rev });
+  if (result.status === 'missing-chunks') throw new HttpError(422, 'missing-chunks', { missing: result.missing });
+  sendJson(res, 200, { rev: result.rev, seq: result.seq });
 }
 
 /** A cookie for the requests that a page of the server itself makes below `path`. */

@@ -633,7 +633,7 @@ class SyncEngine {
     }
     if (news != null && !news.manifest.deleted) {
       // Both sides changed: keep both. The copy goes up as a new file in the next pass.
-      final copy = _conflictName(path);
+      final copy = _folder.conflictPath(path, _device);
       _folder.move(path, local, copy, null, caseOnly: false);
       _state.removeBase(path);
       report.conflicts.add(copy);
@@ -649,19 +649,6 @@ class SyncEngine {
       rethrow;
     }
     report.uploaded++;
-  }
-
-  String _conflictName(String path) {
-    final now = DateTime.now().toIso8601String().substring(0, 19).replaceAll(':', '-').replaceAll('T', ' ');
-    final device = _device.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_');
-    final stem = p.posix.withoutExtension(path);
-    final extension = p.posix.extension(path);
-    for (var i = 1; ; i++) {
-      final candidate = '$stem (conflict $device $now${i == 1 ? '' : ' $i'})$extension';
-      if (FileSystemEntity.typeSync(_folder.absolute(candidate), followLinks: false) == FileSystemEntityType.notFound) {
-        return candidate;
-      }
-    }
   }
 
   Future<List<String>> _hash(String path, FileInfo expected) async {

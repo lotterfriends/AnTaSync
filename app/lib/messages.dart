@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:antasync_core/antasync_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'desktop.dart';
+
 /// What went wrong, for the user.
 String describeError(Object error) => switch (error) {
   OfflineException() => 'The server cannot be reached.',
@@ -27,6 +29,7 @@ String describeError(Object error) => switch (error) {
     FileOperationError.containsSettings =>
       'This folder contains the settings of AnTaSync with the key, or lies in them. Please choose another one.',
   },
+  NoAppException() => 'No app on this phone can open this file.',
   FolderMissingException() => 'The folder is not there.',
   FileSystemException(:final path) => 'No access to ${path ?? 'the file'}.',
   _ => '$error',
