@@ -52,17 +52,26 @@ files nor to change them unnoticed.
 
 ## The page for users
 
-An operator can turn on a page where users sign in with their email address, and open their files with the recovery key.
+An operator can turn on a page where users sign in with their email address and recovery key, and look at their files.
 
-- The browser decrypts the files. The page does not send the key anywhere and does not store it.
+- The browser decrypts the files. The page does not send the key anywhere. The server gets a login key that is derived from it, from
+  which nobody can compute the recovery key, and stores only a hash of that.
 - **The page comes from the server.** Someone who controls the server can deliver another page that steals the key when it is
   entered. For everyone who does that, the promise that the server cannot read the files is weaker than in the apps. Who does
   not enter the key there is not affected.
-- Whoever can read the email of a user can sign in, see storage and devices, remove devices, withdraw links for downloads, and
-  delete the vault. Reading files, changing what is in them, or making and copying links to them also takes the recovery key. Without it, someone could still upload versions that do not
-  decrypt. The devices warn and keep their files, but no longer sync a file with such a version under its name. The older
-  versions stay on the server for the retention time, except for files without versioning.
-- Codes have 8 digits, and work once, for 15 minutes, for 5 tries, and only in the browser that asked for them.
+- Signing in takes a second step: a code by email, a code from an authenticator app, or a passkey. Whoever only has the recovery key,
+  or only the mailbox, does not get in. A code by email stays possible when the others are set up.
+- The server learns the login key when a user signs in for the first time, and accepts no other one from then on. Until then, it cannot
+  check it. Someone who can read the email of the user and knows the vault id could get in before, see storage and devices and
+  delete the vault, but not read files.
+- **A browser that is remembered keeps the recovery key,** encrypted with a key that only the server has. When it is signed out, on
+  the page or from another device, or was not used for 90 days, the server deletes that key, and what the browser has is of no use any
+  more. Until then, whoever can use the browser can open the files, so do not let a shared computer remember you. Someone who
+  copied the data of the browser and used it before keeps what they read, and may know the key.
+- Setting up or turning off a second step does not sign out other browsers. Do that under “Devices”.
+- Codes by email have 8 digits, and work once, for 15 minutes, for 5 tries, and only in the browser that asked for them. Codes from an
+  authenticator app work once. After 5 wrong ones, they are refused for 15 minutes.
+- The secret of the authenticator app is not encrypted on the server. It does not help without the recovery key.
 - The page shows pictures, text and Markdown itself. HTML in a Markdown file is shown as text, and pictures it links to are not
   loaded. Everything else is offered as a download, because it could run scripts on the page.
 - Text can be changed. The browser encrypts it before it uploads the new version.

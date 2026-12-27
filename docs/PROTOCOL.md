@@ -29,6 +29,10 @@ All keys are derived from the master key with HKDF-SHA256, with `salt = "antasyn
 | `device-name` | 32     | AES-256-GCM for device names                           |
 | `share-info`  | 32     | AES-256-GCM for what the vault notes about its links   |
 | `folder`      | 32     | AES-256-GCM for the entries of shared folders          |
+| `login`       | 32     | Login key for the page for users, see below            |
+
+The login key shows the server that a user knows the master key. Only the page that the server delivers at `/account` uses it. How it
+talks to the server is not part of this protocol.
 
 A [shared folder](#shared-folders) has a master key of its own, with the same labels, and `folder-member` (32 bytes,
 AES-256-GCM) for the names of its members.
@@ -156,7 +160,7 @@ The requests for shared folders are described [below](#shared-folders).
 | `POST /vaults`                        | `{vaultId, deviceId, encName}`         | 201 `{deviceId, token}`. The bearer token is the setup token, or the code of an invitation. Such a code works once |
 | `POST /join`                          | `{invite, vaultId, deviceId, encName}` | 201 `{deviceId, token}`                                            |
 | `POST /invites`                       |                                        | 201 `{invite, expiresAt}`                                          |
-| `GET /devices`                        |                                        | `{devices: [{deviceId, encName, createdAt, lastSeen}]}`            |
+| `GET /devices`                        |                                        | `{devices: [{deviceId, encName, createdAt, lastSeen, browser}]}`   |
 | `DELETE /devices/:deviceId`           |                                        | 204. Also withdraws all open invites of the vault                  |
 | `DELETE /vault`                       | `{vaultId}`                            | 204. Erases the whole vault, see below                             |
 | `GET /changes?since=N&epoch=E&wait=S` |                                        | `{changes: [{fileId, rev, seq, meta}], cursor, epoch, more, head}` |
@@ -197,6 +201,9 @@ Errors have the form `{error: "<code>"}`:
 | 507    | `storage-full`   | The disk of the server is full                                   |
 
 ### Deleting a vault
+
+`GET /devices` also lists the browsers in which the user is signed in, with `browser: true`. They are removed like devices. `encName` is
+empty as long as such a browser has no name.
 
 `DELETE /vault` erases the devices, invites, files, versions and chunks of the vault at once and for good. Any device
 of the vault may do this. `vaultId` has to be its own vault, as a safeguard against stray requests. From then on every

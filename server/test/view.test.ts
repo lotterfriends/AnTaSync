@@ -5,7 +5,7 @@ import { test } from 'node:test';
 
 const dir = join(import.meta.dirname, '../site/account');
 const file: string = '../site/account/view.js';
-const { formatAge, formatSize, formatTime, sortEntries } = await import(file);
+const { browserName, formatAge, formatSize, formatTime, sortEntries } = await import(file);
 
 test('the page for users writes sizes and times like the apps', () => {
   assert.deepEqual([0, 999, 31_000, 4_200_000].map(formatSize), ['0 bytes', '999 bytes', '31 KB', '4.2 MB']);
@@ -47,4 +47,15 @@ test('every icon that the page for users asks for exists', () => {
   ];
   assert.ok(used.length > 30);
   assert.deepEqual(used.filter((name) => !icons.has(name)), []);
+});
+
+test('browsers get a name that people recognize', () => {
+  const agents = {
+    'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0': 'Firefox on Linux',
+    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36': 'Chrome on Android',
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0': 'Edge on Windows',
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1': 'Safari on iPhone',
+    '': 'Browser',
+  };
+  for (const [agent, name] of Object.entries(agents)) assert.equal(browserName(agent), name);
 });

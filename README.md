@@ -120,17 +120,20 @@ They are personal data, so mention them in your privacy policy. Without the pass
 are approved at once. Vaults that still wait at that point keep waiting.
 
 **Page for users:** at `/account`, users can sign in to see their storage and devices, search, look at, edit and download their
-files, make and withdraw links for downloads, lock out a device, or delete everything. It looks like the app. For this, the server has to send email.
+files, make and withdraw links for downloads, lock out a device or another browser, or delete everything. It looks like the app. For this, the server has to send email.
 Enter the mail server on the admin page, or without that page in the environment. What is entered on the page comes first.
 
     ANTASYNC_SMTP_URL=smtps://user:password@mail.example.org
     ANTASYNC_MAIL_FROM=AnTaSync <no-reply@example.org>
 
 - `smtp://` works as well, with STARTTLS on port 587. Special characters in user and password must be percent-encoded.
-- Users sign in with the email address that you noted down for them on the admin page, and a code that is sent to it. The first
-  code also confirms the address. An address that is not noted down gets no email, and the page does not say so.
-- Files are encrypted for the server as before. To open them, users enter their recovery key, and the browser decrypts them.
-  The key is not sent to the server. Still, whoever controls the server also controls this page, and could change it to
+- Users sign in with the email address that you noted down for them on the admin page, and their recovery key. Then they confirm
+  that it is them, with a code sent to that address, or if they set it up under “Account” with an authenticator app or a passkey.
+  The first code by email also confirms the address. A code by email is always possible, so nobody is locked out by a lost phone.
+- A browser stays signed in until it has not been used for 90 days, and opens the files without asking for the key again, unless the
+  user chooses not to have it remembered. It is listed with the devices, on the page and in the apps, and can be signed out there.
+- Files are encrypted for the server as before, and the browser decrypts them with the recovery key.
+  The key is not sent to the server, only a value derived from it that the server can check. Still, whoever controls the server also controls this page, and could change it to
   steal the key. The apps do not have this risk. See [docs/SECURITY.md](docs/SECURITY.md).
 
 For a backup, stop the server and copy the data folder, together with a dump of the database if you use PostgreSQL or

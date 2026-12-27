@@ -33,6 +33,27 @@ export function text(body: Record<string, unknown>, key: string, pattern: RegExp
   return value;
 }
 
+/** Everything that is not text, except for line breaks. */
+const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f]/;
+
+/** What someone typed. */
+export function words(body: Record<string, unknown>, key: string, maxLength: number): string {
+  const value = body[key];
+  if (typeof value !== 'string') throw bad(key);
+  const text = value.replaceAll('\r\n', '\n').trim();
+  if (text.length > maxLength || CONTROL.test(text)) throw bad(key);
+  return text;
+}
+
+export function line(body: Record<string, unknown>, key: string, maxLength: number): string {
+  const text = words(body, key, maxLength);
+  if (text.includes('\n')) throw bad(key);
+  return text;
+}
+
+export const binary = (body: Record<string, unknown>, key: string): Buffer =>
+  Buffer.from(text(body, key, BASE64URL, 8192), 'base64url');
+
 export function idList(body: Record<string, unknown>, key: string): string[] {
   const value = body[key];
   if (!Array.isArray(value) || !value.every((id): id is string => typeof id === 'string' && ID.test(id))) throw bad(key);
