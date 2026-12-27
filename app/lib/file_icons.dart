@@ -69,6 +69,7 @@ class EntryIcon extends StatelessWidget {
         height: size,
         fit: BoxFit.cover,
         excludeFromSemantics: true,
+        frameBuilder: (_, picture, frame, _) => frame == null ? sheet : picture,
         errorBuilder: (_, _, _) => sheet,
       ),
     );
