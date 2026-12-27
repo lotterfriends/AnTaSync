@@ -18,6 +18,7 @@ import {
   text,
   VAULT_ID,
 } from './http.ts';
+import { createFolders, followers, isFileRequest } from './folders.ts';
 import { cleanCode } from './invitation.ts';
 import { Mail } from './mail.ts';
 import type { Site } from './site.ts';
@@ -72,6 +73,7 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
   }
 
   const admin = adminPassword === undefined ? undefined : createAdmin(store, adminPassword, notify, mail ?? new Mail(store));
+  const folders = createFolders(store, mail, notify);
   const account = mail && createAccount(store, mail, notify);
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -148,11 +150,24 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
     route: string,
     { vaultId, deviceId }: Device,
   ): Promise<void> {
+    if (parts[1] === 'folders' || parts[1] === 'folder-invites') {
+      const [, , folderId = '', ...rest] = parts;
+      if (!isFileRequest(rest[0])) return folders(req, res, parts.slice(1), vaultId);
+      if (!VAULT_ID.test(folderId)) throw bad('folderId');
+      const check = async (): Promise<void> => {
+        if (!(await store.folderRole(vaultId, folderId))) throw new HttpError(403, 'no-access');
+      };
+      await check();
+      return handleFiles(req, res, url, rest, folderId, check);
+    }
+    if (isFileRequest(parts[1])) return handleFiles(req, res, url, parts.slice(1), vaultId, async () => {});
+
     if (route === 'DELETE /v1/vault') {
       // Naming the vault keeps a stray request from erasing everything.
       if (text(await readJson(req), 'vaultId', VAULT_ID) !== vaultId) throw bad('vaultId');
+      const others = await followers(store, vaultId);
       await store.deleteVault(vaultId);
-      notify(vaultId);
+      for (const id of [vaultId, ...others]) notify(id);
       res.writeHead(204).end();
       return;
     }
@@ -173,42 +188,7 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
 
     if (route === 'GET /v1/devices') return sendJson(res, 200, { devices: await store.listDevices(vaultId) });
 
-    if (route === 'GET /v1/changes') {
-      const since = counter(Number(url.searchParams.get('since') ?? 0), 'since');
-      const wait = Math.min(counter(Number(url.searchParams.get('wait') ?? 0), 'wait'), MAX_WAIT_SECONDS);
-      const epoch = url.searchParams.get('epoch') ?? undefined;
-      if (epoch !== undefined && !EPOCH.test(epoch)) throw bad('epoch');
-      const changes = async (): Promise<ChangePage> => {
-        const page = await store.changes(vaultId, since, epoch);
-        if (!page) throw new HttpError(409, 'rolled-back');
-        return page;
-      };
-      // Watching starts before looking, so that no commit slips through in between.
-      const watch = watchVault(vaultId, wait, res);
-      try {
-        let page = await changes();
-        // A cursor ahead of the server (restored from a backup) must be reported at once, not waited for.
-        if (page.changes.length === 0 && page.head === since && wait > 0) {
-          await watch.changed;
-          if (res.destroyed) return;
-          // The device or the whole vault may have been removed or locked while waiting.
-          checkApproved(await signIn(req));
-          page = await changes();
-        }
-        return sendJson(res, 200, page);
-      } finally {
-        watch.stop();
-      }
-    }
-
-    if (route === 'POST /v1/chunks/missing') {
-      const ids = idList(await readJson(req, MAX_IDS_PER_CHECK * 50), 'ids');
-      if (ids.length > MAX_IDS_PER_CHECK) throw bad('ids');
-      const missing = await store.missingChunks(vaultId, ids);
-      return sendJson(res, 200, { missing, free: await store.free(vaultId) });
-    }
-
-    const [, collection, id = '', sub] = parts;
+    const [, collection, id = ''] = parts;
 
     if (collection === 'devices' && parts.length === 3 && req.method === 'DELETE') {
       if (!DEVICE_ID.test(id)) throw bad('deviceId');
@@ -217,7 +197,60 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
       return;
     }
 
-    if (collection === 'chunks' && parts.length === 3) {
+    throw new HttpError(404, 'not-found');
+  }
+
+  /** What there is for the files of a vault and of a shared folder alike. `check` throws if access has ended. */
+  async function handleFiles(
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+    parts: string[],
+    vaultId: string,
+    check: () => Promise<void>,
+  ): Promise<void> {
+    const route = `${req.method} ${parts.join('/')}`;
+    if (route === 'GET changes') {
+      const since = counter(Number(url.searchParams.get('since') ?? 0), 'since');
+      const wait = Math.min(counter(Number(url.searchParams.get('wait') ?? 0), 'wait'), MAX_WAIT_SECONDS);
+      const epoch = url.searchParams.get('epoch') ?? undefined;
+      if (epoch !== undefined && !EPOCH.test(epoch)) throw bad('epoch');
+      // Which shared folders the client knows of. It wants to hear about others.
+      const folders = url.searchParams.get('folders') ?? undefined;
+      const changes = async (): Promise<ChangePage & { folders?: string }> => {
+        const page = await store.changes(vaultId, since, epoch);
+        if (!page) throw new HttpError(409, 'rolled-back');
+        return folders === undefined ? page : { ...page, folders: await store.foldersTag(vaultId) };
+      };
+      // Watching starts before looking, so that no commit slips through in between.
+      const watch = watchVault(vaultId, wait, res);
+      try {
+        let page = await changes();
+        // A cursor ahead of the server (restored from a backup) must be reported at once, not waited for.
+        if (page.changes.length === 0 && page.head === since && page.folders === folders && wait > 0) {
+          await watch.changed;
+          if (res.destroyed) return;
+          // The device or the whole vault may have been removed or locked while waiting.
+          checkApproved(await signIn(req));
+          await check();
+          page = await changes();
+        }
+        return sendJson(res, 200, page);
+      } finally {
+        watch.stop();
+      }
+    }
+
+    if (route === 'POST chunks/missing') {
+      const ids = idList(await readJson(req, MAX_IDS_PER_CHECK * 50), 'ids');
+      if (ids.length > MAX_IDS_PER_CHECK) throw bad('ids');
+      const missing = await store.missingChunks(vaultId, ids);
+      return sendJson(res, 200, { missing, free: await store.free(vaultId) });
+    }
+
+    const [collection, id = '', sub] = parts;
+
+    if (collection === 'chunks' && parts.length === 2) {
       if (!ID.test(id)) throw bad('chunkId');
       if (req.method === 'PUT') {
         return receiveChunk(req, res, store, vaultId, id);
@@ -229,23 +262,23 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
 
     if (collection === 'files') {
       if (!ID.test(id)) throw bad('fileId');
-      if (parts.length === 3 && req.method === 'PUT') {
+      if (parts.length === 2 && req.method === 'PUT') {
         await receiveVersion(req, res, store, vaultId, id);
         notify(vaultId);
         return;
       }
-      if (parts.length === 3 && req.method === 'GET') {
+      if (parts.length === 2 && req.method === 'GET') {
         const current = await store.current(vaultId, id);
         if (!current) throw new HttpError(404, 'not-found');
         return sendJson(res, 200, current);
       }
-      if (parts.length === 4 && sub === 'history' && req.method === 'GET') {
+      if (parts.length === 3 && sub === 'history' && req.method === 'GET') {
         return sendJson(res, 200, {
           versions: await store.history(vaultId, id),
           versioned: await store.isVersioned(vaultId, id),
         });
       }
-      if (parts.length === 4 && sub === 'versioned' && req.method === 'PUT') {
+      if (parts.length === 3 && sub === 'versioned' && req.method === 'PUT') {
         const { versioned } = await readJson(req);
         if (typeof versioned !== 'boolean') throw bad('versioned');
         if (!(await store.setVersioned(vaultId, id, versioned))) throw new HttpError(404, 'unknown-file');
