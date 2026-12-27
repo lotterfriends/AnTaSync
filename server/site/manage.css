@@ -74,6 +74,9 @@ a.primary:hover { background: #00565a; }
 .entry { overflow-wrap: anywhere; }
 button.entry { justify-self: start; padding-inline: 0; border: 0; text-align: left; color: var(--fill); }
 button.entry:hover { background: none; text-decoration: underline; }
+#search { max-width: 480px; margin-bottom: 12px; }
+.place { min-height: 32px; padding: 2px 0; border: 0; text-align: left; font-weight: 400; color: var(--soft); text-decoration: underline; overflow-wrap: anywhere; }
+.place:hover { background: none; color: var(--fill); }
 #trail { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; }
 #trail button { border: 0; padding-inline: 6px; color: var(--fill); }
 #preview { width: min(900px, 100% - 32px); }
