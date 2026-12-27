@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+const dir = join(import.meta.dirname, '../site/account');
+const file: string = '../site/account/view.js';
+const { formatAge, formatSize, formatTime, sortEntries } = await import(file);
+
+test('the page for users writes sizes and times like the apps', () => {
+  assert.deepEqual([0, 999, 31_000, 4_200_000].map(formatSize), ['0 bytes', '999 bytes', '31 KB', '4.2 MB']);
+  const now = new Date(2026, 11, 27, 6, 30);
+  const before = (days: number, minutes = 0) => now.getTime() - (days * 24 * 60 + minutes) * 60_000;
+  assert.equal(formatTime(before(0, 25), now), 'today, 06:05');
+  assert.equal(formatTime(before(1), now), '2026-12-26, 06:30');
+  const ages = [before(0, -5), before(0, 1), before(0, 130), before(1), before(20), before(59), before(800)];
+  assert.deepEqual(
+    ages.map((time) => formatAge(time, now.getTime())),
+    ['just now', '1 minute ago', '2 hours ago', '1 day ago', '2 weeks ago', '1 month ago', '2 years ago'],
+  );
+});
+
+test('folders stay in front, and the name decides between equals', () => {
+  const entries = [
+    { path: 'A', isFolder: true },
+    { path: 'B', isFolder: true },
+    { path: 'a', size: 2, modified: 1 },
+    { path: 'b', size: 1, modified: 3 },
+    { path: 'c', size: 2, modified: 2 },
+  ];
+  const paths = (order: string, isReversed = false) =>
+    sortEntries(entries, order, isReversed).map((entry: { path: string }) => entry.path).join('');
+  assert.equal(paths('name'), 'ABabc');
+  assert.equal(paths('name', true), 'BAcba');
+  assert.equal(paths('changed'), 'ABacb');
+  assert.equal(paths('size'), 'ABbac');
+  assert.equal(paths('size', true), 'BAcab');
+});
+
+test('every icon that the page for users asks for exists', () => {
+  const source = readdirSync(dir).filter((name) => /^(index\.html|script\.js|icons\.js)$/.test(name)).map((name) => readFileSync(join(dir, name), 'utf8')).join('\n');
+  const icons = new Set([...readFileSync(join(dir, 'icons.svg'), 'utf8').matchAll(/ id="([^"]+)"/g)].map((match) => match[1]!));
+  const used = [
+    ...[...source.matchAll(/icons\.svg#([a-z0-9-]+)/g)].map((match) => match[1]!),
+    ...[...source.matchAll(/(?:icon|iconButton|tile)\('([a-z0-9-]+)'|name: '([a-z0-9-]+)'/g)].map((match) => match[1] ?? match[2]!),
+    ...[...source.matchAll(/\['([a-z0-9-]+)', '#[0-9a-f]{6}'/g)].map((match) => `${match[1]}-filled`),
+  ];
+  assert.ok(used.length > 30);
+  assert.deepEqual(used.filter((name) => !icons.has(name)), []);
+});
