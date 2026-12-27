@@ -84,6 +84,16 @@ test('the homepage can be switched off', async () => {
   assert.equal((await fetch(`${withoutSite}/v1/health`)).status, 200);
 });
 
+test('the page for invitations to shared folders is there for users as well', async () => {
+  const base = await start(loadSite(legalDir, { homepage: false, admin: false, account: true }));
+  const page = await fetch(`${base}/folder/`);
+  assert.equal(page.status, 200);
+  for (const [, path] of (await page.text()).matchAll(/(?:href|src)="(\/[^"]*)"/g)) {
+    assert.equal((await fetch(base + path)).status, 200, path);
+  }
+  assert.equal((await fetch(`${withoutSite}/folder/`)).status, 404);
+});
+
 test('the legal pages of the operator are linked if they exist', async () => {
   assert.doesNotMatch(await (await fetch(withSite)).text(), /imprint|privacy\.html/);
   assert.equal((await fetch(`${withSite}/imprint.html`)).status, 404);

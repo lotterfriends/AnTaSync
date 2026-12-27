@@ -45,7 +45,7 @@ export class VaultKeys {
     const id = new Uint8Array(await crypto.subtle.deriveBits(hkdf('vault-id'), master, 128));
     keys.vaultId = Array.from(id, (byte) => byte.toString(16).padStart(2, '0')).join('');
     [keys.pathId, keys.chunkId, keys.chunkKey] = await Promise.all(['path-id', 'chunk-id', 'chunk-key'].map(hmac));
-    [keys.metadata, keys.deviceName] = await Promise.all(['metadata', 'device-name'].map(aes));
+    [keys.metadata, keys.deviceName, keys.folder] = await Promise.all(['metadata', 'device-name', 'folder'].map(aes));
     return keys;
   }
 
@@ -105,6 +105,19 @@ export class VaultKeys {
   async sealChunk(content) {
     const id = await this.#hmac(this.chunkId, content);
     return { id: toBase64url(id), sealed: await this.#seal(await this.#keyOfChunk(id), content, id) };
+  }
+
+  /**
+   * Where a shared folder is among the files, and its own keys. Undefined if its owner has not let the vault in yet.
+   * Throws if it is damaged.
+   */
+  async openFolder({ folderId, sealed }) {
+    const content = await this.#open(this.folder, fromBase64url(sealed), text.encode(`antasync/v1/folder\0${folderId}`));
+    const { key, path } = JSON.parse(new TextDecoder().decode(content));
+    if (key === undefined) return undefined;
+    const keys = await VaultKeys.derive(fromBase64url(key));
+    if (keys.vaultId !== folderId || typeof path !== 'string' || isBadPath(path)) throw new Error('Another folder');
+    return { path, keys };
   }
 
   /** Returns undefined for a name that does not decrypt. */
