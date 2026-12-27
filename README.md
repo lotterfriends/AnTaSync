@@ -18,7 +18,8 @@ The server can read neither contents nor file names.
   every 15 minutes in the background.
 - Text and Markdown files can be read and changed right in the app. Other files open in the app that your system uses for them.
 - If a file was changed on two devices, both versions are kept.
-- Older and deleted versions can be restored for 30 days, unless you delete them earlier to make room.
+- Older and deleted versions can be restored for 30 days, unless you delete them earlier to make room. Files that change
+  very often can be exempt from this.
 - Large files travel in chunks of 4 MiB. Only changed chunks are transferred, and interrupted transfers
   continue where they stopped.
 - If many files are suddenly missing, for example because a drive is not mounted, AnTaSync asks before it
@@ -80,7 +81,8 @@ may be running meanwhile, and follows at once:
 **If you update a server from before there was a limit,** it applies to the vaults that are already there as well. At the
 start, the server names those that are over it. They keep everything, but get no new content until you raise their limit.
 
-Whoever has the setup token can create more than one vault, so keep it to yourself if the limit matters.
+Whoever has the setup token can create more than one vault, so keep it to yourself if the limit matters. On the admin page,
+you can also limit the number of users and the storage of all together.
 
 **Managing users:** set `ANTASYNC_ADMIN_PASSWORD` to a password of at least 16 characters (letters without accents, digits and
 punctuation, no spaces), restart the server, and open `/admin` on it, for example `https://sync.example.org/admin`. There you
@@ -94,9 +96,12 @@ punctuation, no spaces), restart the server, and open `/admin` on it, for exampl
   beginning of the vault id, so that you can tell who is who. Vaults that already exist stay approved.
 - lock a user, by taking the approval back. The data stays on the server.
 - note down name, email and anything else, and change the storage limit.
+- limit the whole server, under “Limits”: the number of users, and the storage of all users together, in addition to the limit
+  of each user. Users without approval and open invitations count as users. When the storage is used up, new content stays on
+  the devices, as with a full vault. A lower limit deletes nothing and locks nobody out.
 - delete a user with everything on the server.
 
-Under “Sign-in options” you can protect the page further:
+Under “Security” you can protect the page further:
 
 - **Passkeys** sign you in with fingerprint, face or PIN instead of the password. They need HTTPS and a server with a name, and
   belong to the name they were made under.
@@ -217,6 +222,11 @@ All packages are on the page of the [latest release](https://github.com/lotterfr
   the system, or on Android 12 and later from the wallpaper.
 - “Storage on the server”, also under **Sync**, shows how much room is left. “Make room” deletes older versions and deleted
   files on the server for good. The commands are `antasync storage` and `antasync delete-old-versions`.
+- **Files that change very often**, such as databases or logs, can fill up the storage with older versions. Open “Versions”
+  of the file and turn off “Keep older versions of this file on the server”. The server then only has the current version, and deletes the older ones
+  for good. After a deletion, the last content can still be restored for 30 days. This applies to all devices, and to the
+  name of the file: after renaming it, turn it off again. The command is `antasync versioning PATH off`, or `on`. The
+  server has to be up to date for this.
 - “Delete all data on the server”, also under **Sync**, erases your vault on the server for good and for all devices.
   The files in the synced folders stay. The command is `antasync delete-server-data`.
 - The **icon in the tray**, or in the menu bar of macOS, shows the state of the sync and opens the app or the folder.
