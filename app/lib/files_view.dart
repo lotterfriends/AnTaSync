@@ -11,10 +11,11 @@ import 'file_icons.dart';
 import 'folder_picker.dart';
 import 'messages.dart';
 import 'shares_page.dart';
+import 'sharing_pages.dart';
 import 'text_page.dart';
 import 'versions_page.dart';
 
-enum _Action { open, share, versions, rename, move, delete }
+enum _Action { open, link, share, versions, rename, move, delete }
 
 /// Browses and manages the synced folder.
 class FilesView extends StatefulWidget {
@@ -164,6 +165,9 @@ class FilesViewState extends State<FilesView> {
       case _Action.open:
         await _run(() => openWithSystem(_files.absolute(entry.path)));
       case _Action.share:
+        await (entry.shared ? openSharedFolder : shareFolder)(context, widget.controller, entry.path);
+        _load();
+      case _Action.link:
         await showDialog<void>(
           context: context,
           builder: (_) => ShareDialog(vault: widget.controller.vault!, entry: entry),
@@ -183,7 +187,7 @@ class FilesViewState extends State<FilesView> {
         if (dir != null) await _run(() => _files.move(entry.path, dir, name));
       case _Action.delete:
         final what = entry.isFolder ? 'the folder and everything in it' : 'the file';
-        if (await _confirmDeletion(name, what)) await _run(() => _files.delete(entry.path));
+        if (await _confirmDeletion(name, what, [entry.path])) await _run(() => _files.delete(entry.path));
     }
   }
 
@@ -194,11 +198,12 @@ class FilesViewState extends State<FilesView> {
     return relative == '.' ? '' : p.split(relative).join('/');
   }
 
-  Future<bool> _confirmDeletion(String name, String what) => confirm(
+  Future<bool> _confirmDeletion(String name, String what, Iterable<String> paths) => confirm(
     context,
     title: 'Delete $name?',
     text:
-        'This deletes $what on all your devices. '
+        'This deletes $what on all your devices'
+        '${paths.any(_files.isInShared) ? ', and for everyone in the shared folder' : ''}. '
         'The server keeps deleted files for a while, so you can bring them back under “Deleted files”.',
     action: 'Delete',
   );
@@ -314,7 +319,11 @@ class FilesViewState extends State<FilesView> {
 
   Future<void> _deleteSelected() async {
     final count = _selected!.length;
-    if (await _confirmDeletion(count == 1 ? '1 item' : '$count items', 'them, with everything in the folders,')) {
+    if (await _confirmDeletion(
+      count == 1 ? '1 item' : '$count items',
+      'them, with everything in the folders,',
+      _selected!,
+    )) {
       await _forSelected(_files.delete);
     }
   }
@@ -358,6 +367,7 @@ class FilesViewState extends State<FilesView> {
     final controller = widget.controller;
     final isNarrow = MediaQuery.sizeOf(context).width < 640;
     final entries = _shown;
+    final files = _files;
     final selected = _selected;
     final empty = _error ?? (_found != null ? 'Nothing found.' : 'This folder is empty.');
     return PopScope(
@@ -395,13 +405,13 @@ class FilesViewState extends State<FilesView> {
                                 crossAxisSpacing: 8,
                               ),
                               itemCount: entries.length,
-                              itemBuilder: (_, i) => _buildEntry(entries[i], isGrid: true),
+                              itemBuilder: (_, i) => _buildEntry(files, entries[i], isGrid: true),
                             ),
                           )
                         else
                           SliverList.builder(
                             itemCount: entries.length,
-                            itemBuilder: (_, i) => _buildEntry(entries[i], isGrid: false),
+                            itemBuilder: (_, i) => _buildEntry(files, entries[i], isGrid: false),
                           ),
                         // So that the last ones are not behind the search.
                         const SliverToBoxAdapter(child: SizedBox(height: 88)),
@@ -521,11 +531,13 @@ class FilesViewState extends State<FilesView> {
     );
   }
 
-  Widget _buildEntry(FolderEntry entry, {required bool isGrid}) => _EntryTile(
+  Widget _buildEntry(FileManager files, FolderEntry entry, {required bool isGrid}) => _EntryTile(
     key: ValueKey(entry.path),
     entry: entry,
-    file: _files.absolute(entry.path),
+    file: files.absolute(entry.path),
     folder: _found == null ? null : _parent(entry.path),
+    canLink: files.canLink(entry.path),
+    canShare: entry.isFolder && (entry.shared || !files.isInShared(entry.path)),
     isGrid: isGrid,
     isSelected: _selected?.contains(entry.path),
     onTap: () => _selected == null ? _tap(entry) : _toggle(entry),
@@ -635,6 +647,8 @@ class _EntryTile extends StatelessWidget {
     required this.entry,
     required this.file,
     required this.folder,
+    required this.canLink,
+    required this.canShare,
     required this.isGrid,
     required this.isSelected,
     required this.onTap,
@@ -647,6 +661,8 @@ class _EntryTile extends StatelessWidget {
 
   /// Where it is, for the results of a search.
   final String? folder;
+  final bool canLink;
+  final bool canShare;
   final bool isGrid;
 
   /// Null if nothing can be selected at the moment.
@@ -660,13 +676,14 @@ class _EntryTile extends StatelessWidget {
   List<(_Action, IconData, String)> get _actions => [
     if (_isHere && (isDesktop || !entry.isFolder))
       (_Action.open, Icons.open_in_new, isText(entry.path) ? 'Open in another app' : 'Open'),
-    (_Action.share, Icons.link, 'Share a download link'),
+    if (_isHere && canShare) (_Action.share, Icons.folder_shared_outlined, entry.shared ? 'Shared with …' : 'Share'),
+    if (canLink) (_Action.link, Icons.link, 'Create a download link'),
     if (!entry.isFolder) (_Action.versions, Icons.history, 'Versions'),
     if (_isHere) ...const [
       (_Action.rename, Icons.edit_outlined, 'Rename'),
       (_Action.move, Icons.drive_file_move_outlined, 'Move'),
-      (_Action.delete, Icons.delete_outlined, 'Delete'),
     ],
+    if (_isHere && !entry.shared) (_Action.delete, Icons.delete_outlined, 'Delete'),
   ];
 
   Future<void> _showActions(BuildContext context) async {

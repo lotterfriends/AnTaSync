@@ -13,7 +13,18 @@ String describeError(Object error) => switch (error) {
   NotApprovedException(:final shortVaultId) =>
     'The operator of the server has to approve you first. Name them your vault: $shortVaultId.',
   NotSyncedException(:final path) => 'Not in sync yet: $path. Please try again when it is.',
+  LinkToSharedException() => 'Links do not work with shared folders yet, or with folders that contain one.',
   NotOnServerException() => 'The server does not have this file.',
+  ApiException(status: 404, code: 'invalid-invite') => 'The invitation has expired, was withdrawn or already used.',
+  ApiException(code: 'already-member') => 'You are already in this folder.',
+  ApiException(code: 'no-access') => 'You have no access to this folder (any more).',
+  ApiException(code: 'not-owner') => 'Only the owner of the folder can do that.',
+  ApiException(code: 'mail-off') => 'This server does not send emails. Please create a link instead.',
+  ApiException(code: 'unknown-address') =>
+    'The server does not know its own address, so it cannot send invitations. Please create a link instead, or ask its '
+        'operator to set ANTASYNC_URL.',
+  ApiException(code: 'mail-failed') => 'The server could not send the email.',
+  ApiException(code: 'too-many-requests') => 'Too many invitations in a short time. Please try again later.',
   ApiException(code: 'invalid-invite') => 'The invite has expired, was already used or belongs to another vault.',
   ApiException(code: 'not-antasync') || ApiException(status: 404) => 'There is no AnTaSync server at this address.',
   ApiException(code: 'protocol-mismatch') => 'The app and the server do not match. Please update both.',
@@ -29,8 +40,20 @@ String describeError(Object error) => switch (error) {
     FileOperationError.intoItself => 'One of these folders is inside the other.',
     FileOperationError.containsSettings =>
       'This folder contains the settings of AnTaSync with the key, or lies in them. Please choose another one.',
+    FileOperationError.shared => 'It is a shared folder, or contains one. Leave the shared folder first.',
+    FileOperationError.intoShared => 'A shared folder cannot be in another one.',
   },
   PlatformException(code: 'unreadable') => 'A file could not be read.',
+  SharingException(:final problem) => switch (problem) {
+    SharingProblem.nested => 'A shared folder cannot be in another one.',
+    SharingProblem.noFolder => 'This folder is not on this device.',
+    SharingProblem.otherServer => 'This invitation is for another server than yours.',
+    SharingProblem.incomplete => 'Not all files of the folder are on this device yet.',
+    SharingProblem.unsupported =>
+      'The server does not support shared folders yet. Please ask its operator to update it.',
+  },
+  SyncBusyException() => 'Another sync is running. Please try again in a moment.',
+  MassDeletionException() => 'Many files are missing. Please look under “Sync” first.',
   NoAppException() => 'No app on this phone can open this file.',
   FolderMissingException() => 'The folder is not there.',
   FileSystemException(:final path) => 'No access to ${path ?? 'the file'}.',
@@ -39,6 +62,7 @@ String describeError(Object error) => switch (error) {
 
 IconData statusIcon(SyncStatus status) => switch (status.phase) {
   SyncPhase.starting || SyncPhase.syncing => Icons.sync,
+  SyncPhase.idle when status.requests.isNotEmpty => Icons.person_add_alt,
   SyncPhase.idle => status.issues.isEmpty ? Icons.check_circle : Icons.warning_amber,
   SyncPhase.offline => Icons.cloud_off,
   SyncPhase.busy => Icons.hourglass_empty,
@@ -47,6 +71,7 @@ IconData statusIcon(SyncStatus status) => switch (status.phase) {
 
 String statusTitle(SyncStatus status) => switch (status.phase) {
   SyncPhase.starting || SyncPhase.syncing => 'Syncing …',
+  SyncPhase.idle when status.requests.isNotEmpty => 'Someone wants to get into “${status.requests.first}”',
   SyncPhase.idle when status.issues.isEmpty => 'Everything is up to date',
   SyncPhase.idle => 'Up to date except for ${status.issues.length} files',
   SyncPhase.offline => 'Server unreachable',
@@ -71,6 +96,10 @@ String describeIssue(SyncIssue issue) => switch (issue.kind) {
   IssueKind.damaged => 'Damaged or altered on the server, or from a newer version of the app',
   IssueKind.changing => 'Changes faster than it can be downloaded',
   IssueKind.quota => 'No room left for it on the server',
+  IssueKind.sharedFolderGone =>
+    'The shared folder is not on this device any more, but the others still have it. “Shared folders” brings it back, '
+        'or lets you leave it',
+  IssueKind.sharedFolderRefused => 'The server refuses the shared folder (${issue.detail})',
 };
 
 String formatTime(DateTime time) {
@@ -147,10 +176,13 @@ class PageBody extends StatelessWidget {
 
 /// Loads something from the server and shows the wait, the error or the result.
 class Loader<T> extends StatefulWidget {
-  const Loader({super.key, required this.load, required this.builder});
+  const Loader({super.key, required this.load, required this.builder, this.frame});
 
   final Future<T> Function() load;
   final Widget Function(BuildContext context, T value, VoidCallback reload) builder;
+
+  /// Goes around the wait and the error, if the page needs to.
+  final Widget Function(Widget child)? frame;
 
   @override
   State<Loader<T>> createState() => _LoaderState<T>();
@@ -167,16 +199,21 @@ class _LoaderState<T> extends State<Loader<T>> {
   Widget build(BuildContext context) => FutureBuilder<T>(
     future: _future,
     builder: (context, snapshot) {
-      if (snapshot.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+      Widget framed(Widget child) => widget.frame?.call(child) ?? child;
+      if (snapshot.connectionState != ConnectionState.done) {
+        return framed(const Center(child: CircularProgressIndicator()));
+      }
       if (snapshot.hasError) {
-        return Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 16,
-            children: [
-              Text(describeError(snapshot.error!), textAlign: TextAlign.center),
-              FilledButton.tonal(onPressed: _reload, child: const Text('Try again')),
-            ],
+        return framed(
+          Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 16,
+              children: [
+                Text(describeError(snapshot.error!), textAlign: TextAlign.center),
+                FilledButton.tonal(onPressed: _reload, child: const Text('Try again')),
+              ],
+            ),
           ),
         );
       }

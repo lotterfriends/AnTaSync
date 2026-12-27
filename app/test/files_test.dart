@@ -149,7 +149,7 @@ void main() {
 
     await tester.tap(find.byTooltip('Actions').last);
     await tester.pumpAndSettle();
-    expect(find.text('Share a download link'), findsOneWidget);
+    expect(find.text('Create a download link'), findsOneWidget);
     await tester.tapAt(const Offset(200, 20));
     await tester.pumpAndSettle();
 

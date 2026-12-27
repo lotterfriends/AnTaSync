@@ -14,6 +14,7 @@ import {
   SessionCookie,
   VAULT_ID,
 } from './http.ts';
+import { followers } from './folders.ts';
 import type { Mailer } from './mail.ts';
 import { handleShares } from './shares.ts';
 import type { Store, VaultInfo } from './store.ts';
@@ -185,8 +186,9 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
     if (!vault) throw new HttpError(404, 'not-found');
 
     if (parts.length === 2 && req.method === 'DELETE') {
+      const others = await followers(store, vaultId);
       await store.deleteVault(vaultId);
-      changed(vaultId);
+      for (const other of [vaultId, ...others]) changed(other);
       return done();
     }
     if (part === 'devices' && parts.length === 4 && req.method === 'DELETE') {
@@ -196,18 +198,36 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
     }
     if (!vault.approved) throw new HttpError(403, 'not-approved', { vaultId });
     if (part === 'shares') return handleShares(req, res, store, vaultId, parts.slice(3));
-    if (part === 'changes' && parts.length === 3 && req.method === 'GET') {
+    if (part !== 'folders') return handleFiles(req, res, parts.slice(2), query, vaultId);
+    if (parts.length === 3 && req.method === 'GET') {
+      const active = (await store.listFolders(vaultId)).filter((folder) => folder.active);
+      return sendJson(res, 200, { folders: active.map(({ folderId, sealed }) => ({ folderId, sealed })) });
+    }
+    if (!(await store.folderRole(vaultId, id))) throw new HttpError(404, 'not-found');
+    return handleFiles(req, res, parts.slice(4), query, id);
+  };
+
+  /** For the files of a vault and of a shared folder alike. */
+  async function handleFiles(
+    req: IncomingMessage,
+    res: ServerResponse,
+    [part, id = '', ...rest]: string[],
+    query: URLSearchParams,
+    vaultId: string,
+  ): Promise<void> {
+    if (rest.length > 0) throw new HttpError(404, 'not-found');
+    if (part === 'changes' && !id && req.method === 'GET') {
       const since = Number(query.get('since') ?? 0);
       if (!Number.isSafeInteger(since) || since < 0) throw bad('since');
       return sendJson(res, 200, (await store.changes(vaultId, since))!);
     }
-    if (part === 'chunks' && parts.length === 4 && req.method === 'GET') return sendChunk(res, store, vaultId, id);
-    if (part === 'chunks' && parts.length === 4 && req.method === 'PUT') return receiveChunk(req, res, store, vaultId, id);
-    if (part === 'files' && parts.length === 4 && req.method === 'PUT') {
+    if (part === 'chunks' && id && req.method === 'GET') return sendChunk(res, store, vaultId, id);
+    if (part === 'chunks' && id && req.method === 'PUT') return receiveChunk(req, res, store, vaultId, id);
+    if (part === 'files' && id && req.method === 'PUT') {
       await receiveVersion(req, res, store, vaultId, id);
       changed(vaultId);
       return;
     }
     throw new HttpError(404, 'not-found');
-  };
+  }
 }

@@ -105,6 +105,60 @@ export type CommitResult =
   | { status: 'no-vault' }
   | { status: 'missing-chunks'; missing: string[] };
 
+/** A shared folder, as one of the vaults that take part in it sees it. */
+export interface FolderInfo {
+  folderId: string;
+  memberId: string;
+  owner: boolean;
+  /** False as long as the owner has not let the vault in. */
+  active: boolean;
+  /** Where the folder is and its key, encrypted for the devices of this vault. */
+  sealed: string;
+  /** The key from the owner for someone who was invited by email, and the public key it is encrypted for. Or empty. */
+  grant: string;
+  publicKey: string;
+  /** For the owner: how many wait to be let in. */
+  waiting: number;
+}
+
+/** What a vault says about itself when it gets into a folder. */
+export interface Membership {
+  /** Chosen by the client, which binds the name to it. */
+  memberId: string;
+  sealed: string;
+  /** For the others in the folder. Empty for someone who does not have the key yet. */
+  encName: string;
+}
+
+export interface FolderMember {
+  memberId: string;
+  owner: boolean;
+  active: boolean;
+  encName: string;
+  publicKey: string;
+  email: string;
+  createdAt: number;
+}
+
+export interface FolderInvite {
+  id: string;
+  /** Empty for a link. */
+  email: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export type JoinResult =
+  | { status: 'ok'; folderId: string; ownerId: string }
+  | { status: 'invalid' }
+  | { status: 'member' }
+  | { status: 'too-many' };
+
+/** So that nobody fills the database with them. */
+const MAX_FOLDERS = 200;
+const MAX_MEMBERS = 200;
+const MAX_FOLDER_INVITES = 100;
+
 /** The chosen device id is taken. */
 export class DeviceExistsError extends Error {}
 
@@ -379,8 +433,9 @@ export class Store {
     }));
   }
 
+  /** Those of users, without shared folders. */
   async listVaults(): Promise<string[]> {
-    return (await this.#db.all('SELECT id FROM vaults ORDER BY created_at')).map((r) => String(r['id']));
+    return (await this.#db.all('SELECT id FROM vaults WHERE owner_id IS NULL ORDER BY created_at')).map((r) => String(r['id']));
   }
 
   /** All vaults, or only those with these ids. */
@@ -389,7 +444,7 @@ export class Store {
       `SELECT v.id, v.approved, v.name, v.email, v.email_confirmed, v.address, v.quota, v.created_at,
          (SELECT COUNT(*) FROM devices d WHERE d.vault_id = v.id) AS devices,
          (SELECT MAX(d.last_seen) FROM devices d WHERE d.vault_id = v.id) AS last_seen
-       FROM vaults v ${ids ? `WHERE v.id IN (${placeholders(ids.length)})` : ''} ORDER BY v.created_at, v.id`,
+       FROM vaults v WHERE v.owner_id IS NULL ${ids ? `AND v.id IN (${placeholders(ids.length)})` : ''} ORDER BY v.created_at, v.id`,
       ...(ids ?? []),
     );
     const vaults: VaultInfo[] = [];
@@ -429,24 +484,32 @@ export class Store {
   }
 
   /**
-   * Erases a vault: devices, invites, files with all versions, and the chunks. Returns false if there is none.
+   * Erases a vault: devices, invites, files with all versions, and the chunks. The folders that it shares go with it.
+   * Returns false if there is none.
    * Should the server stop halfway, the next cleanup removes the chunk files that are left.
    */
   async deleteVault(vaultId: string): Promise<boolean> {
     const deleted = await this.#db.transaction(async (tx) => {
       // Nothing new can refer to the vault while its row is held.
       const [vault] = await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
-      if (!vault) return false;
-      for (const table of ['share_chunks', 'shares', 'version_chunks', 'versions', 'files', 'chunks', 'epochs', 'invites', 'devices']) {
-        await tx.run(`DELETE FROM ${table} WHERE vault_id = ?`, vaultId);
+      if (!vault) return [];
+      const folders = await tx.all(`SELECT id FROM vaults WHERE owner_id = ?${this.#forUpdate}`, vaultId);
+      const ids = [...folders.map((row) => String(row['id'])), vaultId];
+      for (const id of ids) {
+        for (const table of ['share_chunks', 'shares', 'version_chunks', 'versions', 'files', 'chunks', 'epochs', 'invites', 'devices', 'folder_members']) {
+          await tx.run(`DELETE FROM ${table} WHERE vault_id = ?`, id);
+        }
+        for (const table of ['folder_members', 'folder_invites']) await tx.run(`DELETE FROM ${table} WHERE folder_id = ?`, id);
+        await tx.run('DELETE FROM vaults WHERE id = ?', id);
+        await tx.run('INSERT INTO deleted_vaults (id) VALUES (?)', id);
       }
-      await tx.run('DELETE FROM vaults WHERE id = ?', vaultId);
-      await tx.run('INSERT INTO deleted_vaults (id) VALUES (?)', vaultId);
-      return true;
+      return ids;
     });
-    this.#used.delete(vaultId);
-    if (deleted) await this.#removeChunkDir(vaultId);
-    return deleted;
+    for (const id of deleted) {
+      this.#used.delete(id);
+      await this.#removeChunkDir(id);
+    }
+    return deleted.length > 0;
   }
 
   #removeChunkDir(vaultId: string): Promise<void> {
@@ -704,6 +767,217 @@ export class Store {
     return true;
   }
 
+  // --- Shared folders -------------------------------------------------------------------------
+
+  /** Sharing takes a vault of its own for the folder, because its key must not open anything else. */
+  createFolder(ownerId: string, folderId: string, me: Membership): Promise<'ok' | 'exists' | 'too-many'> {
+    return this.#db.transaction(async (tx) => {
+      await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, ownerId);
+      if ((await this.#countFolders(tx, ownerId)) >= MAX_FOLDERS) return 'too-many';
+      if ((await this.#isMemberId(tx, me.memberId)) || !(await this.#insertVault(tx, folderId, true))) return 'exists';
+      await tx.run('UPDATE vaults SET owner_id = ? WHERE id = ?', ownerId, folderId);
+      await this.#addMember(tx, folderId, ownerId, me, { active: true, publicKey: '', email: '' });
+      return 'ok';
+    });
+  }
+
+  async #countFolders(tx: Queries, vaultId: string): Promise<number> {
+    const [row] = await tx.all('SELECT COUNT(*) AS n FROM folder_members WHERE vault_id = ?', vaultId);
+    return Number(row!['n']);
+  }
+
+  async #isMemberId(tx: Queries, memberId: string): Promise<boolean> {
+    return (await tx.all('SELECT 1 FROM folder_members WHERE member_id = ?', memberId)).length > 0;
+  }
+
+  async #addMember(
+    tx: Queries,
+    folderId: string,
+    vaultId: string,
+    { memberId, sealed, encName }: Membership,
+    { active, publicKey, email }: { active: boolean; publicKey: string; email: string },
+  ): Promise<void> {
+    await tx.run(
+      `INSERT INTO folder_members
+         (folder_id, vault_id, member_id, active, sealed, enc_name, public_key, grant_box, email, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
+      ...[folderId, vaultId, memberId, Number(active), sealed, encName, publicKey, email, Date.now()],
+    );
+  }
+
+  /** All folders that the vault takes part in, its own included. */
+  async listFolders(vaultId: string): Promise<FolderInfo[]> {
+    const rows = await this.#db.all(
+      `SELECT m.folder_id, m.member_id, m.active, m.sealed, m.grant_box, m.public_key, f.owner_id,
+         (SELECT COUNT(*) FROM folder_members w WHERE w.folder_id = m.folder_id AND w.active = 0) AS waiting
+       FROM folder_members m JOIN vaults f ON f.id = m.folder_id WHERE m.vault_id = ? ORDER BY m.created_at, m.folder_id`,
+      vaultId,
+    );
+    return rows.map((row) => {
+      const owner = String(row['owner_id']) === vaultId;
+      return {
+        folderId: String(row['folder_id']),
+        memberId: String(row['member_id']),
+        owner,
+        active: Number(row['active']) === 1,
+        sealed: String(row['sealed']),
+        grant: String(row['grant_box']),
+        publicKey: String(row['public_key']),
+        waiting: owner ? Number(row['waiting']) : 0,
+      };
+    });
+  }
+
+  /** Changes with everything that `listFolders` returns, so that clients notice when they have to look again. */
+  async foldersTag(vaultId: string): Promise<string> {
+    return digest(JSON.stringify(await this.listFolders(vaultId))).toString('hex');
+  }
+
+  /** The role of a vault in a folder. Undefined if it may not see what is in there. */
+  async folderRole(vaultId: string, folderId: string): Promise<'owner' | 'member' | undefined> {
+    const [row] = await this.#db.all(
+      `SELECT f.owner_id FROM folder_members m JOIN vaults f ON f.id = m.folder_id JOIN vaults o ON o.id = f.owner_id
+       WHERE m.folder_id = ? AND m.vault_id = ? AND m.active = 1 AND o.approved = 1`,
+      folderId,
+      vaultId,
+    );
+    if (!row) return undefined;
+    return String(row['owner_id']) === vaultId ? 'owner' : 'member';
+  }
+
+  /** The vaults whose devices follow a folder. */
+  async folderVaults(folderId: string): Promise<string[]> {
+    const rows = await this.#db.all('SELECT vault_id FROM folder_members WHERE folder_id = ?', folderId);
+    return rows.map((row) => String(row['vault_id']));
+  }
+
+  async folderMembers(folderId: string): Promise<FolderMember[]> {
+    const rows = await this.#db.all(
+      `SELECT m.*, f.owner_id FROM folder_members m JOIN vaults f ON f.id = m.folder_id
+       WHERE m.folder_id = ? ORDER BY m.created_at, m.member_id`,
+      folderId,
+    );
+    return rows.map((row) => ({
+      memberId: String(row['member_id']),
+      owner: row['owner_id'] === row['vault_id'],
+      active: Number(row['active']) === 1,
+      encName: String(row['enc_name']),
+      publicKey: String(row['public_key']),
+      email: String(row['email']),
+      createdAt: Number(row['created_at']),
+    }));
+  }
+
+  /** What a vault keeps about a folder. False if another device was faster, so that `before` is not there any more. */
+  async updateMembership(vaultId: string, folderId: string, before: string, sealed: string, encName: string): Promise<boolean> {
+    return this.#db.transaction(async (tx) => {
+      const mine = 'folder_id = ? AND vault_id = ? AND active = 1';
+      const [row] = await tx.all(`SELECT sealed FROM folder_members WHERE ${mine}${this.#forUpdate}`, folderId, vaultId);
+      if (!row || String(row['sealed']) !== before) return false;
+      const sql = `UPDATE folder_members SET sealed = ?, enc_name = ?, grant_box = '', public_key = '' WHERE ${mine}`;
+      await tx.run(sql, sealed, encName, folderId, vaultId);
+      return true;
+    });
+  }
+
+  /** Lets someone in who waits, with the key encrypted for exactly this public key. */
+  async admitMember(folderId: string, memberId: string, publicKey: string, grant: string): Promise<boolean> {
+    return this.#db.transaction(async (tx) => {
+      const waiting = 'folder_id = ? AND member_id = ? AND active = 0';
+      const [row] = await tx.all(`SELECT public_key FROM folder_members WHERE ${waiting}${this.#forUpdate}`, folderId, memberId);
+      if (!row || String(row['public_key']) !== publicKey) return false;
+      await tx.run(`UPDATE folder_members SET active = 1, grant_box = ? WHERE ${waiting}`, grant, folderId, memberId);
+      return true;
+    });
+  }
+
+  /** Everyone but the owner can go. Returns the vault that did, or undefined if there is no such member. */
+  removeMember(folderId: string, member: { memberId: string } | { vaultId: string }): Promise<string | undefined> {
+    return this.#db.transaction(async (tx) => {
+      const [folder] = await tx.all(`SELECT owner_id FROM vaults WHERE id = ?${this.#forUpdate}`, folderId);
+      const byId = 'memberId' in member;
+      const [row] = await tx.all(
+        `SELECT vault_id FROM folder_members WHERE folder_id = ? AND ${byId ? 'member_id' : 'vault_id'} = ?`,
+        folderId,
+        byId ? member.memberId : member.vaultId,
+      );
+      const vaultId = row && String(row['vault_id']);
+      if (!folder || !vaultId || vaultId === folder['owner_id']) return undefined;
+      await tx.run('DELETE FROM folder_members WHERE folder_id = ? AND vault_id = ?', folderId, vaultId);
+      // Someone who is thrown out could come back with a link. Emails are for others.
+      if (byId) await tx.run("DELETE FROM folder_invites WHERE folder_id = ? AND box <> ''", folderId);
+      return vaultId;
+    });
+  }
+
+  /** `box` has the key of the folder, encrypted with the secret in a link. Without it, `email` got the token. */
+  addFolderInvite(folderId: string, token: string, box: string, email: string, ttlMs: number): Promise<FolderInvite | undefined> {
+    return this.#db.transaction(async (tx) => {
+      await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, folderId);
+      const now = Date.now();
+      await tx.run('DELETE FROM folder_invites WHERE folder_id = ? AND expires_at <= ?', folderId, now);
+      const [count] = await tx.all('SELECT COUNT(*) AS n FROM folder_invites WHERE folder_id = ?', folderId);
+      if (Number(count!['n']) >= MAX_FOLDER_INVITES) return undefined;
+      const invite = { id: randomBytes(16).toString('hex'), email, createdAt: now, expiresAt: now + ttlMs };
+      await tx.run(
+        'INSERT INTO folder_invites (id, folder_id, token_hash, box, email, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        ...[invite.id, folderId, digest(token).toString('hex'), box, email, now, invite.expiresAt],
+      );
+      return invite;
+    });
+  }
+
+  async folderInvites(folderId: string): Promise<FolderInvite[]> {
+    const rows = await this.#db.all(
+      'SELECT id, email, created_at, expires_at FROM folder_invites WHERE folder_id = ? AND expires_at > ? ORDER BY created_at, id',
+      folderId,
+      Date.now(),
+    );
+    return rows.map((row) => ({
+      id: String(row['id']),
+      email: String(row['email']),
+      createdAt: Number(row['created_at']),
+      expiresAt: Number(row['expires_at']),
+    }));
+  }
+
+  async removeFolderInvite(folderId: string, id: string): Promise<boolean> {
+    return (await this.#db.run('DELETE FROM folder_invites WHERE folder_id = ? AND id = ?', folderId, id)) > 0;
+  }
+
+  /** What an invitation is for. Undefined if it is unknown or has expired, or the operator has locked its owner. */
+  async openFolderInvite(token: string): Promise<{ folderId: string; box: string } | undefined> {
+    const [row] = await this.#db.all(
+      `SELECT i.folder_id, i.box FROM folder_invites i JOIN vaults f ON f.id = i.folder_id JOIN vaults o ON o.id = f.owner_id
+       WHERE i.token_hash = ? AND i.expires_at > ? AND o.approved = 1`,
+      digest(token).toString('hex'),
+      Date.now(),
+    );
+    return row && { folderId: String(row['folder_id']), box: String(row['box']) };
+  }
+
+  /** A link lets everyone in who has it. An email works once, and its reader has to wait for the owner. */
+  joinFolder(token: string, vaultId: string, me: Membership, publicKey: string): Promise<JoinResult> {
+    return this.#db.transaction(async (tx): Promise<JoinResult> => {
+      const tokenHash = digest(token).toString('hex');
+      const [found] = await tx.all('SELECT folder_id FROM folder_invites WHERE token_hash = ?', tokenHash);
+      if (!found) return { status: 'invalid' };
+      const folderId = String(found['folder_id']);
+      const [folder] = await tx.all(`SELECT owner_id FROM vaults WHERE id = ?${this.#forUpdate}`, folderId);
+      // Again, now that nobody can withdraw it any more.
+      const [invite] = await tx.all('SELECT * FROM folder_invites WHERE token_hash = ? AND expires_at > ?', tokenHash, Date.now());
+      if (!folder || !invite) return { status: 'invalid' };
+      const byEmail = invite['box'] === '';
+      if (byEmail !== (publicKey !== '') || (await this.#isMemberId(tx, me.memberId))) return { status: 'invalid' };
+      const members = await tx.all('SELECT vault_id FROM folder_members WHERE folder_id = ?', folderId);
+      if (members.some((row) => row['vault_id'] === vaultId)) return { status: 'member' };
+      if (members.length >= MAX_MEMBERS || (await this.#countFolders(tx, vaultId)) >= MAX_FOLDERS) return { status: 'too-many' };
+      await this.#addMember(tx, folderId, vaultId, me, { active: !byEmail, publicKey, email: String(invite['email']) });
+      if (byEmail) await tx.run('DELETE FROM folder_invites WHERE id = ?', String(invite['id']));
+      return { status: 'ok', folderId, ownerId: String(folder['owner_id']) };
+    });
+  }
+
   // --- Limits of the server -----------------------------------------------------------------
 
   serverLimits(): Promise<ServerLimits> {
@@ -722,7 +996,7 @@ export class Store {
   }
 
   async #countVaults(db: Queries): Promise<number> {
-    const [row] = await db.all('SELECT COUNT(*) AS n FROM vaults');
+    const [row] = await db.all('SELECT COUNT(*) AS n FROM vaults WHERE owner_id IS NULL');
     return Number(row!['n']);
   }
 
@@ -746,7 +1020,7 @@ export class Store {
   async #serverRoom(): Promise<{ limit: number; room(vaultId: string, used: Size): number } | undefined> {
     const { storage } = await this.serverLimits();
     if (storage === null) return undefined;
-    const vaults = await this.listVaults();
+    const vaults = (await this.#db.all('SELECT id FROM vaults')).map((row) => String(row['id']));
     const sizes = new Map(await Promise.all(vaults.map(async (id) => [id, await this.#usedBy(id)] as const)));
     const room = (vaultId: string, used: Size): number => {
       sizes.set(vaultId, used);
@@ -773,9 +1047,20 @@ export class Store {
     return changed > 0;
   }
 
-  async #limit(vaultId: string): Promise<number | null> {
-    const [row] = await this.#db.all('SELECT quota FROM vaults WHERE id = ?', vaultId);
-    return Number(row?.['quota'] ?? this.defaultQuota) || null;
+  /**
+   * What counts towards the same limit: the vault of a user and the folders it shares. `vaultId` can be any of them. `total`
+   * does not wait, so that nothing can be added between asking it and using the room.
+   */
+  async #account(vaultId: string): Promise<{ ids: string[]; limit: number | null; total(kind?: keyof Size): number }> {
+    const [vault] = await this.#db.all('SELECT owner_id FROM vaults WHERE id = ?', vaultId);
+    const owner = String(vault?.['owner_id'] ?? vaultId);
+    const rows = await this.#db.all('SELECT id, quota FROM vaults WHERE id = ? OR owner_id = ?', owner, owner);
+    const quota = rows.find((row) => row['id'] === owner)?.['quota'];
+    const ids = [...new Set([vaultId, ...rows.map((row) => String(row['id']))])];
+    const sizes = await Promise.all(ids.map((id) => this.#usedBy(id)));
+    const total = (kind?: keyof Size): number =>
+      ids.reduce((sum, id, i) => sum + (kind ? sizes[i]![kind] + (this.#writing.get(id)?.[kind] ?? 0) : this.#withWriting(id, sizes[i]!)), 0);
+    return { ids, limit: Number(quota ?? this.defaultQuota) || null, total };
   }
 
   /** Everything stored for a vault, also older versions and chunks of unfinished uploads. */
@@ -836,17 +1121,16 @@ export class Store {
   /** Does `work`, which adds `bytes` to the vault, or throws a `QuotaError`. `work` tells whether it did add them. */
   async #within<T>(vaultId: string, kind: keyof Size, bytes: number, work: () => Promise<[T, boolean]>): Promise<T> {
     const server = await this.#serverRoom();
-    const limit = await this.#limit(vaultId);
     const used = await this.#usedBy(vaultId);
+    const { limit, total } = await this.#account(vaultId);
     // Nothing may wait between looking and adding.
     const writing = this.#writing.get(vaultId) ?? { chunks: 0, versions: 0 };
     const check = (limit: number, room: number): void => {
-      const versions = used.versions + writing.versions + bytes;
-      const allowed = kind === 'versions' && versions <= Math.max(limit / 10, MIN_VERSION_ROOM);
+      const allowed = kind === 'versions' && total('versions') + bytes <= Math.max(limit / 10, MIN_VERSION_ROOM);
       if (bytes > room && !allowed) throw new QuotaError();
     };
     if (bytes > 0) {
-      if (limit !== null) check(limit, limit - this.#withWriting(vaultId, used));
+      if (limit !== null) check(limit, limit - total());
       if (server) check(server.limit, server.room(vaultId, used));
     }
     writing[kind] += bytes;
@@ -866,8 +1150,9 @@ export class Store {
     }
   }
 
+  /** Together with the folders that the vault shares. */
   async #total(vaultId: string): Promise<number> {
-    return this.#withWriting(vaultId, await this.#usedBy(vaultId));
+    return (await this.#account(vaultId)).total();
   }
 
   #withWriting(vaultId: string, used: Size): number {
@@ -877,15 +1162,23 @@ export class Store {
 
   /** The bytes that still fit into the vault and on the server, or null without a limit. */
   async free(vaultId: string): Promise<number | null> {
-    const limit = await this.#limit(vaultId);
+    const { limit, total } = await this.#account(vaultId);
     const server = await this.#serverRoom();
     if (limit === null && !server) return null;
     const used = await this.#usedBy(vaultId);
-    const inVault = limit === null ? Infinity : limit - this.#withWriting(vaultId, used);
+    const inVault = limit === null ? Infinity : limit - total();
     return Math.max(0, Math.min(inVault, server?.room(vaultId, used) ?? Infinity));
   }
 
+  /** Of a user, including the folders they share. */
   async usage(vaultId: string): Promise<Usage> {
+    const { ids, limit, total } = await this.#account(vaultId);
+    let old = 0;
+    for (const id of ids) old += await this.#oldBytes(id);
+    return { used: total(), old, limit };
+  }
+
+  async #oldBytes(vaultId: string): Promise<number> {
     const [chunks] = await this.#db.all(
       `SELECT SUM(size) AS bytes FROM chunks WHERE vault_id = ?
        AND (touched_at <= ?
@@ -902,18 +1195,20 @@ export class Store {
       Date.now() - UPLOAD_GRACE_MS,
     );
     const versions = await this.#versionBytes(vaultId, 'AND v.superseded_at IS NOT NULL');
-    return {
-      used: await this.#total(vaultId),
-      old: Number(chunks?.['bytes'] ?? 0) + versions,
-      limit: await this.#limit(vaultId),
-    };
+    return Number(chunks?.['bytes'] ?? 0) + versions;
   }
 
   /**
    * Drops all versions but the current ones before their time, with the chunks that only they needed, and what uploads
-   * left behind that were never finished.
+   * left behind that were never finished. Also in the folders that the vault shares.
    */
   async deleteOldVersions(vaultId: string, uploadGraceMs = UPLOAD_GRACE_MS): Promise<void> {
+    for (const { id } of await this.#db.all('SELECT id FROM vaults WHERE id = ? OR owner_id = ?', vaultId, vaultId)) {
+      await this.#deleteOldVersions(String(id), uploadGraceMs);
+    }
+  }
+
+  async #deleteOldVersions(vaultId: string, uploadGraceMs: number): Promise<void> {
     const now = Date.now();
     const chunkIds = await this.#db.transaction(async (tx) => {
       // No commit may supersede another version in between.
@@ -1041,6 +1336,23 @@ export class Store {
     });
     await this.#removeDropped(vaultId, unused, before);
     return found;
+  }
+
+  /** Deletes all versions of a file but the current one, also its last content if it was deleted. False if there is none. */
+  async forgetHistory(vaultId: string, fileId: string): Promise<boolean> {
+    const before = Date.now() - 1;
+    const unused = await this.#db.transaction(async (tx) => {
+      await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
+      const [file] = await tx.all('SELECT rev FROM files WHERE vault_id = ? AND file_id = ?', vaultId, fileId);
+      if (!file) return undefined;
+      const older = [vaultId, fileId, Number(file['rev'])];
+      const condition = 'vault_id = ? AND file_id = ? AND rev < ?';
+      const chunks = await tx.all(`SELECT DISTINCT chunk_id FROM version_chunks WHERE ${condition}`, ...older);
+      await tx.run(`DELETE FROM versions WHERE ${condition}`, ...older);
+      return chunks.map((chunk) => String(chunk['chunk_id']));
+    });
+    await this.#removeDropped(vaultId, unused, before);
+    return unused !== undefined;
   }
 
   /** Whether older versions of the file are kept. */
@@ -1381,6 +1693,7 @@ export class Store {
   async cleanup(retentionMs: number, chunkGraceMs: number): Promise<{ versions: number; chunks: number }> {
     const now = Date.now();
     await this.#db.run('DELETE FROM invites WHERE expires_at <= ?', now);
+    await this.#db.run('DELETE FROM folder_invites WHERE expires_at <= ?', now);
     await this.#db.run('DELETE FROM email_codes WHERE sent_at <= ?', now - HOUR);
     await this.#db.run('DELETE FROM invitations WHERE expires_at <= ?', now - KEEP_INVITATIONS_MS);
     await this.#db.run('DELETE FROM shares WHERE expires_at <= ?', now);

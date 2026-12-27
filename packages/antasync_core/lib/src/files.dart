@@ -89,6 +89,8 @@ class LocalFolder {
     );
   }
 
+  bool isLink(String path) => FileSystemEntity.isLinkSync(absolute(path));
+
   /// Whether there may be something at [path] that cannot be looked at, for lack of permission or because the drive
   /// fails. Otherwise a file without [stat] is really gone.
   bool isInaccessible(String path) {
@@ -111,14 +113,15 @@ class LocalFolder {
   static const _ownerOnly = 7 << 6;
   static const _allModes = 0xfff;
 
-  /// Everything in the synced folder, or only what is in the folder [below].
-  Future<ScanResult> scan({required bool ignoreCase, String below = ''}) async {
+  /// Everything in the synced folder, or only what is in the folder [below]. Leaves out the folders in [except], which are
+  /// given by [ScanResult.key].
+  Future<ScanResult> scan({required bool ignoreCase, String below = '', Set<String> except = const {}}) async {
     final result = ScanResult(ignoreCase: ignoreCase);
-    await _scan(below, result);
+    await _scan(below, result, except);
     return result;
   }
 
-  Future<void> _scan(String dir, ScanResult result) async {
+  Future<void> _scan(String dir, ScanResult result, Set<String> except) async {
     final List<FileSystemEntity> entries;
     try {
       entries = await Directory(dir.isEmpty ? root : absolute(dir)).list(followLinks: false).toList();
@@ -130,6 +133,7 @@ class LocalFolder {
       final name = p.basename(entry.path);
       if (isIgnoredName(name)) continue;
       final path = dir.isEmpty ? name : '$dir/$name';
+      if (except.contains(result.key(path))) continue;
       if (entry is Link) {
         result.links[result.key(path)] = path;
         continue;
@@ -138,7 +142,7 @@ class LocalFolder {
         result.badNames.add(path);
       } else if (entry is Directory) {
         result.folders[result.key(path)] = path;
-        await _scan(path, result);
+        await _scan(path, result, except);
       } else {
         final info = stat(path);
         if (info != null) {
