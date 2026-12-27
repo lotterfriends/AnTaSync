@@ -1,3 +1,4 @@
+import { makeLink, openLink } from './links.js';
 import { renderMarkdown } from './markdown.js';
 import { search } from './search.js';
 import { CHUNK_SIZE, decodeRecoveryKey, VaultKeys } from './vault.js';
@@ -10,6 +11,10 @@ const unlock = $('#unlock');
 const browser = $('#browser');
 const preview = $('#preview');
 const searchField = $('#search');
+const shareDialog = $('#share');
+const newLink = $('#new-link');
+/** What the dialog is about to share. */
+let sharing;
 
 /** Only shown as `<img>`, where nothing in the file can run. Other kinds of files are downloaded. */
 const PICTURES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', svg: 'image/svg+xml' };
@@ -50,6 +55,8 @@ const MESSAGES = {
   'too-many-requests': 'You asked for too many codes. Please wait an hour.',
   'mail-off': 'This server cannot send email at the moment, so nobody can sign in here. Please ask its operator.',
   'not-approved': 'The operator of this server has to approve you first.',
+  'missing-chunks': 'The files were changed in the meantime. Please try again.',
+  'too-large': 'These are too many files for one link.',
   'quota-exceeded': 'There is no room left for this in your storage.',
   'storage-full': 'The server is out of storage.',
 };
@@ -111,7 +118,7 @@ function element(tag, properties = {}, ...children) {
 // --- Signing in ---
 
 function forget() {
-  keys = undefined;
+  keys = sharing = undefined;
   clicks++;
   files = [];
   known = new Map();
@@ -119,8 +126,10 @@ function forget() {
   folder = '';
   searchField.value = '';
   preview.close();
+  shareDialog.close();
   unlock.reset();
-  $('#entries').replaceChildren();
+  // The buttons to copy hold the links, with their secrets.
+  for (const node of ['#entries', '#shares', '#share-title', '#made-link h2']) $(node).replaceChildren();
 }
 
 function showLogin() {
@@ -224,6 +233,7 @@ async function show(chosen) {
     }),
     ...(vault.devices.length ? [] : [element('li', { textContent: 'No device is connected.' })]),
   );
+  await showLinks();
 }
 
 $('#choice select').addEventListener('change', (event) =>
@@ -361,7 +371,7 @@ function folderRow(path, count) {
   const open = element('button', { type: 'button', className: 'entry', textContent: `${path.split('/').at(-1)}/` });
   open.addEventListener('click', () => leaveSearch(path));
   const details = element('p', { className: 'seen', textContent: count === 1 ? '1 file' : `${count} files` });
-  return element('li', {}, element('div', {}, open, details));
+  return element('li', {}, element('div', {}, open, details), element('div', { className: 'buttons' }, shareButton(path, true)));
 }
 
 function fileRow(file, name) {
@@ -370,7 +380,7 @@ function fileRow(file, name) {
   const download = element('button', { type: 'button', textContent: 'Download' });
   download.addEventListener('click', () => attempt(browser, async () => save(await latest(file.fileId))));
   const details = element('p', { className: 'seen', textContent: `${formatSize(file.size)}, ${formatTime(file.modified)}` });
-  return element('li', {}, element('div', {}, open, details), element('div', { className: 'buttons' }, download));
+  return element('li', {}, element('div', {}, open, details), element('div', { className: 'buttons' }, shareButton(file.path, false), download));
 }
 
 /** The file as it is on the server now. It may have changed since the list was loaded. */
@@ -599,6 +609,108 @@ preview.addEventListener('close', () => {
 window.addEventListener('beforeunload', (event) => {
   if (isUnsaved()) event.preventDefault();
 });
+
+// --- Links for downloads ---
+
+function shareButton(path, isFolder) {
+  const button = element('button', { type: 'button', textContent: 'Share' });
+  button.setAttribute('aria-label', `Share ${path}`);
+  button.addEventListener('click', () => {
+    sharing = { path, isFolder };
+    newLink.reset();
+    $('.error', newLink).textContent = '';
+    $('#share-title').textContent = `Download link for ${path.split('/').at(-1)}`;
+    $('#share-text').textContent =
+      `Anybody with the link can download ${isFolder ? 'everything in this folder' : 'this file'} as it is now, without an ` +
+      'account. Later changes are not included.';
+    newLink.hidden = false;
+    $('#made-link').hidden = true;
+    shareDialog.showModal();
+  });
+  return button;
+}
+
+newLink.addEventListener('submit', (event) => {
+  event.preventDefault();
+  attempt(newLink, async () => {
+    const { path, isFolder } = sharing;
+    // The link should not lead to something that a device has deleted since the list was loaded.
+    await refresh(keys);
+    const chosen = files.filter((file) => (isFolder ? file.path.startsWith(`${path}/`) : file.path === path));
+    if (chosen.length === 0) throw new Failure('This no longer exists.');
+    const days = Number(newLink.elements.days.value);
+    const expiresAt = days ? Date.now() + days * 24 * 60 * 60 * 1000 : null;
+    const { link, request } = await makeLink(keys, path, isFolder, chosen, expiresAt);
+    await send('POST', `/vaults/${vault.vaultId}/shares`, request);
+    // Signed out in the meantime.
+    if (!sharing) return;
+    $('#made-link h2').textContent = `The link to ${path.split('/').at(-1)} is ready`;
+    $('#made-link code').textContent = link;
+    newLink.hidden = true;
+    $('#made-link').hidden = false;
+    // The link is there, whatever happens to the rest of the page.
+    await attempt(account, async () => {
+      openFolder(folder);
+      await load();
+    });
+  });
+});
+
+/**
+ * Closing the dialog does not stop the server from making the link, so it stays open until then. Browsers close it at
+ * the second press of Escape even so.
+ */
+const isMaking = () => sharing && newLink.elements.cancel.disabled;
+shareDialog.addEventListener('cancel', (event) => {
+  if (isMaking()) event.preventDefault();
+});
+newLink.elements.cancel.addEventListener('click', () => shareDialog.close());
+$('[name=close]', shareDialog).addEventListener('click', () => shareDialog.close());
+$('[name=copy]', shareDialog).addEventListener('click', ({ target }) => copy($('#made-link code').textContent, target));
+shareDialog.addEventListener('close', () => {
+  if (isMaking()) shareDialog.showModal();
+  else $('#made-link code').textContent = '';
+});
+
+async function copy(link, button) {
+  try {
+    await navigator.clipboard.writeText(link);
+    button.textContent = 'Copied';
+  } catch {
+    button.textContent = 'Not possible';
+  }
+  setTimeout(() => (button.textContent = 'Copy link'), 2000);
+}
+
+async function showLinks() {
+  const { shares, approved } = vault;
+  $('#links').hidden = !approved;
+  const opened = await Promise.all(shares.map((share) => keys && openLink(keys, share)));
+  $('#shares').replaceChildren(
+    ...shares.map(({ shareId, createdAt, expiresAt }, i) => {
+      const { path, isFolder, link } = opened[i] ?? {};
+      const name = path ? `${path}${isFolder ? '/' : ''}` : keys ? 'Unknown' : `Link ${i + 1}, name encrypted`;
+      const buttons = element('div', { className: 'buttons' });
+      if (link) {
+        const button = element('button', { type: 'button', textContent: 'Copy link' });
+        button.addEventListener('click', () => copy(link, button));
+        buttons.append(button);
+      }
+      const remove = element('button', { type: 'button', className: 'danger', textContent: 'Withdraw' });
+      remove.addEventListener('click', () => {
+        if (!confirm(`Withdraw the link to “${name}”? Nobody can download anything with it any more. Files that somebody already downloaded stay with them.`)) return;
+        attempt($('#links'), async () => {
+          await send('DELETE', `/vaults/${vault.vaultId}/shares/${shareId}`);
+          await load();
+        });
+      });
+      buttons.append(remove);
+      const details = `Made ${formatTime(createdAt)}, ${expiresAt === null ? 'works until you withdraw it' : `works until ${formatTime(expiresAt)}`}`;
+      return element('li', {}, element('div', {}, element('p', { className: 'entry', textContent: name }), element('p', { className: 'seen', textContent: details })), buttons);
+    }),
+    ...(shares.length ? [] : [element('li', { textContent: 'There are no links.' })]),
+  );
+}
 
 async function start() {
   try {

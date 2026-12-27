@@ -111,9 +111,10 @@ class LocalFolder {
   static const _ownerOnly = 7 << 6;
   static const _allModes = 0xfff;
 
-  Future<ScanResult> scan({required bool ignoreCase}) async {
+  /// Everything in the synced folder, or only what is in the folder [below].
+  Future<ScanResult> scan({required bool ignoreCase, String below = ''}) async {
     final result = ScanResult(ignoreCase: ignoreCase);
-    await _scan('', result);
+    await _scan(below, result);
     return result;
   }
 

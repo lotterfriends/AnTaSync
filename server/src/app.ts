@@ -20,6 +20,7 @@ import {
 } from './http.ts';
 import { cleanCode } from './invitation.ts';
 import { Mail } from './mail.ts';
+import { handleShares } from './shares.ts';
 import type { Site } from './site.ts';
 import { DeviceExistsError, QuotaError, UserLimitError, type ChangePage, type Device, type Store } from './store.ts';
 
@@ -31,6 +32,7 @@ const INVITE_TTL_MS = 15 * 60 * 1000;
 
 const DEVICE_ID = VAULT_ID;
 const EPOCH = /^[0-9a-f]{0,32}$/;
+
 export interface App {
   handler: RequestListener;
   /** Ends all waiting change requests, so that the server can shut down. */
@@ -119,6 +121,8 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
       return sendJson(res, 201, joined);
     }
 
+    if (parts[1] === 'shared' && req.method === 'GET') return handleShared(req, res, parts);
+
     if (admin && parts[1] === 'admin') return admin(req, res, parts.slice(2));
     if (account && parts[1] === 'account') return account(req, res, parts.slice(2), url.searchParams);
 
@@ -127,6 +131,22 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
     // Leaving is always possible, alone or with the whole vault.
     if (route !== 'DELETE /v1/vault' && route !== `DELETE /v1/devices/${device.deviceId}`) checkApproved(device);
     return handleDevice(req, res, url, parts, route, device);
+  }
+
+  /** For whoever has a link. The answer does not tell why a link does not work. */
+  async function handleShared(req: IncomingMessage, res: ServerResponse, parts: string[]): Promise<void> {
+    const token = bearer(req);
+    if (parts.length === 2) {
+      const share = await store.openShare(token);
+      if (share) return sendJson(res, 200, share);
+    }
+    if (parts.length === 4 && parts[2] === 'chunks') {
+      const chunkId = parts[3]!;
+      if (!ID.test(chunkId)) throw bad('chunkId');
+      const vaultId = await store.vaultOfSharedChunk(token, chunkId);
+      if (vaultId) return sendChunk(res, store, vaultId, chunkId);
+    }
+    throw new HttpError(404, 'not-found');
   }
 
   async function signIn(req: IncomingMessage): Promise<Device> {
@@ -172,6 +192,8 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
     }
 
     if (route === 'GET /v1/devices') return sendJson(res, 200, { devices: await store.listDevices(vaultId) });
+
+    if (parts[1] === 'shares') return handleShares(req, res, store, vaultId, parts.slice(2));
 
     if (route === 'GET /v1/changes') {
       const since = counter(Number(url.searchParams.get('since') ?? 0), 'since');

@@ -19,6 +19,19 @@
     "name": "Laptop",
     "sealed": "QV2iuOaO2_yOrqWqFeDyA_Cgoy6rMOE9jLrcJgiLUXDNFw"
   },
+  "share": {
+    "link": "https://sync.example.org/share/#__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA",
+    "token": "nWXO9SLKZW6thfXNAIE0cqIc8A17tveLnPO3NyZv3vE",
+    "id": "2qqR4mQMqqvhc5T-72q4zaCV-0tILGIjBEdSXRyvemI",
+    "content": {
+      "json": "{\"name\":\"Grüße.txt\",\"expires\":4102444800000,\"files\":[{\"path\":\"Grüße.txt\",\"size\":14,\"modified\":1766725200000,\"chunks\":[[\"3PQ3HYDxtpkXB542zwDm8Afn8QZ5KwPKeMabM4ykT9U\",\"SrrLVxWRYQU74hvjzsLK5isFypqG3POwKPmPkHHBrak\"]]}]}",
+      "sealed": "9wn6i6gKUbPLC9eL_lRVEOiCvqpI4tR0MZszKMq76qFXEcnxM1LyIvBD0cErqdVfsQ2i8bI6EqoKJpp9pYRSCyBXTCzT5BH_iV73dGm0kjUImo783ggxM0HrobC6Y2sZ-t24zRYldB9tP7Tfp_nmyMcM012KmZJGOVkn3qFWox1f_lG7djJxsbxpVdIBKkilBG-xSNd-woY154kVrVTDVeHVSkvbh01E61U0WQHwW37J-D-5_F6CwWIIeUfD4ZYc0CVSiIlOejpwwLGVmBzhSY_P_-2gjcsaYHakGYaSho-Og3AphrnoHPmEv19z8LQ0eIkQJ9pgjw"
+    },
+    "info": {
+      "json": "{\"secret\":\"__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA\",\"path\":\"Dokumente/Grüße.txt\"}",
+      "sealed": "UADlcrgRN3IQb2twPjl845mGnJarLDk-QYyydGNPLQ7SOJhYI770jqdXi0cyfPKSd3cZwEnl4Pd9mNAvGGMFUccnYqLQ3_VONF_8cW2cQFqYbGWXXK6r9l9gyP44DzYWYCgROAcph_gCLBPL-pyNqdtr1g"
+    }
+  },
   "pairing": {
     "server": "https://sync.example.org",
     "invite": "einladung",
