@@ -19,6 +19,7 @@ The server can read neither contents nor file names.
 - If a file was changed on two devices, both versions are kept.
 - Older and deleted versions can be restored for 30 days, unless you delete them earlier to make room. Files that change
   very often can be exempt from this.
+- You can send others a link to download a file or folder. It can expire, and the server still cannot read the files.
 - Large files travel in chunks of 4 MiB. Only changed chunks are transferred, and interrupted transfers
   continue where they stopped.
 - If many files are suddenly missing, for example because a drive is not mounted, AnTaSync asks before it
@@ -61,7 +62,7 @@ get a code of their own instead.
 
 The server also delivers the homepage of the project from [`server/site`](server/site) at `/`, for example at
 https://antasync.de. The sync protocol is always below `/v1`. If your server should not show a page to visitors, set
-`ANTASYNC_HOMEPAGE=off`.
+`ANTASYNC_HOMEPAGE=off`. Only the page behind the links for downloads, `/share/`, is then left.
 
 If you have to name yourself as the operator, put your own pages into the folder `legal` in the data folder, as
 `imprint.html` and `privacy.html`. The homepage then links to them. They are read when the server starts.
@@ -222,6 +223,12 @@ All packages are on the page of the [latest release](https://github.com/lotterfr
   for good. After a deletion, the last content can still be restored for 30 days. This applies to all devices, and to the
   name of the file: after renaming it, turn it off again. The command is `antasync versioning PATH off`, or `on`. The
   server has to be up to date for this.
+- **Download links:** choose “Share a download link” in the menu of a file or folder, on a PC or on Android, and when the link should stop working.
+  Anybody with the link can then download the files in the browser, as they are now and without an account. A folder comes as a ZIP file,
+  or file by file. The button “Download links” in **Files** lists the links, to copy them again or to withdraw them. As long as
+  a link works, its files take up room on the server, even if you change or delete them. The key is part of the link, so only send
+  it to people who may have the files. The commands are `antasync share PATH --days 7`, `antasync links` and `antasync unshare LINK`. The
+  server has to be up to date for this, and to be at the top of its address, as in `https://sync.example.org`.
 - “Delete all data on the server”, also under **Sync**, erases your vault on the server for good and for all devices.
   The files in the synced folders stay. The command is `antasync delete-server-data`.
 - The **icon in the tray**, or in the menu bar of macOS, shows the state of the sync and opens the app or the folder.

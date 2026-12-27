@@ -21,6 +21,9 @@ AnTaSync: end-to-end encrypted file sync
   antasync history PATH                          Show the versions of a file
   antasync restore PATH REVISION                 Bring back an old version
   antasync versioning PATH on|off                Keep older versions of a file or not, for all devices
+  antasync share PATH [--days N]                 Create a link to download a file or folder as it is now
+  antasync links                                 List the links that work
+  antasync unshare LINK                          Make a link stop working
   antasync folder FOLDER [--move]                Sync another folder (and move the files there)
   antasync storage                               Show how much room is taken up on the server
   antasync delete-old-versions                   Make room: delete all older versions and deleted files
@@ -42,6 +45,7 @@ Future<void> main(List<String> arguments) async {
     ..addOption('server', help: 'Address of the server, for example https://sync.example.org')
     ..addOption('folder', help: 'Folder to sync')
     ..addOption('name', help: 'Name of this device', defaultsTo: Platform.localHostname)
+    ..addOption('days', help: 'Days until a link stops working, 0 for no end', defaultsTo: '7')
     ..addFlag('allow-http', negatable: false, help: 'Allow a connection without TLS')
     ..addFlag('allow-mass-deletion', negatable: false, help: 'Delete even if very many files are missing')
     ..addFlag('move', negatable: false, help: 'Move the files along when changing the folder')
@@ -147,6 +151,34 @@ Future<void> _run(ArgResults args) async {
       stdout.writeln(
         versioned ? 'Older versions are kept from now on.' : 'Only the current version is kept from now on.',
       );
+    case 'share':
+      final path = _argument(rest, 0, 'path').replaceAll(RegExp(r'/+$'), '');
+      if (!isValidPath(path, windows: false)) throw _UserError('Name a file or folder inside the synced folder.');
+      final days = int.tryParse(args.option('days')!);
+      if (days == null || days < 0 || days > 36500) throw _UserError('--days must be a whole number from 0 to 36500.');
+      final expiresAt = days == 0 ? null : DateTime.now().add(Duration(days: days));
+      try {
+        stdout.writeln(await vault.createShare(path, expiresAt: expiresAt));
+      } on NotSyncedException catch (e) {
+        throw _UserError('Not in sync yet, so a link would lead to something else: ${e.path}');
+      } on NotOnServerException {
+        throw _UserError('The server has no such file, and no folder with files in it.');
+      }
+      stderr.writeln(
+        'Anybody with this link can download $path as it is now, '
+        '${expiresAt == null ? 'until you run "antasync unshare"' : 'until ${_time(expiresAt)}'}.',
+      );
+    case 'links':
+      for (final share in await vault.shares()) {
+        final end = share.expiresAt == null ? 'no end' : 'until ${_time(share.expiresAt!)}';
+        stdout.writeln('${share.path ?? 'Unknown'}${share.isFolder ? '/' : ''}, $end\n  ${share.link ?? share.id}');
+      }
+    case 'unshare':
+      final wanted = _argument(rest, 0, 'link');
+      final share = (await vault.shares()).where((s) => '${s.link}' == wanted || s.id == wanted).firstOrNull;
+      if (share == null) throw _UserError('There is no such link (any more). See "antasync links".');
+      await vault.removeShare(share.id);
+      stdout.writeln('The link no longer works. Files that somebody already downloaded stay with them.');
     case 'folder':
       final changed = vault.changeFolder(_argument(rest, 0, 'folder'), move: args.flag('move'));
       stdout.writeln('Now syncing ${changed.config.folder}. Restart AnTaSync if it is running.');

@@ -11,6 +11,8 @@ export const PROTOCOL_VERSION = 1;
 /** 4 MiB plaintext + 12 byte nonce + 16 byte tag. */
 export const MAX_CHUNK_BYTES = 4 * 1024 * 1024 + 28;
 const MAX_META_BYTES = 32 * 1024 * 1024;
+/** Enough for a path of 4096 bytes, with every one of them escaped. */
+const MAX_SHARE_INFO = 40 * 1024;
 const MAX_IDS_PER_CHECK = 10_000;
 const MAX_WAIT_SECONDS = 50;
 const INVITE_TTL_MS = 15 * 60 * 1000;
@@ -124,6 +126,8 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
       return sendJson(res, 201, joined);
     }
 
+    if (parts[1] === 'shared' && req.method === 'GET') return handleShared(req, res, parts);
+
     if (admin && parts[1] === 'admin') return admin(req, res, parts.slice(2));
     if (account && parts[1] === 'account') return account(req, res, parts.slice(2), url.searchParams);
 
@@ -132,6 +136,22 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
     // Leaving is always possible, alone or with the whole vault.
     if (route !== 'DELETE /v1/vault' && route !== `DELETE /v1/devices/${device.deviceId}`) checkApproved(device);
     return handleDevice(req, res, url, parts, route, device);
+  }
+
+  /** For whoever has a link. The answer does not tell why a link does not work. */
+  async function handleShared(req: IncomingMessage, res: ServerResponse, parts: string[]): Promise<void> {
+    const token = bearer(req);
+    if (parts.length === 2) {
+      const share = await store.openShare(token);
+      if (share) return sendJson(res, 200, share);
+    }
+    if (parts.length === 4 && parts[2] === 'chunks') {
+      const chunkId = parts[3]!;
+      if (!ID.test(chunkId)) throw bad('chunkId');
+      const vaultId = await store.vaultOfSharedChunk(token, chunkId);
+      if (vaultId) return sendChunk(res, store, vaultId, chunkId);
+    }
+    throw new HttpError(404, 'not-found');
   }
 
   async function signIn(req: IncomingMessage): Promise<Device> {
@@ -178,6 +198,26 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
 
     if (route === 'GET /v1/devices') return sendJson(res, 200, { devices: await store.listDevices(vaultId) });
 
+    if (route === 'GET /v1/shares') return sendJson(res, 200, { shares: await store.listShares(vaultId) });
+
+    if (route === 'POST /v1/shares') {
+      const body = await readJson(req, MAX_META_BYTES);
+      const expiresAt = body['expiresAt'] === null ? null : counter(body['expiresAt'], 'expiresAt');
+      if (expiresAt !== null && expiresAt <= Date.now()) throw bad('expiresAt');
+      const result = await store.addShare(vaultId, {
+        shareId: text(body, 'shareId', ID),
+        info: text(body, 'info', BASE64URL, MAX_SHARE_INFO),
+        content: text(body, 'content', BASE64URL, MAX_META_BYTES),
+        chunks: idList(body, 'chunks'),
+        expiresAt,
+      });
+      if (result.status === 'no-vault') throw new HttpError(401, 'unauthorized');
+      if (result.status === 'exists') throw new HttpError(409, 'share-exists');
+      if (result.status === 'missing-chunks') throw new HttpError(422, 'missing-chunks', { missing: result.missing });
+      res.writeHead(201).end();
+      return;
+    }
+
     if (route === 'GET /v1/changes') {
       const since = counter(Number(url.searchParams.get('since') ?? 0), 'since');
       const wait = Math.min(counter(Number(url.searchParams.get('wait') ?? 0), 'wait'), MAX_WAIT_SECONDS);
@@ -218,6 +258,13 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
     if (collection === 'devices' && parts.length === 3 && req.method === 'DELETE') {
       if (!DEVICE_ID.test(id)) throw bad('deviceId');
       if (!(await store.removeDevice(vaultId, id))) throw new HttpError(404, 'not-found');
+      res.writeHead(204).end();
+      return;
+    }
+
+    if (collection === 'shares' && parts.length === 3 && req.method === 'DELETE') {
+      if (!ID.test(id)) throw bad('shareId');
+      if (!(await store.removeShare(vaultId, id))) throw new HttpError(404, 'not-found');
       res.writeHead(204).end();
       return;
     }

@@ -76,6 +76,27 @@ export interface ChangePage {
   epoch: string;
 }
 
+/** A link for downloads, as the devices of the vault see it. */
+export interface Share {
+  shareId: string;
+  /** What the link is for, encrypted for the vault. */
+  info: string;
+  createdAt: number;
+  /** Null for a link without an end. */
+  expiresAt: number | null;
+}
+
+export interface NewShare {
+  shareId: string;
+  info: string;
+  /** The list of files, encrypted for whoever has the link. */
+  content: string;
+  chunks: string[];
+  expiresAt: number | null;
+}
+
+export type ShareResult = { status: 'ok' | 'exists' | 'no-vault' } | { status: 'missing-chunks'; missing: string[] };
+
 export type Registration = { deviceId: string; token: string };
 
 export type CommitResult =
@@ -113,7 +134,7 @@ const KEEP_INVITATIONS_MS = 30 * 24 * HOUR;
 /** Chunks that no version refers to can belong to a running upload for this long, even if the user wants to make room. */
 const UPLOAD_GRACE_MS = 60 * 60 * 1000;
 
-/** What a vault takes up, in bytes: its chunks, and its versions in the database. */
+/** What a vault takes up, in bytes: its chunks and links, and its versions in the database. */
 interface Size {
   chunks: number;
   versions: number;
@@ -145,12 +166,20 @@ async function syncDir(path: string): Promise<void> {
   }
 }
 
-/** Selects the chunks that no version refers to and that were not touched after a point in time. */
+/** Selects the chunks that no version and no link refers to and that were not touched after a point in time. */
 const UNUSED = `touched_at <= ? AND NOT EXISTS (
   SELECT 1 FROM version_chunks v WHERE v.vault_id = chunks.vault_id AND v.chunk_id = chunks.id
+) AND NOT EXISTS (
+  SELECT 1 FROM share_chunks s WHERE s.vault_id = chunks.vault_id AND s.chunk_id = chunks.id
 )`;
 
 const digest = (token: string): Buffer => createHash('sha256').update(token).digest();
+
+const shareIdOf = (token: string): string => digest(token).toString('base64url');
+
+/** Takes the id of a link and the time. */
+const OPEN_SHARE = `FROM shares s JOIN vaults v ON v.id = s.vault_id
+  WHERE s.id = ? AND (s.expires_at IS NULL OR s.expires_at > ?) AND v.approved = 1`;
 
 /**
  * All persistent state. The database holds only ciphertext and random-looking identifiers;
@@ -390,7 +419,7 @@ export class Store {
       // Nothing new can refer to the vault while its row is held.
       const [vault] = await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
       if (!vault) return false;
-      for (const table of ['version_chunks', 'versions', 'files', 'chunks', 'epochs', 'invites', 'devices']) {
+      for (const table of ['share_chunks', 'shares', 'version_chunks', 'versions', 'files', 'chunks', 'epochs', 'invites', 'devices']) {
         await tx.run(`DELETE FROM ${table} WHERE vault_id = ?`, vaultId);
       }
       await tx.run('DELETE FROM vaults WHERE id = ?', vaultId);
@@ -687,11 +716,25 @@ export class Store {
     if (known) return known;
     const counted = (async () => {
       const [chunks] = await this.#db.all('SELECT SUM(size) AS bytes FROM chunks WHERE vault_id = ?', vaultId);
-      return { chunks: Number(chunks?.['bytes'] ?? 0), versions: await this.#versionBytes(vaultId, '') };
+      const stored = Number(chunks?.['bytes'] ?? 0) + (await this.#shareBytes(vaultId));
+      return { chunks: stored, versions: await this.#versionBytes(vaultId, '') };
     })();
     this.#used.set(vaultId, counted);
     counted.catch(() => this.#used.delete(vaultId));
     return counted;
+  }
+
+  async #shareBytes(vaultId: string): Promise<number> {
+    const [shares] = await this.#db.all(
+      'SELECT COUNT(*) AS n, SUM(LENGTH(info) + LENGTH(content)) AS bytes FROM shares WHERE vault_id = ?',
+      vaultId,
+    );
+    const [references] = await this.#db.all('SELECT COUNT(*) AS n FROM share_chunks WHERE vault_id = ?', vaultId);
+    return (
+      Number(shares?.['bytes'] ?? 0) +
+      Number(shares?.['n'] ?? 0) * VERSION_BYTES +
+      Number(references?.['n'] ?? 0) * REFERENCE_BYTES
+    );
   }
 
   /** `condition` is SQL about the version `v`. */
@@ -763,6 +806,9 @@ export class Store {
          SELECT 1 FROM version_chunks c
          JOIN versions v ON v.vault_id = c.vault_id AND v.file_id = c.file_id AND v.rev = c.rev
          WHERE c.vault_id = chunks.vault_id AND c.chunk_id = chunks.id AND v.superseded_at IS NULL
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM share_chunks s WHERE s.vault_id = chunks.vault_id AND s.chunk_id = chunks.id
        )`,
       vaultId,
       Date.now() - UPLOAD_GRACE_MS,
@@ -1026,6 +1072,88 @@ export class Store {
     return rows.map((r) => ({ rev: Number(r['rev']), meta: String(r['meta']), createdAt: Number(r['created_at']) }));
   }
 
+  // --- Links for downloads ------------------------------------------------------------------
+
+  /**
+   * Lets whoever has the token that `shareId` is the hash of load these chunks, until `expiresAt`. They stay for as long
+   * as the link does, also if the files change or are deleted.
+   */
+  addShare(vaultId: string, { shareId, info, content, chunks, expiresAt }: NewShare): Promise<ShareResult> {
+    const unique = [...new Set(chunks)];
+    const bytes = VERSION_BYTES + info.length + content.length + unique.length * REFERENCE_BYTES;
+    return this.#within(vaultId, 'chunks', bytes, async () => {
+      const result = await this.#db.transaction(async (tx): Promise<ShareResult> => {
+        // Nothing may delete the vault meanwhile.
+        const vault = await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
+        if (vault.length === 0) return { status: 'no-vault' };
+        if ((await tx.all('SELECT 1 FROM shares WHERE id = ?', shareId)).length > 0) return { status: 'exists' };
+        const missing = await this.#missingChunks(tx, vaultId, unique);
+        if (missing.length > 0) return { status: 'missing-chunks', missing };
+        // NULL is written out, because a parameter that is null has no type in PostgreSQL.
+        await tx.run(
+          `INSERT INTO shares (id, vault_id, info, content, created_at, expires_at)
+           VALUES (?, ?, ?, ?, ?, ${expiresAt === null ? 'NULL' : '?'})`,
+          ...[shareId, vaultId, info, content, Date.now()],
+          ...(expiresAt === null ? [] : [expiresAt]),
+        );
+        for (const batch of batches(unique)) {
+          await tx.run(
+            `INSERT INTO share_chunks (vault_id, chunk_id, share_id) VALUES ${placeholders(batch.length, '(?, ?, ?)')}`,
+            ...batch.flatMap((id) => [vaultId, id, shareId]),
+          );
+        }
+        return { status: 'ok' };
+      });
+      return [result, result.status === 'ok'];
+    });
+  }
+
+  /** The links that still work, newest first. */
+  async listShares(vaultId: string): Promise<Share[]> {
+    const rows = await this.#db.all(
+      `SELECT id, info, created_at, expires_at FROM shares
+       WHERE vault_id = ? AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC, id`,
+      vaultId,
+      Date.now(),
+    );
+    return rows.map((row) => ({
+      shareId: String(row['id']),
+      info: String(row['info']),
+      createdAt: Number(row['created_at']),
+      expiresAt: row['expires_at'] === null ? null : Number(row['expires_at']),
+    }));
+  }
+
+  /** The link stops working at once. What only it still needed is deleted. False if there is no such link. */
+  async removeShare(vaultId: string, shareId: string): Promise<boolean> {
+    const before = Date.now() - 1;
+    const chunks = await this.#db.transaction(async (tx) => {
+      const rows = await tx.all('SELECT chunk_id FROM share_chunks WHERE vault_id = ? AND share_id = ?', vaultId, shareId);
+      const removed = await tx.run('DELETE FROM shares WHERE vault_id = ? AND id = ?', vaultId, shareId);
+      return removed > 0 ? rows.map((row) => String(row['chunk_id'])) : undefined;
+    });
+    await this.#removeDropped(vaultId, chunks, before);
+    return chunks !== undefined;
+  }
+
+  /** What a link leads to. Undefined if it is unknown, expired or revoked, or if the operator locked the vault. */
+  async openShare(token: string): Promise<{ content: string } | undefined> {
+    const [row] = await this.#db.all(`SELECT s.content ${OPEN_SHARE}`, shareIdOf(token), Date.now());
+    return row && { content: String(row['content']) };
+  }
+
+  /** The vault to load a chunk from, if the link leads to it. */
+  async vaultOfSharedChunk(token: string, chunkId: string): Promise<string | undefined> {
+    const [row] = await this.#db.all(
+      `SELECT s.vault_id ${OPEN_SHARE}
+       AND EXISTS (SELECT 1 FROM share_chunks c WHERE c.vault_id = s.vault_id AND c.chunk_id = ? AND c.share_id = s.id)`,
+      shareIdOf(token),
+      Date.now(),
+      chunkId,
+    );
+    return row && String(row['vault_id']);
+  }
+
   // --- Chunks -------------------------------------------------------------------------------
 
   #chunkPath(vaultId: string, chunkId: string): string {
@@ -1144,7 +1272,7 @@ export class Store {
     return (await this.#db.all('SELECT 1 FROM chunks WHERE vault_id = ? AND id = ?', vaultId, chunkId)).length > 0;
   }
 
-  /** Removes a chunk that no version refers to and that was not touched after `before`. False if it has to stay. */
+  /** Removes a chunk that no version and no link refers to and that was not touched after `before`. False if it has to stay. */
   #removeUnused(vaultId: string, chunkId: string, before: number): Promise<boolean> {
     return this.#lockChunk(vaultId, chunkId, async () => {
       const sql = `DELETE FROM chunks WHERE vault_id = ? AND id = ? AND ${UNUSED}`;
@@ -1159,7 +1287,7 @@ export class Store {
   // --- Cleanup ------------------------------------------------------------------------------
 
   /**
-   * Drops versions superseded longer ago than the retention, then chunks no version refers to.
+   * Drops expired links and versions superseded longer ago than the retention, then chunks that nothing refers to.
    * The grace period protects chunks that were uploaded for a version that is not committed yet.
    */
   async cleanup(retentionMs: number, chunkGraceMs: number): Promise<{ versions: number; chunks: number }> {
@@ -1167,6 +1295,7 @@ export class Store {
     await this.#db.run('DELETE FROM invites WHERE expires_at <= ?', now);
     await this.#db.run('DELETE FROM email_codes WHERE sent_at <= ?', now - HOUR);
     await this.#db.run('DELETE FROM invitations WHERE expires_at <= ?', now - KEEP_INVITATIONS_MS);
+    await this.#db.run('DELETE FROM shares WHERE expires_at <= ?', now);
     const versions = await this.#db.run('DELETE FROM versions WHERE superseded_at <= ?', now - retentionMs);
 
     let chunks = 0;

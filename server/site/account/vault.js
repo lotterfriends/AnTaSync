@@ -27,7 +27,7 @@ export async function decodeRecoveryKey(input) {
 }
 
 /** A path that leads out of the folder, or that no client may write. */
-const isBadPath = (path) => path.includes('\0') || path.split('/').some((part) => part === '' || part === '.' || part === '..');
+export const isBadPath = (path) => path.includes('\0') || path.split('/').some((part) => part === '' || part === '.' || part === '..');
 
 export class VaultKeys {
   static async derive(masterKey) {
