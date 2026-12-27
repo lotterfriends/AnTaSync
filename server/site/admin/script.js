@@ -480,6 +480,8 @@ function clearLegalMessages() {
 }
 
 function closeLegal(event) {
+  // The file chooser has an event of this name as well.
+  if (event.type === 'cancel' && event.target !== legal) return;
   event.preventDefault();
   if (unsavedPages().length > 0) {
     if (!confirm('Close without saving your changes?')) return;

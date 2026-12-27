@@ -18,11 +18,15 @@ export class LegalPages {
     return join(this.#dir, `${name}.html`);
   }
 
-  /** Another value means that a page has changed. */
+  /** Another value means that a page has changed, or can be read again. */
   version(): string {
     return LEGAL_PAGE_NAMES.map((name) => {
-      const stats = statSync(this.#file(name), { throwIfNoEntry: false });
-      return stats ? `${stats.ino}.${stats.size}.${stats.mtimeMs}` : '';
+      try {
+        const stats = statSync(this.#file(name), { throwIfNoEntry: false });
+        return stats ? `${stats.ino}.${stats.size}.${stats.mtimeMs}.${stats.ctimeMs}` : '';
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code;
+      }
     }).join();
   }
 

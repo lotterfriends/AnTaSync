@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, get, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -114,6 +114,25 @@ test('the legal pages of the operator are linked if they exist', async () => {
   assert.match(await (await fetch(base)).text(), /<a href="\/privacy\.html">/);
   assert.doesNotMatch(await (await fetch(`${base}/share/`)).text(), /imprint/);
   assert.equal((await fetch(`${base}/imprint.html`)).status, 404);
+});
+
+test('a legal page that cannot be read does not affect the others', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'antasync-legal-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const report = t.mock.method(console, 'error', () => {});
+  writeFileSync(join(dir, 'imprint.html'), 'Operator');
+  mkdirSync(join(dir, 'privacy.html'));
+  const base = await start(loadSite(new LegalPages(dir), { homepage: true, admin: false, account: true }));
+  for (let i = 0; i < 3; i++) {
+    const home = await (await fetch(base)).text();
+    assert.match(home, /imprint\.html/);
+    assert.match(home, /Sign in/);
+    assert.doesNotMatch(home, /privacy\.html/);
+  }
+  assert.equal(report.mock.callCount(), 1);
+  rmSync(join(dir, 'privacy.html'), { recursive: true });
+  writeFileSync(join(dir, 'privacy.html'), 'Data');
+  assert.match(await (await fetch(base)).text(), /privacy\.html/);
 });
 
 test('unusual request targets are no server errors', async () => {
