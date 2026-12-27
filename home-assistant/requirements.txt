@@ -1,0 +1,3 @@
+pytest-homeassistant-custom-component==0.13.375
+# What the plugin above expects, which it does not say itself.
+habluetooth==7.1.2
