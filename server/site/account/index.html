@@ -5,21 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Your files – AnTaSync</title>
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#00696e">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#242424" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/manage.css">
+<link rel="stylesheet" href="/account/style.css">
 <script type="module" src="/account/script.js"></script>
 </head>
 <body>
-<header>
-  <p class="brand"><img src="/icon.svg" alt="" width="36" height="36">AnTaSync</p>
-  <div id="menu" hidden><button id="sign-out" type="button">Sign out</button></div>
-</header>
-
-<main>
 <noscript><p>This page needs JavaScript.</p></noscript>
 
-<div id="login" hidden>
+<main id="login" hidden>
+  <p class="brand"><img src="/icon.svg" alt="" width="48" height="48">AnTaSync</p>
   <form id="ask" class="fields">
     <h1>Sign in</h1>
     <p>Enter the email address that the operator of this server has for you. You get a code there.</p>
@@ -34,67 +30,98 @@
     <p class="error" role="alert"></p>
     <div class="buttons start"><button class="primary">Sign in</button><button name="back" type="button">Back</button></div>
   </form>
-</div>
+</main>
 
 <div id="account" hidden>
-  <div class="title"><h1>Your files</h1><p id="email"></p></div>
-  <p class="error" role="alert"></p>
-  <p id="none" hidden>Nothing on this server belongs to this address any more.</p>
-  <label id="choice" class="fields narrow" hidden>Vault <select></select></label>
+  <nav id="tabs" aria-label="Pages">
+    <button type="button" value="files"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#folder"/></svg><span>Files</span></button>
+    <button type="button" value="devices"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#devices"/></svg><span>Devices</span></button>
+    <button type="button" value="settings"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#person"/></svg><span>Account</span></button>
+  </nav>
 
-  <div id="vault" hidden>
-    <section class="panel" id="files">
-      <p id="waiting">The operator of this server has to approve you before you can use it.</p>
-      <form id="unlock" class="fields narrow">
+  <main>
+    <p class="error snack" role="alert"></p>
+    <label id="choice" class="fields" hidden>Vault <select></select></label>
+
+    <section id="files" class="page" hidden>
+      <div class="bar">
+        <button id="up" class="round" type="button" title="Back" aria-label="Back" hidden><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#arrow-back"/></svg></button>
+        <h1>AnTaSync</h1>
+      </div>
+      <p id="waiting" class="body">The operator of this server has to approve you before you can use it.</p>
+      <form id="unlock" class="fields body">
         <p>Your files are encrypted. Enter your recovery key to open them in this browser. It is not sent to the server, and is forgotten when you close or reload the page.</p>
         <label>Recovery key <input type="password" name="key" autocomplete="off" spellcheck="false" required></label>
         <p class="error" role="alert"></p>
         <div class="buttons start"><button class="primary">Open files</button></div>
-        <p class="seen">Only do this if you trust whoever runs this server: they decide what this page does. The app does not have this risk.</p>
+        <p class="hint">Only do this if you trust whoever runs this server: they decide what this page does. The app does not have this risk.</p>
       </form>
       <div id="browser" hidden>
-        <p class="error" role="alert"></p>
-        <p id="damaged" class="error"></p>
-        <input id="search" type="search" placeholder="Search all files and folders" aria-label="Search all files and folders" autocomplete="off" spellcheck="false">
+        <p id="damaged" class="body"></p>
         <nav id="trail" aria-label="Folder"></nav>
-        <p id="found" class="seen" role="status"></p>
-        <ul class="list" id="entries"></ul>
-        <p id="no-files">There are no files yet.</p>
-        <p id="progress" role="status"></p>
+        <div id="quick"><button id="open-links" type="button"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#link"/></svg>Links</button></div>
+        <p id="found" class="hint" role="status"></p>
+        <div id="order">
+          <button id="sort" type="button" title="Sort" aria-haspopup="dialog"></button>
+          <button id="layout" class="round" type="button"></button>
+        </div>
+        <ul id="entries"></ul>
+        <p id="no-files"></p>
+        <div id="dock">
+          <p class="error snack" role="alert"></p>
+          <p id="progress" class="snack" role="status"></p>
+          <label id="search-bar">
+            <svg class="icon" aria-hidden="true"><use href="/account/icons.svg#search"/></svg>
+            <input id="search" type="search" placeholder="Search your files" aria-label="Search your files" autocomplete="off" spellcheck="false">
+            <button id="end-search" class="round" type="button" title="End the search" aria-label="End the search" hidden><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#close"/></svg></button>
+          </label>
+        </div>
       </div>
     </section>
 
-    <section class="panel" id="links">
-      <h2>Download links</h2>
-      <p>Anybody with one of these links can download the files, without an account. To make one, open your files and choose “Share” next to a file or folder.</p>
-      <p class="error" role="alert"></p>
-      <ul class="list" id="shares"></ul>
+    <section id="links" class="page" hidden>
+      <div class="bar">
+        <button id="leave-links" class="round" type="button" title="Back" aria-label="Back"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#arrow-back"/></svg></button>
+        <h1>Download links</h1>
+      </div>
+      <p class="error body" role="alert"></p>
+      <ul class="tiles" id="shares"></ul>
+      <p id="no-links" class="body">There are no links. Create one with “Create a download link” in the menu of a file or folder.</p>
     </section>
 
-    <section class="panel">
-      <h2>Storage</h2>
-      <progress max="1" aria-label="Storage in use"></progress>
-      <p id="usage"></p>
+    <section id="devices" class="page" hidden>
+      <div class="bar"><h1>Devices</h1></div>
+      <ul class="tiles" id="device-list"></ul>
+      <p id="no-devices" class="body">No device is connected.</p>
     </section>
 
-    <section class="panel">
-      <h2>Devices</h2>
-      <ul class="list" id="devices"></ul>
+    <section id="settings" class="page" hidden>
+      <div class="bar"><h1>Account</h1></div>
+      <p id="none" class="body" hidden>Nothing on this server belongs to this address any more.</p>
+      <ul class="tiles">
+        <li><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#person"/></svg><div><p>Signed in as</p><p id="email" class="hint"></p></div></li>
+        <li class="of-vault"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#cloud"/></svg><div><p>Storage on the server</p><p id="usage" class="hint"></p><progress max="1" aria-label="Storage in use"></progress></div></li>
+        <li class="of-vault"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#badge"/></svg><div><p>What the operator noted down about you</p><p class="hint">Name: <span id="name"></span></p><p class="hint">Vault: <code id="vault-id"></code></p></div></li>
+        <li class="of-vault" id="links-tile"><button type="button"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#link"/></svg><span>Download links<span class="hint">Copy or withdraw them</span></span></button></li>
+        <li><button id="sign-out" type="button"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#logout"/></svg><span>Sign out</span></button></li>
+        <li class="of-vault"><button id="delete" type="button"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#delete-forever"/></svg><span>Delete all data on the server<span class="hint">For all devices. The files in your folders stay.</span></span></button></li>
+      </ul>
     </section>
-
-    <section class="panel">
-      <h2>What the operator noted down about you</h2>
-      <dl class="facts"><dt>Name</dt><dd id="name"></dd><dt>Vault</dt><dd><code id="vault-id"></code></dd></dl>
-    </section>
-
-    <section class="panel">
-      <h2>Delete everything</h2>
-      <p>Erases your files, their older versions, your devices and the notes above from this server for good. The files on your devices stay there.</p>
-      <button id="delete" class="danger" type="button">Delete all data on the server</button>
-    </section>
-  </div>
+  </main>
 </div>
-</main>
+
+<dialog id="menu" aria-label="Actions">
+  <div id="menu-head"></div>
+  <ul></ul>
+</dialog>
+
+<dialog id="question" aria-labelledby="question-title">
+  <div class="fields">
+    <h2 id="question-title"></h2>
+    <p></p>
+    <div class="buttons"><button name="cancel" type="button">Cancel</button><button name="yes" type="button" class="primary"></button></div>
+  </div>
+</dialog>
 
 <dialog id="preview" aria-labelledby="preview-title">
   <div class="fields">
