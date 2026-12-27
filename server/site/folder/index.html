@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shared folder – AnTaSync</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#00696e">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/manage.css">
+<script src="/folder/script.js" defer></script>
+</head>
+<body>
+<header>
+  <p class="brand"><img src="/icon.svg" alt="" width="36" height="36">AnTaSync</p>
+</header>
+
+<main>
+<noscript><p>This page needs JavaScript.</p></noscript>
+
+<p id="incomplete" hidden>This link is not complete. Please open the one you got again, or copy all of it.</p>
+
+<div id="invitation" hidden>
+  <h1>Someone shares a folder with you</h1>
+  <p>You can both work on the files in it. AnTaSync keeps them in sync, and encrypts them before they leave your devices, so this server cannot read them.</p>
+  <ol class="steps">
+    <li>
+      <h2>Install and set up the app</h2>
+      <p>If you have it already, go on with the next step. You need an account on this server, <strong id="server"></strong>. Its operator can invite you.</p>
+      <div class="buttons" id="android"><a class="primary" href="https://github.com/lotterfriends/AnTaSync/releases/latest/download/antasync-android.apk">Download for Android</a></div>
+      <p id="desktop"><a href="https://github.com/lotterfriends/AnTaSync/releases/latest/download/antasync-windows-x64-setup.exe">Windows</a>, <a href="https://github.com/lotterfriends/AnTaSync/releases/latest/download/antasync-macos.dmg">macOS</a>, <a href="https://github.com/lotterfriends/AnTaSync/releases/latest/download/antasync-linux-x86_64.AppImage">Linux</a>. <a href="https://github.com/lotterfriends/AnTaSync#connecting-devices">Help with installing</a></p>
+    </li>
+    <li>
+      <h2>Open the link in the app</h2>
+      <div class="buttons" id="open"><a class="primary">Open in the app</a></div>
+      <p id="by-hand">If nothing opens, or on a PC: copy the link, and choose “Shared folders” under “Sync” in the app.</p>
+      <button id="copy" type="button">Copy the link</button>
+      <p id="link" hidden><code></code></p>
+    </li>
+    <li id="number" hidden>
+      <h2>Tell the owner your number</h2>
+      <p>The app shows a number once you have accepted. The owner of the folder compares it, for example on the phone, and lets you in.</p>
+    </li>
+  </ol>
+  <p id="secret">Everyone who has this link can get into the folder. Do not pass it on.</p>
+</div>
+</main>
+</body>
+</html>

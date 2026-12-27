@@ -18,6 +18,8 @@ The server can read neither contents nor file names.
   every 15 minutes in the background.
 - Text and Markdown files can be read and changed right in the app. Other files open in the app that your system uses for them.
 - If a file was changed on two devices, both versions are kept.
+- You can share folders with others, by link or by email. Everyone can change the files in them, and the server still cannot
+  read them.
 - Older and deleted versions can be restored for 30 days, unless you delete them earlier to make room. Files that change
   very often can be exempt from this.
 - Large files travel in chunks of 4 MiB. Only changed chunks are transferred, and interrupted transfers
@@ -213,6 +215,24 @@ Keep the password, for example in the file `.env` next to it, because every late
 
 All packages are on the page of the [latest release](https://github.com/lotterfriends/AnTaSync/releases/latest).
 
+### Sharing a folder
+
+Everyone who takes part needs a vault of their own on the same server.
+
+1. Open **Files** and choose “Share” in the actions of a folder. On the command line, it is `antasync share Trip --as Anna`.
+2. Create a link and send it to the others. Everyone who has it can get in until it expires, so treat it like a key. Or enter an
+   email address, and the server sends an invitation, if it can send email.
+3. The others open the link on the phone, or paste it under **Sync**, “Shared folders”. The folder then appears among their files.
+   They can rename or move it, and yours stays where it is.
+4. After an invitation by email, the app of the other person shows a number. Ask for it, for example on the phone, compare it with
+   the one you see, and choose “Let in”.
+
+A shared folder takes up the storage of its owner. Sharing deletes the older versions of the files in it. Everyone can leave, and
+the owner can remove others or stop sharing. The files then stay with everyone, but changes no longer reach the others.
+
+**Update AnTaSync on all your devices before you share a folder.** An older version does not know shared folders, and
+removes the folder from its device. The other devices and the server keep it.
+
 ### On a PC
 
 - **Files** shows the synced folder and what is still on its way. Open, add, rename, move and delete files there, or
@@ -314,6 +334,7 @@ repository.
 - Empty folders, symbolic links and file permissions are not synced. A file that is updated keeps the permissions it has on
   the device. If a link takes the place of a synced file or folder, the other devices keep what was there, and AnTaSync
   tells you.
+- A shared folder cannot be inside another one, and you cannot share the whole synced folder.
 - A device syncs one folder. It cannot be the whole home folder, because that contains the settings of AnTaSync with the
   key.
 - A device that was paired once knows the key. Locking it out stops new access, but cannot take the key back.

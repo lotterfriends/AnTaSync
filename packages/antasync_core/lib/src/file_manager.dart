@@ -162,6 +162,9 @@ class FileManager {
   bool isFolder(String path) =>
       FileSystemEntity.typeSync(absolute(path), followLinks: false) == FileSystemEntityType.directory;
 
+  /// Whether [path] is a shared folder or lies in one.
+  bool isInShared(String path) => _shared.any((shared) => '$path/'.startsWith('${shared.path}/'));
+
   bool _hasShared(String path) => _shared.any((shared) => '${shared.path}/'.startsWith('$path/'));
 
   void createFolder(String dir, String name) {

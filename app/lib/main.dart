@@ -48,7 +48,7 @@ class _AnTaSyncAppState extends State<AnTaSyncApp> {
       themeMode: widget.controller.themeMode,
       home: widget.controller.vault == null
           ? SetupPage(controller: widget.controller, links: widget.links)
-          : HomePage(controller: widget.controller),
+          : HomePage(controller: widget.controller, links: widget.links),
     ),
   );
 }

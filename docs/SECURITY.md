@@ -14,10 +14,28 @@ files nor to change them unnoticed.
 - File paths from the server cannot lead out of the synced folder, not even through symbolic links.
 - The server stores access tokens only as SHA-256 hashes.
 
+## Shared folders
+
+- Every shared folder has a random key of its own. Its members do not get the key of your vault, and cannot read anything else.
+- **A link contains the key of the folder.** Everyone who has the link and an account on the server gets in, until it expires
+  or you withdraw it. The key is behind the `#`, which browsers do not send to the server. Only send links to people you trust,
+  in a way you trust.
+- **An email from the server does not contain the key,** because the server would see it. Instead, you let the other person in
+  after they have accepted. Compare the number that both of you see, and not by email. Without that, a manipulated server, or
+  someone else who reads the email, could get in.
+- Opening a link in the browser shows a page that comes from the server. A manipulated server could deliver one that reads the
+  key in the link. If you copy the link into the app instead, this cannot happen.
+- All members can read, change and delete everything in the folder, including older versions. Only the owner can invite others
+  and remove them.
+- Someone who was removed loses access to the server, together with all open links to the folder, but keeps the files and still
+  knows the key. If that matters, stop sharing the folder and share it again, which creates a new key.
+
 ## What the server still sees
 
 - The number of files, their approximate sizes, the times of changes, and IP addresses.
 - Which files are kept without older versions, though not their names.
+- Which vaults take part in a shared folder, who owns it, and which email addresses were invited to it. The name of the folder
+  and the names that the members enter are encrypted.
 - If the operator uses the admin page: the name, email and notes they wrote down for a vault. These are not encrypted, and are
   deleted together with the vault. The name and email of someone who was invited stay until they start, the invitation is
   withdrawn, or 30 days after it has expired.

@@ -145,6 +145,19 @@ class Vault {
   /// Also withdraws all open pairing codes.
   Future<void> removeDevice(String id) => _api.removeDevice(id);
 
+  /// Leaves a shared folder, or ends the sharing if it belongs to this vault. Its files stay on all devices. No other sync
+  /// may be running.
+  Future<void> leaveFolder(String folderId) async {
+    // Otherwise the latest changes of the others would be missing here.
+    final syncing = engine();
+    try {
+      await syncing.sync();
+    } finally {
+      syncing.close();
+    }
+    await sharing.leave(folderId);
+  }
+
   /// Signs this device off and forgets the vault. The synced files stay where they are.
   Future<void> leave() async {
     try {

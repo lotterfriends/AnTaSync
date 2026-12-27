@@ -172,7 +172,7 @@ Future<void> _run(ArgResults args) async {
       final path = _path(rest);
       final files = vault.knownFiles().where((file) => file.path.startsWith('$path/')).length;
       stdout.writeln(
-        '$files files in $path become editable for everyone you invite. Their older versions are deleted.',
+        'Everyone you invite can change $path. The older versions of what is in it now are deleted (files: $files).',
       );
       await vault.sharing.share(path, me: _me(args));
       stdout.writeln('Shared with the next sync. Continue with "antasync invite".');
@@ -242,9 +242,7 @@ Future<void> _run(ArgResults args) async {
       stdout.writeln('They keep the files they already have. All links to this folder are no longer valid.');
     case 'unshare':
       final id = await _shared(vault, rest);
-      // Otherwise the latest changes of the others would be lost here.
-      await _syncOnce(vault, false);
-      await vault.sharing.leave(id);
+      await vault.leaveFolder(id);
       stdout.writeln('The files stay here, as normal files of your vault.');
     case 'restore-shared':
       vault.sharing.restoreHere(await _shared(vault, rest));
