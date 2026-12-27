@@ -305,8 +305,16 @@ test('the mail server is set up on the page', async () => {
   assert.deepEqual(await mailState(), { source: null });
   assert.equal((await overview()).mail, false);
   assert.equal(await errorOf(await admin('POST', '/mail/test', { email: 'a@example.org' })), 'mail-off');
-  const asked = await fetch(`${base}/v1/account/code`, { method: 'POST', body: '{"email":"a@example.org"}' });
+  // Users who sign in learn that there are no codes by email.
+  const user = { vaultId: randomBytes(16).toString('hex'), loginKey: randomBytes(32).toString('base64url'), email: 'a@example.org' };
+  await store.createVault(user.vaultId, randomBytes(16).toString('hex'), 'eA');
+  await store.updateVault(user.vaultId, { email: user.email });
+  const ask = (path: string, body: object) => fetch(`${base}/v1/account${path}`, { method: 'POST', body: JSON.stringify(body) });
+  const { ticket, email } = (await (await ask('/login', user)).json()) as { ticket: string; email: boolean };
+  assert.equal(email, false);
+  const asked = await ask('/code', { ticket });
   assert.deepEqual([asked.status, await errorOf(asked)], [503, 'mail-off']);
+  await store.deleteVault(user.vaultId);
 
   for (const wrong of [{ host: 'smtps://x' }, { port: 0 }, { port: '465' }, { security: 'none' }, { from: 'nobody' }, { from: 'A <a@b.c> x' }, { user: 'a\nb' }]) {
     assert.equal((await admin('PUT', '/mail', { ...mailServer(), password: 'x', ...wrong })).status, 400, JSON.stringify(wrong));

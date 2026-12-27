@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { mkdir, open, rename, rm, unlink, type FileHandle } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { openDatabase, type Database, type Queries } from './database.ts';
+import { openDatabase, type Database, type Queries, type Row } from './database.ts';
 import { normalizeEmail } from './email.ts';
 import type { Passkey } from './passkey.ts';
 import { createSchema } from './schema.ts';
@@ -39,6 +39,15 @@ export interface VaultInfo {
   quota: number | null;
 }
 
+export interface DeviceInfo {
+  deviceId: string;
+  encName: string;
+  createdAt: number;
+  lastSeen: number;
+  /** Not a device with the app, but a browser on the page for users. */
+  browser: boolean;
+}
+
 export type VaultChanges = Partial<Pick<VaultInfo, 'approved' | 'name' | 'email' | 'note' | 'quota'>>;
 
 /** Somebody who may create a vault with the code they got by email. */
@@ -52,13 +61,34 @@ export interface Invitation {
   expiresAt: number;
 }
 
-export interface StoredPasskey extends Passkey {
+export interface UserPasskey extends Passkey {
   id: string;
-  /** Shows that it was added under the current password. See `createAdmin`. */
-  mac: string;
   name: string;
   createdAt: number;
   lastUsed: number | null;
+}
+
+/** A passkey of the operator. */
+export interface StoredPasskey extends UserPasskey {
+  /** Shows that it was added under the current password. See `createAdmin`. */
+  mac: string;
+}
+
+/** How a user signs in. */
+export interface Login {
+  keyHash: string;
+  otpSecret: string | undefined;
+  passkeys: UserPasskey[];
+}
+
+/** A browser in which a user is signed in. */
+export interface Browser {
+  id: string;
+  vaultId: string;
+  /** Null if it is not remembered. */
+  unlockKey: string | null;
+  /** Empty until the browser has the recovery key. */
+  encName: string;
 }
 
 export interface Change {
@@ -239,6 +269,16 @@ const UNUSED = `touched_at <= ? AND NOT EXISTS (
 ) AND NOT EXISTS (
   SELECT 1 FROM share_chunks s WHERE s.vault_id = chunks.vault_id AND s.chunk_id = chunks.id
 )`;
+
+const readPasskey = (row: Row): UserPasskey => ({
+  id: String(row['id']),
+  credentialId: String(row['credential_id']),
+  publicKey: Buffer.from(String(row['public_key']), 'base64url'),
+  origin: String(row['origin']),
+  name: String(row['name'] ?? ''),
+  createdAt: Number(row['created_at']),
+  lastUsed: row['last_used'] === null ? null : Number(row['last_used']),
+});
 
 const digest = (token: string): Buffer => createHash('sha256').update(token).digest();
 
@@ -476,6 +516,7 @@ export class Store {
       if (name !== undefined) await tx.run('UPDATE vaults SET name = ? WHERE id = ?', name, vaultId);
       if (email !== undefined && email !== String(vault['email'] ?? '')) {
         await tx.run('UPDATE vaults SET email = ?, email_confirmed = NULL WHERE id = ?', email, vaultId);
+        await tx.run('DELETE FROM browsers WHERE vault_id = ?', vaultId);
       }
       if (note !== undefined) await tx.run('UPDATE vaults SET address = ? WHERE id = ?', note, vaultId);
       if (quota !== undefined) await this.#setQuota(tx, vaultId, quota);
@@ -496,7 +537,7 @@ export class Store {
       const folders = await tx.all(`SELECT id FROM vaults WHERE owner_id = ?${this.#forUpdate}`, vaultId);
       const ids = [...folders.map((row) => String(row['id'])), vaultId];
       for (const id of ids) {
-        for (const table of ['share_chunks', 'shares', 'version_chunks', 'versions', 'files', 'chunks', 'epochs', 'invites', 'devices', 'folder_members']) {
+        for (const table of ['browsers', 'user_passkeys', 'logins', 'share_chunks', 'shares', 'version_chunks', 'versions', 'files', 'chunks', 'epochs', 'invites', 'devices', 'folder_members']) {
           await tx.run(`DELETE FROM ${table} WHERE vault_id = ?`, id);
         }
         for (const table of ['folder_members', 'folder_invites']) await tx.run(`DELETE FROM ${table} WHERE folder_id = ?`, id);
@@ -553,24 +594,30 @@ export class Store {
     return { deviceId, vaultId: String(row['vault_id']), approved: Number(row['approved']) === 1 };
   }
 
-  async listDevices(
-    vaultId: string,
-  ): Promise<{ deviceId: string; encName: string; createdAt: number; lastSeen: number }[]> {
-    const rows = await this.#db.all(
-      'SELECT id, enc_name, created_at, last_seen FROM devices WHERE vault_id = ? ORDER BY created_at',
+  /** Browsers in which the user is signed in count as devices as well. */
+  async listDevices(vaultId: string): Promise<DeviceInfo[]> {
+    const devices = await this.#db.all('SELECT id, enc_name, created_at, last_seen FROM devices WHERE vault_id = ? ORDER BY created_at', vaultId);
+    const browsers = await this.#db.all(
+      'SELECT id, enc_name, created_at, last_seen FROM browsers WHERE vault_id = ? AND expires_at > ? ORDER BY created_at',
       vaultId,
+      Date.now(),
     );
-    return rows.map((r) => ({
-      deviceId: String(r['id']),
-      encName: String(r['enc_name']),
-      createdAt: Number(r['created_at']),
-      lastSeen: Number(r['last_seen']),
-    }));
+    const convert = (rows: Row[], browser: boolean): DeviceInfo[] =>
+      rows.map((r) => ({
+        deviceId: String(r['id']),
+        encName: String(r['enc_name']),
+        createdAt: Number(r['created_at']),
+        lastSeen: Number(r['last_seen']),
+        browser,
+      }));
+    return [...convert(devices, false), ...convert(browsers, true)];
   }
 
   /** Also withdraws all open invites, because the device could come back with one of them. */
   removeDevice(vaultId: string, deviceId: string): Promise<boolean> {
     return this.#db.transaction(async (tx) => {
+      // A browser cannot invite.
+      if ((await tx.run('DELETE FROM browsers WHERE vault_id = ? AND id = ?', vaultId, deviceId)) > 0) return true;
       const removed = await tx.run('DELETE FROM devices WHERE vault_id = ? AND id = ?', vaultId, deviceId);
       if (removed > 0) await tx.run('DELETE FROM invites WHERE vault_id = ?', vaultId);
       return removed > 0;
@@ -662,16 +709,8 @@ export class Store {
   }
 
   async listPasskeys(): Promise<StoredPasskey[]> {
-    return (await this.#db.all('SELECT * FROM passkeys ORDER BY created_at, id')).map((row) => ({
-      id: String(row['id']),
-      credentialId: String(row['credential_id']),
-      publicKey: Buffer.from(String(row['public_key']), 'base64url'),
-      origin: String(row['origin']),
-      mac: String(row['mac']),
-      name: String(row['name'] ?? ''),
-      createdAt: Number(row['created_at']),
-      lastUsed: row['last_used'] === null ? null : Number(row['last_used']),
-    }));
+    const rows = await this.#db.all('SELECT * FROM passkeys ORDER BY created_at, id');
+    return rows.map((row) => ({ ...readPasskey(row), mac: String(row['mac']) }));
   }
 
   /** Returns false if the passkey is there already. */
@@ -765,6 +804,116 @@ export class Store {
       if (emailConfirmed === null) await this.#db.run('UPDATE vaults SET email_confirmed = ? WHERE id = ?', now, vaultId);
     }
     return true;
+  }
+
+  // --- How users sign in ----------------------------------------------------------------------
+
+  /** Undefined if nobody has signed in to this vault yet. */
+  async findLogin(vaultId: string): Promise<Login | undefined> {
+    const [row] = await this.#db.all('SELECT * FROM logins WHERE vault_id = ?', vaultId);
+    if (!row) return undefined;
+    const passkeys = await this.#db.all('SELECT * FROM user_passkeys WHERE vault_id = ? ORDER BY created_at, id', vaultId);
+    return {
+      keyHash: String(row['key_hash']),
+      otpSecret: row['otp_secret'] === null ? undefined : String(row['otp_secret']),
+      passkeys: passkeys.map(readPasskey),
+    };
+  }
+
+  /**
+   * Called once somebody has shown both the login key and the second factor. The first time, the key is noted down, and
+   * from then on no other one is accepted. Returns false for another key.
+   */
+  startLogin(vaultId: string, keyHash: string): Promise<boolean> {
+    return this.#db.transaction(async (tx) => {
+      const [vault] = await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
+      if (!vault) return false;
+      const [known] = await tx.all('SELECT key_hash FROM logins WHERE vault_id = ?', vaultId);
+      if (known) return String(known['key_hash']) === keyHash;
+      await tx.run('INSERT INTO logins (vault_id, key_hash) VALUES (?, ?)', vaultId, keyHash);
+      return true;
+    });
+  }
+
+  /** Signs a browser in for `ttlMs`, and returns the token for its cookie. */
+  async addBrowser(vaultId: string, isRemembered: boolean, ttlMs: number): Promise<string> {
+    const token = newToken();
+    const now = Date.now();
+    await this.#db.run(
+      `INSERT INTO browsers (id, vault_id, token_hash, unlock_key, enc_name, created_at, last_seen, expires_at)
+       VALUES (?, ?, ?, ?, '', ?, ?, ?)`,
+      randomBytes(16).toString('hex'),
+      vaultId,
+      digest(token),
+      isRemembered ? newToken() : null,
+      now,
+      now,
+      now + ttlMs,
+    );
+    return token;
+  }
+
+  async findBrowser(token: string): Promise<Browser | undefined> {
+    const [row] = await this.#db.all('SELECT * FROM browsers WHERE token_hash = ? AND expires_at > ?', digest(token), Date.now());
+    return (
+      row && {
+        id: String(row['id']),
+        vaultId: String(row['vault_id']),
+        unlockKey: row['unlock_key'] === null ? null : String(row['unlock_key']),
+        encName: String(row['enc_name']),
+      }
+    );
+  }
+
+  /** Notes down that the browser was here. One that is remembered then stays signed in for another `ttlMs`. */
+  async touchBrowser(id: string, ttlMs: number): Promise<void> {
+    const now = Date.now();
+    await this.#db.run('UPDATE browsers SET last_seen = ? WHERE id = ?', now, id);
+    await this.#db.run('UPDATE browsers SET expires_at = ? WHERE id = ? AND unlock_key IS NOT NULL', now + ttlMs, id);
+  }
+
+  async nameBrowser(id: string, encName: string): Promise<void> {
+    await this.#db.run('UPDATE browsers SET enc_name = ? WHERE id = ?', encName, id);
+  }
+
+  /** `step` is the time step of the code that was used for the setup. */
+  async setOtp(vaultId: string, secret: string | null, step = 0): Promise<void> {
+    await this.#db.run('UPDATE logins SET otp_secret = ?, otp_used = ? WHERE vault_id = ?', secret, step, vaultId);
+  }
+
+  /** False if a code of this time step, or of a later one, was used before. */
+  async useOtp(vaultId: string, secret: string, step: number): Promise<boolean> {
+    const sql = 'UPDATE logins SET otp_used = ? WHERE vault_id = ? AND otp_secret = ? AND otp_used < ?';
+    return (await this.#db.run(sql, step, vaultId, secret, step)) > 0;
+  }
+
+  /** Returns false if the passkey is there already. */
+  addUserPasskey(vaultId: string, { credentialId, publicKey, origin }: Passkey, name: string): Promise<boolean> {
+    const id = digest(`${vaultId}\n${credentialId}`).toString('hex');
+    return this.#db.transaction(async (tx) => {
+      await tx.all(`SELECT vault_id FROM logins WHERE vault_id = ?${this.#forUpdate}`, vaultId);
+      if ((await tx.all('SELECT 1 FROM user_passkeys WHERE id = ?', id)).length > 0) return false;
+      await tx.run(
+        'INSERT INTO user_passkeys (id, vault_id, credential_id, public_key, origin, name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        id,
+        vaultId,
+        credentialId,
+        publicKey.toString('base64url'),
+        origin,
+        name,
+        Date.now(),
+      );
+      return true;
+    });
+  }
+
+  /** False if it was removed in the meantime. */
+  async markUserPasskeyUsed(vaultId: string, id: string): Promise<boolean> {
+    return (await this.#db.run('UPDATE user_passkeys SET last_used = ? WHERE vault_id = ? AND id = ?', Date.now(), vaultId, id)) > 0;
+  }
+
+  async removeUserPasskey(vaultId: string, id: string): Promise<boolean> {
+    return (await this.#db.run('DELETE FROM user_passkeys WHERE vault_id = ? AND id = ?', vaultId, id)) > 0;
   }
 
   // --- Shared folders -------------------------------------------------------------------------
@@ -1697,6 +1846,7 @@ export class Store {
     await this.#db.run('DELETE FROM invites WHERE expires_at <= ?', now);
     await this.#db.run('DELETE FROM folder_invites WHERE expires_at <= ?', now);
     await this.#db.run('DELETE FROM email_codes WHERE sent_at <= ?', now - HOUR);
+    await this.#db.run('DELETE FROM browsers WHERE expires_at <= ?', now);
     await this.#db.run('DELETE FROM invitations WHERE expires_at <= ?', now - KEEP_INVITATIONS_MS);
     await this.#db.run('DELETE FROM shares WHERE expires_at <= ?', now);
     const versions = await this.#db.run('DELETE FROM versions WHERE superseded_at <= ?', now - retentionMs);

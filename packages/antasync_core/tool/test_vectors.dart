@@ -5,11 +5,15 @@ import 'dart:typed_data';
 import 'package:antasync_core/src/crypto.dart';
 import 'package:antasync_core/src/manifest.dart';
 import 'package:antasync_core/src/pairing.dart';
+import 'package:webcrypto/webcrypto.dart';
 
 /// Writes docs/test-vectors.json. Run it only when the protocol changes: nonces are random, so the
 /// sealed values differ every time.
 Future<void> main() async {
   final keys = await VaultKeys.derive(Uint8List.fromList(List.generate(32, (i) => i)));
+  // Only the page for users needs this one.
+  final hkdf = await HkdfSecretKey.importRawKey(keys.masterKey);
+  final loginKey = await hkdf.deriveBits(256, Hash.sha256, utf8.encode('antasync/v1'), utf8.encode('login'));
   const deviceId = '000102030405060708090a0b0c0d0e0f';
   const path = 'Dokumente/Grüße.txt';
   final fileId = await keys.fileId(path);
@@ -41,6 +45,7 @@ Future<void> main() async {
   final vectors = {
     'masterKey': encodeBase64Url(keys.masterKey),
     'vaultId': keys.vaultId,
+    'loginKey': encodeBase64Url(loginKey),
     'recoveryKey': await keys.recoveryKey(),
     'path': path,
     'fileId': fileId,

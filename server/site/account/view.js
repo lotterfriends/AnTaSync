@@ -46,3 +46,12 @@ export function sortEntries(entries, order, isReversed) {
     })
     .map(({ entry }) => entry);
 }
+
+/** For example “Firefox on Linux”. */
+export function browserName(agent = navigator.userAgent) {
+  // Many also name those that they want to be taken for, so the order matters.
+  const browsers = { Edg: 'Edge', OPR: 'Opera', SamsungBrowser: 'Samsung Internet', Firefox: 'Firefox', FxiOS: 'Firefox', CriOS: 'Chrome', Chrome: 'Chrome', Safari: 'Safari' };
+  const systems = { Android: 'Android', iPhone: 'iPhone', iPad: 'iPad', Windows: 'Windows', Macintosh: 'macOS', CrOS: 'ChromeOS', Linux: 'Linux' };
+  const find = (names) => Object.entries(names).find(([key]) => agent.includes(key))?.[1];
+  return [find(browsers) ?? 'Browser', find(systems)].filter(Boolean).join(' on ');
+}

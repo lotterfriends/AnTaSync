@@ -21,6 +21,7 @@ function open(key: Buffer, sealed: Buffer, aad: Buffer | string): Buffer {
 
 test('ids', () => {
   assert.equal(derive('vault-id', 16).toString('hex'), v.vaultId);
+  assert.equal(derive('login').toString('base64url'), v.loginKey);
   assert.equal(hmac(derive('path-id'), v.path).toString('base64url'), v.fileId);
   assert.equal(hmac(derive('chunk-id'), bytes(v.chunk.plaintext)).toString('base64url'), v.chunk.id);
 });

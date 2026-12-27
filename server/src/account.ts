@@ -1,10 +1,13 @@
-import { createHmac, randomBytes, randomInt } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { EMAIL, MAX_EMAIL, normalizeEmail } from './email.ts';
 import {
   bad,
+  BASE64URL,
   checkSameOrigin,
   HttpError,
+  ID,
+  line,
   readJson,
   receiveChunk,
   receiveVersion,
@@ -12,56 +15,59 @@ import {
   sendChunk,
   sendJson,
   SessionCookie,
+  text,
   VAULT_ID,
 } from './http.ts';
 import { followers } from './folders.ts';
 import type { Mailer } from './mail.ts';
+import { checkOtpSetup, newOtpSetup, OtpChecker } from './otp.ts';
+import { PasskeyRequests } from './passkey-requests.ts';
 import { handleShares } from './shares.ts';
-import type { Store, VaultInfo } from './store.ts';
+import type { Browser, Login, Store, VaultInfo } from './store.ts';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
+/** How long a browser stays signed in: after the last visit if it is remembered, and otherwise after signing in. */
+const REMEMBERED_MS = 90 * 24 * HOUR;
 const SESSION_MS = 24 * HOUR;
+/** How long the second step may take. */
+const TICKET_MS = 15 * MINUTE;
+const KEY_HASH = /^[0-9a-f]{64}$/;
+const PASSKEY_ID = KEY_HASH;
+const MAX_PASSKEY_NAME = 200;
 const CODE = /^[0-9]{8}$/;
 const CODE_LIMITS = { maxTries: 5, validMs: 15 * MINUTE };
 const REQUEST = /^[A-Za-z0-9_-]{22}$/;
-/** Lower for one client than for one address, so that nobody alone can use up the codes of someone else. */
-const MAX_CODES_PER_CLIENT = 5;
 const MAX_CODES_PER_ADDRESS = 15;
 /** For all addresses together, so that nobody uses the server to send lots of mail. */
 const MAX_MAILS_PER_HOUR = 100;
 
-/** This computer and private networks, where a proxy may be, for example in another container. */
-const NEARBY = /^(::ffff:)?(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|^::1$|^f[cd]/i;
+/** The vault that a request is about, once it is clear who sends it. */
+interface User {
+  vault: VaultInfo;
+  /** Normalized. */
+  email: string;
+  login: Login | undefined;
+}
 
-/**
- * Tells apart who asks. Behind a proxy nearby, that is the address the proxy added last. What anyone on the internet
- * sends about themselves is not believed.
- */
-export function clientOf(req: IncomingMessage): string {
-  const direct = req.socket.remoteAddress;
-  const isProxy = direct === undefined || NEARBY.test(direct);
-  const forwarded = isProxy ? String(req.headers['x-forwarded-for'] ?? '').split(',').at(-1)!.trim() : '';
-  const address = (forwarded || (direct ?? '')).replace(/^::ffff:/, '');
-  if (!address.includes(':')) return address;
-  // With IPv6, one connection has a whole /64.
-  const [head = '', tail] = address.split('::');
-  const groups = head.split(':').filter(Boolean);
-  const rest = tail === undefined ? 0 : 8 - groups.length;
-  return [...groups, ...Array<string>(rest).fill('0')].slice(0, 4).join(':');
+/** Somebody who is signed in. */
+interface Visitor extends User {
+  browser: Browser;
 }
 
 /** Answers the requests below `/v1/account`. `parts` is the rest of the path. */
 export type Account = (req: IncomingMessage, res: ServerResponse, parts: string[], query: URLSearchParams) => Promise<void>;
 
 /**
- * Lets users see their own vault in the browser. They sign in with the email address that the operator noted down for
- * them, and a code sent to it. Files stay encrypted: only the browser of the user can open them, with the recovery key.
+ * Lets users see their own vault in the browser. They sign in with the email address that the operator noted down for them
+ * and their recovery key, and in a second step with a code sent by email, a code from an authenticator app, or a passkey.
+ * The recovery key itself stays in the browser, which sends a login key that is derived from it. So files stay encrypted.
  */
 export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: string) => void): Account {
   const cookie = new SessionCookie('antasync-account', '/v1/account');
+  const passkeys = new PasskeyRequests();
+  const codes = new OtpChecker();
   let mails: number[] = [];
-  let requests: { client: string; time: number }[] = [];
 
   let key: Promise<string> | undefined;
   async function loadKey(): Promise<string> {
@@ -78,37 +84,74 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
     return createHmac('sha256', await key).update(text).digest('base64url');
   }
 
-  async function signedIn(req: IncomingMessage): Promise<string | undefined> {
-    const [address = '', expires = '', signature = ''] = cookie.read(req).split('.');
-    if (!(Number(expires) > Date.now()) || !sameSecret(signature, await sign(`${address}.${expires}`))) return undefined;
-    return Buffer.from(address, 'base64url').toString('utf8');
+  /** Undefined if the vault is gone, or belongs to nobody that the operator knows. */
+  async function findUser(vaultId: string): Promise<User | undefined> {
+    const [vault] = await store.describeVaults([vaultId]);
+    return vault?.email ? { vault, email: normalizeEmail(vault.email), login: await store.findLogin(vaultId) } : undefined;
   }
 
-  function emailFrom(body: Record<string, unknown>): string {
-    const value = body['email'];
-    if (typeof value !== 'string') throw bad('email');
-    const email = value.trim();
-    if (email.length > MAX_EMAIL || !EMAIL.test(email)) throw bad('email');
-    return normalizeEmail(email);
+  async function signedIn(req: IncomingMessage): Promise<Visitor | undefined> {
+    const token = cookie.read(req);
+    const browser = token ? await store.findBrowser(token) : undefined;
+    const user = browser && (await findUser(browser.vaultId));
+    return user && { ...user, browser };
   }
 
-  function countRequest(client: string): void {
-    const now = Date.now();
-    requests = requests.filter(({ time }) => time > now - HOUR);
-    if (requests.filter((request) => request.client === client).length >= MAX_CODES_PER_CLIENT) {
-      throw new HttpError(429, 'too-many-requests');
+  /** What a browser needs to go on where it was. Every visit renews the time that it is remembered. */
+  async function showSession(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const visitor = await signedIn(req);
+    if (!visitor) return sendJson(res, 200, { email: null });
+    const { email, browser } = visitor;
+    await store.touchBrowser(browser.id, REMEMBERED_MS);
+    if (browser.unlockKey !== null) cookie.write(req, res, cookie.read(req), REMEMBERED_MS / 1000);
+    sendJson(res, 200, { email, browserId: browser.id, unlockKey: browser.unlockKey, isNamed: browser.encName !== '' });
+  }
+
+  // --- Signing in ---------------------------------------------------------------------------
+
+  /** The first step. The answer has a ticket for the second one, and tells which ways there are. */
+  async function checkKey(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readJson(req);
+    const email = line(body, 'email', MAX_EMAIL);
+    if (!EMAIL.test(email)) throw bad('email');
+    const user = await findUser(text(body, 'vaultId', VAULT_ID));
+    const keyHash = createHash('sha256').update(text(body, 'loginKey', ID)).digest('hex');
+    // The answer does not tell what is wrong, so nobody learns who uses this server.
+    if (!user || user.email !== normalizeEmail(email) || (user.login && !sameSecret(user.login.keyHash, keyHash))) {
+      throw new HttpError(401, 'wrong-login');
     }
-    requests.push({ client, time: now });
+    const expires = String(Date.now() + TICKET_MS);
+    const ticket = [user.vault.vaultId, keyHash, expires, await signTicket(user, keyHash, expires)].join('.');
+    const { otpSecret, passkeys: known = [] } = user.login ?? {};
+    sendJson(res, 200, {
+      ticket,
+      email: await mailer.ready(),
+      otp: otpSecret !== undefined,
+      passkeys: known.map(({ credentialId }) => credentialId),
+    });
   }
+
+  /** Whoever has a ticket has shown the login key. */
+  async function readTicket(body: Record<string, unknown>): Promise<{ user: User; keyHash: string }> {
+    const ticket = body['ticket'];
+    if (typeof ticket !== 'string') throw bad('ticket');
+    const [vaultId = '', keyHash = '', expires = '', signature = ''] = ticket.split('.');
+    const user = VAULT_ID.test(vaultId) && KEY_HASH.test(keyHash) && Number(expires) > Date.now() && (await findUser(vaultId));
+    if (!user || !sameSecret(signature, await signTicket(user, keyHash, expires))) throw new HttpError(401, 'login-expired');
+    return { user, keyHash };
+  }
+
+  const signTicket = ({ vault, email }: User, keyHash: string, expires: string): Promise<string> =>
+    sign(['ticket', vault.vaultId, email, keyHash, expires].join('\n'));
 
   async function sendCode(request: string, email: string): Promise<void> {
-    // The page does not say so. In the log, the operator finds out why nothing arrives.
-    if ((await store.vaultsOf(email)).length === 0) return console.log('A sign-in code was asked for an address that no user has.');
+    if (!(await mailer.ready())) throw new HttpError(503, 'mail-off');
     const now = Date.now();
     mails = mails.filter((time) => time > now - HOUR);
     const code = String(randomInt(1e8)).padStart(8, '0');
     if (mails.length >= MAX_MAILS_PER_HOUR || !(await store.saveEmailCode(request, email, code, MAX_CODES_PER_ADDRESS))) {
-      return console.warn('Too many sign-in codes within an hour, one was not sent.');
+      console.warn('Too many sign-in codes within an hour, one was not sent.');
+      throw new HttpError(429, 'too-many-requests');
     }
     mails.push(now);
     try {
@@ -117,24 +160,46 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
         'Your AnTaSync code',
         `Your code to sign in to AnTaSync is ${code.slice(0, 4)} ${code.slice(4)}\n\n` +
           'It is valid for 15 minutes and works once. By entering it you also confirm this email address.\n\n' +
-          'If you did not ask for it, ignore this message, and do not give the code to anyone.\n',
+          'If you did not ask for it, do not give the code to anyone. Somebody else may know your recovery key then.\n',
       );
     } catch (error) {
       await store.forgetEmailCode(request);
-      throw error;
+      console.error('Could not send a sign-in code:', (error as Error).message);
+      throw new HttpError(502, 'mail-failed');
     }
     console.log('Sent a sign-in code.');
   }
 
+  /** The second step, with one of the ways that `checkKey` told. */
+  async function checkSecondFactor(body: Record<string, unknown>, { vault: { vaultId }, email, login }: User): Promise<void> {
+    if ('otp' in body) {
+      const secret = login?.otpSecret;
+      if (secret === undefined) throw new HttpError(401, 'wrong-code');
+      return codes.check(vaultId, secret, body['otp'], (step) => store.useOtp(vaultId, secret, step));
+    }
+    if ('credentialId' in body) {
+      const passkey = passkeys.check(body, login?.passkeys ?? []);
+      if (!passkey || !(await store.markUserPasskeyUsed(vaultId, passkey.id))) throw new HttpError(401, 'wrong-passkey');
+      return;
+    }
+    const { code } = body;
+    const request = text(body, 'request', REQUEST);
+    if (typeof code !== 'string' || !CODE.test(code) || !(await store.redeemEmailCode(request, email, code, CODE_LIMITS))) {
+      throw new HttpError(401, 'wrong-code');
+    }
+  }
+
   /** Everything but the operator's own settings. */
-  const describe = async (vault: VaultInfo): Promise<object> => {
+  const describe = async ({ vault, login }: User): Promise<object> => {
     const { vaultId, approved, name, createdAt } = vault;
     const [usage, devices, shares] = await Promise.all([
       store.usage(vaultId),
       store.listDevices(vaultId),
       store.listShares(vaultId),
     ]);
-    return { vaultId, approved, name, createdAt, usage, devices, shares };
+    const known = (login?.passkeys ?? []).map(({ publicKey, ...rest }) => rest);
+    const security = { otp: login?.otpSecret !== undefined, passkeys: known };
+    return { vaultId, approved, name, createdAt, usage, devices, shares, security };
   };
 
   return async (req, res, parts, query) => {
@@ -142,48 +207,46 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
     const route = `${req.method} /${parts.join('/')}`;
     const done = (): void => void res.writeHead(204).end();
 
-    if (route === 'GET /session') return sendJson(res, 200, { email: (await signedIn(req)) ?? null });
+    if (route === 'GET /session') return showSession(req, res);
+    if (route === 'GET /challenge') return sendJson(res, 200, { challenge: passkeys.newChallenge() });
+    if (route === 'POST /login') return checkKey(req, res);
     if (route === 'POST /code') {
-      const email = emailFrom(await readJson(req));
-      // The answer is the same for every address and does not wait, so that nobody learns who uses this server.
-      if (!(await mailer.ready())) throw new HttpError(503, 'mail-off');
-      countRequest(clientOf(req));
+      const { user } = await readTicket(await readJson(req));
       const request = randomBytes(16).toString('base64url');
-      sendCode(request, email).catch((error: unknown) => console.error('Could not send a sign-in code:', (error as Error).message));
+      await sendCode(request, user.email);
       // Only the browser that asked can use the code, so nobody else can use up its tries.
       return sendJson(res, 200, { request });
     }
     if (route === 'POST /session') {
       const body = await readJson(req);
-      const email = emailFrom(body);
-      const { code, request } = body;
-      if (typeof request !== 'string' || !REQUEST.test(request)) throw bad('request');
-      if (
-        typeof code !== 'string' ||
-        !CODE.test(code) ||
-        !(await store.redeemEmailCode(request, email, code, CODE_LIMITS))
-      ) {
-        throw new HttpError(401, 'wrong-code');
-      }
-      const session = `${Buffer.from(email).toString('base64url')}.${Date.now() + SESSION_MS}`;
-      cookie.write(req, res, `${session}.${await sign(session)}`, SESSION_MS / 1000);
+      const { user, keyHash } = await readTicket(body);
+      await checkSecondFactor(body, user);
+      const { vaultId } = user.vault;
+      if (!(await store.startLogin(vaultId, keyHash))) throw new HttpError(401, 'login-expired');
+      const isRemembered = body['remember'] === true;
+      const validMs = isRemembered ? REMEMBERED_MS : SESSION_MS;
+      cookie.write(req, res, await store.addBrowser(vaultId, isRemembered, validMs), validMs / 1000);
       return done();
     }
     if (route === 'DELETE /session') {
+      const visitor = await signedIn(req);
+      if (visitor) await store.removeDevice(visitor.vault.vaultId, visitor.browser.id);
       cookie.write(req, res, '', 0);
       return done();
     }
 
-    const email = await signedIn(req);
-    if (!email) throw new HttpError(401, 'unauthorized');
-    // Looked up each time, so that another address for the vault, noted down by the operator, applies at once.
-    const vaults = await store.vaultsOf(email);
-    if (route === 'GET /vaults') return sendJson(res, 200, { vaults: await Promise.all(vaults.map(describe)) });
+    const user = await signedIn(req);
+    if (!user) throw new HttpError(401, 'unauthorized');
+    const { vault } = user;
+    if (route === 'PUT /browser') {
+      await store.nameBrowser(user.browser.id, text(await readJson(req), 'encName', BASE64URL));
+      return done();
+    }
+    if (route === 'GET /vault') return sendJson(res, 200, await describe(user));
+    if (parts[0] === 'otp' || parts[0] === 'passkeys') return handleSecurity(req, res, route, parts, user);
 
     const [collection, vaultId = '', part, id = ''] = parts;
-    if (collection !== 'vaults' || !VAULT_ID.test(vaultId)) throw new HttpError(404, 'not-found');
-    const vault = vaults.find((known) => known.vaultId === vaultId);
-    if (!vault) throw new HttpError(404, 'not-found');
+    if (collection !== 'vaults' || vaultId !== vault.vaultId) throw new HttpError(404, 'not-found');
 
     if (parts.length === 2 && req.method === 'DELETE') {
       const others = await followers(store, vaultId);
@@ -206,6 +269,41 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
     if (!(await store.folderRole(vaultId, id))) throw new HttpError(404, 'not-found');
     return handleFiles(req, res, parts.slice(4), query, id);
   };
+
+  /** The second factors of a user. */
+  async function handleSecurity(
+    req: IncomingMessage,
+    res: ServerResponse,
+    route: string,
+    parts: string[],
+    user: User,
+  ): Promise<void> {
+    const { vaultId } = user.vault;
+    if (route === 'POST /otp') return sendJson(res, 200, await newOtpSetup(user.email));
+    if (route === 'PUT /otp') {
+      const { secret, step } = checkOtpSetup(await readJson(req));
+      await store.setOtp(vaultId, secret, step);
+      return void res.writeHead(204).end();
+    }
+    if (route === 'DELETE /otp') {
+      await store.setOtp(vaultId, null);
+      return void res.writeHead(204).end();
+    }
+    if (route === 'POST /passkeys') {
+      const body = await readJson(req);
+      const name = line(body, 'name', MAX_PASSKEY_NAME);
+      const passkey = passkeys.readNew(body, req.headers.origin);
+      if (!(await store.addUserPasskey(vaultId, passkey, name))) throw new HttpError(409, 'passkey-exists');
+      return void res.writeHead(204).end();
+    }
+    const id = parts[1] ?? '';
+    if (parts.length === 2 && parts[0] === 'passkeys' && req.method === 'DELETE') {
+      if (!PASSKEY_ID.test(id)) throw bad('id');
+      if (!(await store.removeUserPasskey(vaultId, id))) throw new HttpError(404, 'not-found');
+      return void res.writeHead(204).end();
+    }
+    throw new HttpError(404, 'not-found');
+  }
 
   /** For the files of a vault and of a shared folder alike. */
   async function handleFiles(

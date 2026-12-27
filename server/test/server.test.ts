@@ -614,6 +614,55 @@ test('settings and passkeys of the operator', async () => {
   assert.equal(await store.removePasskey(added.id), false);
 });
 
+test('how a user signs in', async () => {
+  const vaultId = vault();
+  assert.equal(await store.startLogin(vaultId, 'a'.repeat(64)), false, 'no such vault');
+  await store.createVault(vaultId, vault(), 'eA');
+  assert.equal(await store.findLogin(vaultId), undefined);
+  const started = await Promise.all(['a', 'b', 'c'].map((key) => store.startLogin(vaultId, key.repeat(64))));
+  assert.equal(started.filter(Boolean).length, 1, 'the first key stays');
+  const login = (await store.findLogin(vaultId))!;
+  assert.deepEqual([login.otpSecret, login.passkeys], [undefined, []]);
+
+  const secret = 'A'.repeat(32);
+  await store.setOtp(vaultId, secret, 10);
+  assert.equal(await store.useOtp(vaultId, secret, 10), false);
+  assert.equal(await store.useOtp(vaultId, 'B'.repeat(32), 11), false);
+  assert.equal(await store.useOtp(vaultId, secret, 11), true);
+  assert.equal((await store.findLogin(vaultId))!.otpSecret, secret);
+  await store.setOtp(vaultId, null);
+  assert.equal(await store.useOtp(vaultId, secret, 12), false);
+
+  const passkey = { credentialId: randomBytes(1000).toString('base64url'), publicKey: randomBytes(91), origin: 'https://example.org' };
+  assert.equal(await store.addUserPasskey(vaultId, passkey, 'Zoë 🔑'), true);
+  assert.equal(await store.addUserPasskey(vaultId, passkey, 'again'), false);
+  const [added] = (await store.findLogin(vaultId))!.passkeys;
+  assert.deepEqual([added!.name, added!.publicKey, added!.lastUsed], ['Zoë 🔑', passkey.publicKey, null]);
+  assert.equal(await store.markUserPasskeyUsed(vault(), added!.id), false);
+  assert.equal(await store.markUserPasskeyUsed(vaultId, added!.id), true);
+  assert.equal(await store.removeUserPasskey(vault(), added!.id), false);
+
+  const [kept, short, expired] = [
+    await store.addBrowser(vaultId, true, 60_000),
+    await store.addBrowser(vaultId, false, 60_000),
+    await store.addBrowser(vaultId, true, -1),
+  ];
+  assert.equal(await store.findBrowser(expired), undefined);
+  assert.equal((await store.findBrowser(short))!.unlockKey, null);
+  const { id: browserId, unlockKey } = (await store.findBrowser(kept))!;
+  assert.match(unlockKey!, /^[A-Za-z0-9_-]{43}$/);
+  await store.nameBrowser(browserId, 'eQ');
+  const devices = await store.listDevices(vaultId);
+  assert.deepEqual(devices.map(({ encName, browser }) => [encName, browser]).sort(), [['', true], ['eA', false], ['eQ', true]]);
+  // Only one that is remembered stays signed in for longer.
+  for (const token of [kept, short]) await store.touchBrowser((await store.findBrowser(token))!.id, -1);
+  assert.deepEqual([await store.findBrowser(kept), Boolean(await store.findBrowser(short))], [undefined, true]);
+  await store.cleanup(1e12, 1e12);
+  assert.equal((await store.listDevices(vaultId)).length, 2);
+  assert.equal(await store.deleteVault(vaultId), true);
+  assert.equal(await store.findLogin(vaultId), undefined);
+});
+
 test('an invitation is good for one vault, until it expires', async () => {
   const code = 'ABCDEFGHIJKLMNOPQRST';
   const now = Date.now();
