@@ -228,6 +228,11 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
   set themeMode(ThemeMode value) => _set('theme', value.name);
 
+  /// On a PC only.
+  TrayIconStyle get trayIconStyle => TrayIconStyle.values.asNameMap()[_settings['trayIcon']] ?? TrayIconStyle.color;
+
+  set trayIconStyle(TrayIconStyle value) => _set('trayIcon', value.name);
+
   FileOrder get fileOrder => FileOrder.values.asNameMap()[_settings['fileOrder']] ?? FileOrder.name;
 
   bool get fileOrderReversed => _settings['fileOrderReversed'] == true;

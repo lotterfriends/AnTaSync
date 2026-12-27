@@ -395,6 +395,27 @@ class StatusView extends StatelessWidget {
               ],
             ),
           ),
+          if (isDesktop)
+            ListTile(
+              leading: const Icon(Icons.palette_outlined),
+              title: Text(Platform.isMacOS ? 'Icon in the menu bar' : 'Icon in the tray'),
+              subtitle: const Text('White suits dark bars, black suits light ones'),
+              trailing: DropdownButton<TrayIconStyle>(
+                value: controller.trayIconStyle,
+                onChanged: (style) => controller.trayIconStyle = style!,
+                items: [
+                  for (final style in TrayIconStyle.values)
+                    DropdownMenuItem(
+                      value: style,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 12,
+                        children: [_TrayIconPreview(style), Text(style.label)],
+                      ),
+                    ),
+                ],
+              ),
+            ),
           UpdateTiles(updates: controller.updates),
           ListTile(
             leading: const Icon(Icons.key),
@@ -423,6 +444,35 @@ class StatusView extends StatelessWidget {
               onTap: controller.quit,
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// The tray icon on a bar that it suits.
+class _TrayIconPreview extends StatelessWidget {
+  const _TrayIconPreview(this.style);
+
+  final TrayIconStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: switch (style) {
+          TrayIconStyle.color => null,
+          TrayIconStyle.white => const Color(0xFF2B2B2B),
+          TrayIconStyle.black => const Color(0xFFE8E8E8),
+        },
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Image.asset(
+        'assets/tray/${style.image('ok')}.png',
+        width: 20,
+        height: 20,
+        filterQuality: FilterQuality.medium,
+        excludeFromSemantics: true,
       ),
     );
   }
