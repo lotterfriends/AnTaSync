@@ -576,7 +576,7 @@ class _Header extends StatelessWidget {
           child: Text(
             title,
             overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleLarge!.copyWith(fontWeight: FontWeight.w700),
+            style: Theme.of(context).textTheme.headlineSmall!.copyWith(fontWeight: FontWeight.w700),
           ),
         ),
         ...actions,
@@ -691,7 +691,13 @@ class _EntryTile extends StatelessWidget {
         for (final (action, icon, label) in _actions)
           PopupMenuItem(
             value: action,
-            child: Row(spacing: 12, children: [Icon(icon, size: 20), Text(label)]),
+            child: Row(
+              spacing: 12,
+              children: [
+                Icon(icon, size: 20),
+                Flexible(child: Text(label)),
+              ],
+            ),
           ),
       ],
     );
