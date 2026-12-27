@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:antasync_core/antasync_core.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'desktop.dart';
@@ -29,6 +30,7 @@ String describeError(Object error) => switch (error) {
     FileOperationError.containsSettings =>
       'This folder contains the settings of AnTaSync with the key, or lies in them. Please choose another one.',
   },
+  PlatformException(code: 'unreadable') => 'A file could not be read.',
   NoAppException() => 'No app on this phone can open this file.',
   FolderMissingException() => 'The folder is not there.',
   FileSystemException(:final path) => 'No access to ${path ?? 'the file'}.',
@@ -78,6 +80,19 @@ String formatTime(DateTime time) {
   final now = DateTime.now();
   final today = local.year == now.year && local.month == now.month && local.day == now.day;
   return today ? 'today, $clock' : '${local.year}-${two(local.month)}-${two(local.day)}, $clock';
+}
+
+/// How long ago something was, as roughly as people say it.
+String formatAge(DateTime time) {
+  final age = DateTime.now().difference(time);
+  for (final (days, unit) in [(365, 'year'), (30, 'month'), (7, 'week'), (1, 'day')]) {
+    final count = age.inDays ~/ days;
+    if (count > 0) return '$count $unit${count == 1 ? '' : 's'} ago';
+  }
+  for (final (count, unit) in [(age.inHours, 'hour'), (age.inMinutes, 'minute')]) {
+    if (count > 0) return '$count $unit${count == 1 ? '' : 's'} ago';
+  }
+  return 'just now';
 }
 
 String formatSize(int bytes) {

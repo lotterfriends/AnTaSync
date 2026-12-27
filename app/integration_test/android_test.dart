@@ -103,7 +103,7 @@ void main() {
     await tester.pumpWidget(AnTaSyncApp(controller: controller, links: links));
     await tester.runAsync(() => _eventually('sync in the app', () async => controller.status.phase == SyncPhase.idle));
     await tester.pump();
-    expect(find.text('Everything is up to date'), findsOneWidget);
+    expect(find.byTooltip('Everything is up to date'), findsOneWidget);
     await tester.runAsync(() => controller.leave());
     await tester.pump();
     expect(find.text('Set up AnTaSync'), findsOneWidget);
