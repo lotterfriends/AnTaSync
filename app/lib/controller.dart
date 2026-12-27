@@ -16,6 +16,15 @@ Future<ConfigStore> openConfigStore() async => Platform.isAndroid
     ? ConfigStore(p.join((await getApplicationSupportDirectory()).path, 'antasync'))
     : ConfigStore.forDesktop();
 
+enum FileOrder {
+  name('Name'),
+  changed('Last change'),
+  size('Size');
+
+  const FileOrder(this.label);
+  final String label;
+}
+
 /// Holds the vault and the running sync for the user interface.
 class AppController extends ChangeNotifier with WidgetsBindingObserver {
   AppController(this.store);
@@ -178,6 +187,20 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   ThemeMode get themeMode => ThemeMode.values.asNameMap()[_settings['theme']] ?? ThemeMode.system;
 
   set themeMode(ThemeMode value) => _set('theme', value.name);
+
+  FileOrder get fileOrder => FileOrder.values.asNameMap()[_settings['fileOrder']] ?? FileOrder.name;
+
+  bool get fileOrderReversed => _settings['fileOrderReversed'] == true;
+
+  void setFileOrder(FileOrder order, {required bool reversed}) {
+    _settings['fileOrder'] = order.name;
+    _set('fileOrderReversed', reversed);
+  }
+
+  /// Whether the files are shown as a grid instead of a list.
+  bool get showsGrid => _settings['grid'] == true;
+
+  set showsGrid(bool value) => _set('grid', value);
 
   /// Whether AnTaSync starts with the desktop session, without a window. On a PC only.
   bool get autostart => autostartEnabled;
