@@ -13,7 +13,22 @@ import 'manifest.dart';
 import 'state.dart';
 
 /// Why a file, or the whole sync, needs attention.
-enum IssueKind { unreadable, badName, caseCollision, link, fileError, damaged, quota, changing }
+enum IssueKind {
+  unreadable,
+  badName,
+  caseCollision,
+  link,
+  fileError,
+  damaged,
+  quota,
+  changing,
+
+  /// A shared folder was deleted here. Its files are still there for the others.
+  sharedFolderGone,
+
+  /// The server refuses a shared folder, for example because its owner is locked.
+  sharedFolderRefused,
+}
 
 typedef SyncIssue = ({IssueKind kind, String path, String detail});
 
@@ -28,6 +43,9 @@ class SyncReport {
   /// Names of the copies made for files that were changed on two devices.
   final conflicts = <String>[];
   final issues = <SyncIssue>[];
+
+  /// Shared folders of this vault that others want to get into.
+  final requests = <String>[];
 }
 
 /// Someone else (another window, the command line) is syncing this folder right now.
@@ -56,13 +74,20 @@ class MassDeletionException implements Exception {
 /// The server offers an older state than it did before, for example after a restored backup.
 class ServerRollbackException implements Exception {}
 
-/// Brings a folder and its vault to the same state.
+/// Brings a folder and its vault to the same state, or a shared folder and what the server has of it.
 class SyncEngine {
-  SyncEngine({required DeviceConfig config, required this.keys, required String statePath, this.onProgress})
-    : _device = config.deviceName,
-      _folder = LocalFolder(config.folder),
-      _api = Api(config.server, config.token),
-      _state = SyncState(statePath);
+  /// With [folderId], for the shared folder at [root].
+  SyncEngine({
+    required DeviceConfig config,
+    required this.keys,
+    required String statePath,
+    String? folderId,
+    String? root,
+    this.onProgress,
+  }) : _device = config.deviceName,
+       _folder = LocalFolder(root ?? config.folder),
+       _api = Api(config.server, config.token, folderId),
+       _state = SyncState(statePath);
 
   static const _parallelFiles = 4;
   static const _maxPasses = 5;
@@ -82,10 +107,21 @@ class SyncEngine {
 
   DateTime? get lastSync => _state.lastSync;
 
-  /// Waits up to [waitSeconds] for changes from other devices. True if there are any.
-  Future<bool> waitForRemoteChange(int waitSeconds) async {
-    final page = await _api.changes(_state.cursor, epoch: _state.epoch, waitSeconds: waitSeconds);
-    return page.changes.isNotEmpty || page.head < _state.cursor;
+  /// The folders in this one that are shared, and have an engine of their own. This one does not touch them.
+  Set<String> _shared = const {};
+
+  /// The same as they are really spelled.
+  Set<String> _sharedPaths = const {};
+
+  bool _isShared(String path) =>
+      _shared.isNotEmpty &&
+      withParents(path).any((part) => _shared.contains(_caseInsensitive ? part.toLowerCase() : part));
+
+  /// Waits up to [waitSeconds] for changes from other devices, or of the shared folders. True if there are any. Ends early
+  /// if [api] is closed, which has to be for the same files.
+  Future<bool> waitForRemoteChange(int waitSeconds, Api api, {String? folders}) async {
+    final page = await api.changes(_state.cursor, epoch: _state.epoch, waitSeconds: waitSeconds, folders: folders);
+    return page.changes.isNotEmpty || page.head < _state.cursor || (folders != null && page.folders != folders);
   }
 
   /// Makes a running sync stop at the next chunk. The engine cannot be used afterwards.
@@ -103,8 +139,12 @@ class SyncEngine {
     if (_cancelled) throw SyncCancelledException();
   }
 
-  /// One full sync. Errors of single files end up in the report; anything that stops the sync is thrown.
-  Future<SyncReport> sync({bool allowMassDeletion = false}) async {
+  /// One full sync. Errors of single files end up in the report; anything that stops the sync is thrown. [findShared] looks
+  /// for the shared folders in this one before anything is changed.
+  Future<SyncReport> sync({
+    bool allowMassDeletion = false,
+    Future<Iterable<String>> Function(SyncState)? findShared,
+  }) async {
     if (!_folder.exists) throw FolderMissingException();
     final lease = _state.acquireLease();
     if (lease == null) throw SyncBusyException();
@@ -113,6 +153,10 @@ class SyncEngine {
       for (var pass = 1; ; pass++) {
         _lastPass = pass == _maxPasses;
         await _pull();
+        if (pass == 1 && findShared != null) {
+          _sharedPaths = {...await findShared(_state)};
+          _shared = {for (final path in _sharedPaths) _caseInsensitive ? path.toLowerCase() : path};
+        }
         if (pass == 1) await _retryUnreadable();
         final settled = await _pass(report, allowMassDeletion);
         // What this pass sent comes back as a change; anything beyond that needs another pass.
@@ -230,10 +274,25 @@ class SyncEngine {
   /// Compares folder, last common state and server, and acts on every difference.
   /// False if something changed underneath and another pass is needed.
   Future<bool> _pass(SyncReport report, bool allowMassDeletion) async {
-    final scan = await _folder.scan(ignoreCase: _caseInsensitive);
+    final scan = await _folder.scan(ignoreCase: _caseInsensitive, except: _shared);
     if (!_folder.exists) throw FolderMissingException();
     final bases = _state.bases();
     final remotes = _state.remotes();
+    if (_shared.isNotEmpty) {
+      for (final path in bases.keys.where(_isShared).toList()) {
+        bases.remove(path);
+        // Should the folder be a normal one again some day, its files must not look as if they were deleted elsewhere.
+        if (remotes[path]?.manifest.deleted ?? true) _state.removeBase(path);
+      }
+      remotes.removeWhere((path, remote) {
+        if (!_isShared(path)) return false;
+        // Another folder, where the case makes a difference.
+        if (!remote.manifest.deleted && !withParents(path).any(_sharedPaths.contains)) {
+          report.issues.add((kind: IssueKind.caseCollision, path: path, detail: ''));
+        }
+        return true;
+      });
+    }
     for (final dir in scan.unreadable) {
       report.issues.add((kind: IssueKind.unreadable, path: dir, detail: ''));
     }
@@ -569,6 +628,74 @@ class SyncEngine {
     } on Exception {
       return true;
     }
+  }
+
+  // --- Files that move to a shared folder -----------------------------------------------------
+
+  Set<String> get livePaths => _state.livePathsBelow('').toSet();
+
+  /// The folder at [folder] is shared now. Takes its files out of the vault, as far as they are in [arrived], which has
+  /// their paths in the shared folder. What this device never had is put into the folder first, to be synced from there.
+  /// Says in [report] what cannot be taken over.
+  Future<({int added, int removed})> handOver(String folder, Set<String> arrived, SyncReport report) async {
+    final live = _state.livePathsBelow('$folder/');
+    var added = 0, removed = 0;
+    if (live.isEmpty) return (added: 0, removed: 0);
+    final lease = _state.acquireLease();
+    if (lease == null) throw SyncBusyException();
+    try {
+      final bases = _state.basesBelow('$folder/');
+      for (final path in live) {
+        _checkCancelled();
+        final remote = _state.remote(path)!;
+        // The vault has the only copy: a link in its place does not mean that the file was deleted.
+        if (withParents(path).any(_folder.isLink)) {
+          report.issues.add((kind: IssueKind.link, path: path, detail: ''));
+          continue;
+        }
+        try {
+          if ((bases[path]?.rev ?? 0) < remote.rev) {
+            await _addToShared(remote);
+            added++;
+          } else if (arrived.contains(path.substring(folder.length + 1)) ||
+              (_folder.stat(path) == null && !_folder.isInaccessible(path))) {
+            await _commit(
+              Manifest.deletion(path: path, modifiedMs: DateTime.now().millisecondsSinceEpoch, device: _device),
+              remote.rev,
+              () => _state.removeBase(path),
+            );
+            // The content would count twice until the retention time is over.
+            await _api.forgetHistory(remote.fileId);
+            removed++;
+          }
+        } on ApiException catch (e) {
+          // Another device was faster. The next sync looks again.
+          if (e.status != 409 && e.status != 404) rethrow;
+        } on FileSystemException {
+          continue;
+        } on FileChangedException {
+          continue;
+        } on DecryptionException {
+          continue;
+        }
+      }
+    } finally {
+      lease.release();
+    }
+    return (added: added, removed: removed);
+  }
+
+  Future<void> _addToShared(Remote remote) async {
+    final manifest = remote.manifest;
+    final path = manifest.path;
+    if (path.split('/').any(isIgnoredName)) throw FileSystemException('Unsafe path', path);
+    final local = _folder.stat(path);
+    if (local == null || (await _hash(path, local)).join('.') != manifest.content) {
+      final tmp = _folder.tempFile('${remote.fileId}-${remote.rev}');
+      await fetchTo(tmp, manifest, _api, keys, onChunk: _checkCancelled);
+      _folder.replace(local == null ? path : _folder.conflictPath(path, _device), tmp, null);
+    }
+    _state.setBase(path, (rev: remote.rev, size: 0, modifiedUs: 0, changedUs: 0, content: manifest.content));
   }
 
   // --- Actions ------------------------------------------------------------------------------

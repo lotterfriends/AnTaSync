@@ -120,6 +120,24 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   });
 
+  /// Leaves a shared folder, or ends the sharing. See [Vault.leaveFolder].
+  Future<void> leaveFolder(String id, {bool force = false}) async {
+    if (!leaving.add(id)) return;
+    notifyListeners();
+    try {
+      await _paused(() => vault!.leaveFolder(id, force: force));
+    } finally {
+      leaving.remove(id);
+      notifyListeners();
+    }
+  }
+
+  /// The shared folders that are synced a last time before they are left.
+  final leaving = <String>{};
+
+  /// Downloads a shared folder again that was deleted on this device.
+  Future<void> restoreFolder(String id) => _paused(() => vault!.sharing.restoreHere(id));
+
   /// Signs this device off. With [force], also if the server cannot be told.
   Future<void> leave({bool force = false}) => _end((vault) async => force ? vault.forget() : await vault.leave());
 
@@ -173,6 +191,11 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     _set('wifiOnly', value);
     unawaited(scheduleBackgroundSync(value));
   }
+
+  /// How others see this user in shared folders.
+  String get myName => _settings['myName'] as String? ?? '';
+
+  set myName(String value) => _set('myName', value);
 
   /// Light, dark, or whatever the system uses.
   ThemeMode get themeMode => ThemeMode.values.asNameMap()[_settings['theme']] ?? ThemeMode.system;

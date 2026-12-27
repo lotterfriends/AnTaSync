@@ -21,6 +21,16 @@ AnTaSync: end-to-end encrypted file sync
   antasync history PATH                          Show the versions of a file
   antasync restore PATH REVISION                 Bring back an old version
   antasync versioning PATH on|off                Keep older versions of a file or not, for all devices
+  antasync share PATH --as NAME                  Let others edit a folder (NAME is how they see you)
+  antasync shared                                List the shared folders
+  antasync members PATH                          Show who is in a shared folder, and who wants to get in
+  antasync invite PATH [EMAIL] [--days N]        Make a link to a shared folder, or invite someone by email
+  antasync uninvite PATH INVITATION-ID           Withdraw a link or an invitation
+  antasync accept --as NAME                      Accept an invitation to a shared folder (asks for the link)
+  antasync admit PATH MEMBER-ID                  Let someone in who accepted an invitation by email
+  antasync expel PATH MEMBER-ID                  Take someone out of a shared folder
+  antasync unshare PATH                          Leave a shared folder, or end the sharing if it is yours
+  antasync restore-shared PATH                   Download a shared folder again that was deleted here
   antasync folder FOLDER [--move]                Sync another folder (and move the files there)
   antasync storage                               Show how much room is taken up on the server
   antasync delete-old-versions                   Make room: delete all older versions and deleted files
@@ -42,6 +52,9 @@ Future<void> main(List<String> arguments) async {
     ..addOption('server', help: 'Address of the server, for example https://sync.example.org')
     ..addOption('folder', help: 'Folder to sync')
     ..addOption('name', help: 'Name of this device', defaultsTo: Platform.localHostname)
+    ..addOption('as', help: 'Your name, for the others in a shared folder')
+    ..addOption('days', help: 'How long a link to a shared folder is valid', defaultsTo: '7')
+    ..addFlag('force', negatable: false, help: 'Leave a shared folder even if files are missing here')
     ..addFlag('allow-http', negatable: false, help: 'Allow a connection without TLS')
     ..addFlag('allow-mass-deletion', negatable: false, help: 'Delete even if very many files are missing')
     ..addFlag('move', negatable: false, help: 'Move the files along when changing the folder')
@@ -69,6 +82,17 @@ Future<void> main(List<String> arguments) async {
       FileOperationError.exists => 'The new folder is not empty.',
       FileOperationError.intoItself => 'One of these folders is inside the other.',
       FileOperationError.invalidName => 'This name cannot be used.',
+      FileOperationError.shared => 'It is a shared folder, or contains one.',
+      FileOperationError.intoShared => 'A shared folder cannot be in another one.',
+    });
+  } on SharingException catch (e) {
+    _fail(switch (e.problem) {
+      SharingProblem.nested => 'A shared folder cannot be in another one.',
+      SharingProblem.noFolder => 'There is no such folder in the synced folder.',
+      SharingProblem.otherServer => 'This invitation is for another server than yours.',
+      SharingProblem.incomplete =>
+        'Not all files of the folder are on this device, see "antasync sync". To leave anyway, add --force.',
+      SharingProblem.unsupported => 'The server does not support shared folders yet. Please update it.',
     });
   } on Exception catch (e) {
     final status = statusForError(e, null);
@@ -147,6 +171,87 @@ Future<void> _run(ArgResults args) async {
       stdout.writeln(
         versioned ? 'Older versions are kept from now on.' : 'Only the current version is kept from now on.',
       );
+    case 'share':
+      final path = _path(rest);
+      final files = vault.knownFiles().where((file) => file.path.startsWith('$path/')).length;
+      stdout.writeln(
+        'Everyone you invite can change $path. The older versions of what is in it now are deleted (files: $files).',
+      );
+      await vault.sharing.share(path, me: _me(args));
+      stdout.writeln('Shared with the next sync. Continue with "antasync invite".');
+    case 'shared':
+      for (final folder in await vault.sharing.list()) {
+        final what = switch (folder) {
+          (code: final code?, path: _, id: _, owner: _, waiting: _) => 'waiting to be let in, your number is $code',
+          (owner: true, :final waiting, path: _, id: _, code: _) =>
+            waiting == 0 ? 'yours' : 'yours, $waiting waiting to be let in',
+          _ => 'shared with you',
+        };
+        stdout.writeln('${folder.path ?? 'Invitation'}: $what');
+      }
+    case 'members':
+      final found = await vault.sharing.members(await _shared(vault, rest));
+      for (final m in found.members) {
+        final notes = [
+          if (m.isThis) 'you',
+          if (m.owner) 'owner',
+          if (m.email.isNotEmpty) m.email,
+          if (!m.active) 'waiting to be let in, ${m.code == null ? 'but the number is missing' : 'number ${m.code}'}',
+        ];
+        stdout.writeln('${m.id}  ${m.name}${notes.isEmpty ? '' : ' (${notes.join(', ')})'}');
+      }
+      for (final invite in found.invites) {
+        final what = invite.email.isEmpty ? 'Link' : 'Invitation of ${invite.email}';
+        stdout.writeln('${invite.id}  $what, valid until ${_time(invite.expiresAt)}');
+      }
+    case 'invite':
+      final id = await _shared(vault, rest);
+      if (rest.length > 1) {
+        await vault.sharing.inviteByEmail(id, rest[1]);
+        stdout.writeln('Sent. Once it is accepted, "antasync members" shows who wants to get in.');
+      } else {
+        final days = int.tryParse(args.option('days')!);
+        if (days == null || days < 1 || days > 365) throw _UserError('--days must be between 1 and 365.');
+        stdout.writeln('${await vault.sharing.createLink(id, days: days)}\n');
+        stdout.writeln('Everyone who has this link can read and change the folder. Valid for $days days.');
+      }
+    case 'uninvite':
+      await vault.sharing.removeInvite(await _shared(vault, rest), _argument(rest, 1, 'invitation ID'));
+      stdout.writeln('The invitation is no longer valid.');
+    case 'accept':
+      final me = _me(args);
+      final link = FolderLink.tryParse(_ask('Link')) ?? (throw _UserError('This is not a link to a shared folder.'));
+      final offer = await vault.sharing.open(link);
+      final code = await vault.sharing.accept(offer, me: me);
+      stdout.writeln(
+        code == null
+            ? 'You are in. The next sync downloads "${offer.name}".'
+            : 'The owner of the folder has to let you in now. Tell them this number, for example on the phone:\n\n  $code',
+      );
+    case 'admit':
+      final id = await _shared(vault, rest);
+      final member = _argument(rest, 1, 'member ID');
+      final found = (await vault.sharing.members(id)).members
+          .where((m) => m.id == member && m.code != null)
+          .firstOrNull;
+      if (found == null) throw _UserError('Nobody with this ID is waiting.');
+      stdout.write(
+        'The number of ${found.email} has to be ${found.code}. Ask them, not by email. If it is different, someone '
+        'else is trying to get in.\nType SAME to go on: ',
+      );
+      if (stdin.readLineSync(encoding: utf8)?.trim() != 'SAME') throw _UserError('Nobody was let in.');
+      await vault.sharing.admit(id, found);
+      stdout.writeln('Done.');
+    case 'expel':
+      await vault.sharing.removeMember(await _shared(vault, rest), _argument(rest, 1, 'member ID'));
+      stdout.writeln('They keep the files they already have. All links to this folder are no longer valid.');
+    case 'unshare':
+      final id = await _shared(vault, rest);
+      await vault.leaveFolder(id, force: args.flag('force'));
+      stdout.writeln('The files stay here, as normal files of your vault.');
+    case 'restore-shared':
+      vault.sharing.restoreHere(await _shared(vault, rest));
+      stdout.writeln('The next sync downloads it again.');
     case 'folder':
       final changed = vault.changeFolder(_argument(rest, 0, 'folder'), move: args.flag('move'));
       stdout.writeln('Now syncing ${changed.config.folder}. Restart AnTaSync if it is running.');
@@ -179,6 +284,22 @@ Future<void> _run(ArgResults args) async {
     default:
       throw _UserError('Unknown command: $command. See "antasync --help".');
   }
+}
+
+String _path(List<String> rest) => p.split(p.normalize(_argument(rest, 0, 'path'))).join('/');
+
+String _me(ArgResults args) => switch (args.option('as')?.trim()) {
+  final name? when name.isNotEmpty => name,
+  _ => throw _UserError('Missing: --as, your name for the others'),
+};
+
+/// The id of the shared folder that is named by its path.
+Future<String> _shared(Vault vault, List<String> rest) async {
+  final path = _path(rest);
+  for (final folder in await vault.sharing.list()) {
+    if (folder.path == path) return folder.id;
+  }
+  throw _UserError('$path is not a shared folder. See "antasync shared".');
 }
 
 void _printUsage(StorageUsage usage) {
@@ -267,6 +388,7 @@ Future<void> _syncOnce(Vault vault, bool allowMassDeletion) async {
     for (final path in r.conflicts) {
       stdout.writeln('Conflict, kept both versions: $path');
     }
+    r.requests.forEach(_printRequest);
     r.issues.forEach(_printIssue);
     if (r.issues.isNotEmpty) exitCode = 2;
   } finally {
@@ -278,11 +400,14 @@ Future<void> _loop(Vault vault, ConfigStore store) async {
   stdout.writeln('Syncing ${vault.config.folder}. Stop with Ctrl+C.');
   final worker = await SyncWorker.start(store);
   String? last;
+  var requests = <String>[];
   worker.status.listen((status) {
     if (status.phase == SyncPhase.syncing || status.phase == SyncPhase.starting) return;
     final text = _describe(status);
     if (text != last) stdout.writeln('${_time(DateTime.now())}  $text');
     if (text != last) status.issues.forEach(_printIssue);
+    status.requests.where((path) => !requests.contains(path)).forEach(_printRequest);
+    requests = status.requests;
     last = text;
   });
   final stop = Completer<void>();
@@ -292,6 +417,9 @@ Future<void> _loop(Vault vault, ConfigStore store) async {
   await stop.future;
   await worker.stop();
 }
+
+void _printRequest(String path) =>
+    stdout.writeln('Someone wants to get into the shared folder $path. See "antasync members".');
 
 void _printIssue(SyncIssue issue) {
   final what = switch (issue.kind) {
@@ -303,6 +431,10 @@ void _printIssue(SyncIssue issue) {
     IssueKind.damaged => 'Damaged or altered on the server, or from a newer version of AnTaSync',
     IssueKind.changing => 'Changes faster than it can be downloaded',
     IssueKind.quota => 'No room left on the server, see "antasync storage"',
+    IssueKind.sharedFolderGone =>
+      'The shared folder is not here any more. The others still have it. "antasync restore-shared" brings it back, '
+          '"antasync unshare" leaves it',
+    IssueKind.sharedFolderRefused => 'The server refuses the shared folder (${issue.detail})',
   };
   stderr.writeln('$what: ${issue.path.isEmpty ? p.current : issue.path}');
 }
@@ -327,6 +459,15 @@ String _describe(SyncStatus status) => switch (status.problem) {
   SyncProblem.serverError => switch (status.detail) {
     '507 user-limit' => 'The server takes no more users. Please ask its operator.',
     '403 invalid-invite' => 'The invite has expired, was already used or belongs to another vault.',
+    '404 invalid-invite' => 'The invitation has expired, was withdrawn or already used.',
+    '409 already-member' => 'You are already in this folder.',
+    '403 no-access' => 'You have no access to this folder (any more).',
+    '403 not-owner' => 'Only the owner of the folder can do that.',
+    '503 mail-off' => 'This server does not send emails. Make a link instead.',
+    '503 unknown-address' =>
+      'The server does not know its own address, so it sends no invitations. Make a link, or set ANTASYNC_URL there.',
+    '502 mail-failed' => 'The server could not send the email.',
+    '429 too-many-requests' => 'Too many invitations in a short time. Try again later.',
     '200 protocol-mismatch' => 'AnTaSync and the server do not match. Please update both.',
     '200 not-antasync' => 'There is no AnTaSync server at this address.',
     '507 storage-full' => 'The server is out of storage.',

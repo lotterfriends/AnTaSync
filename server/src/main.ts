@@ -105,6 +105,17 @@ function mailServerFromEnv(): MailServer | undefined {
   }
 }
 
+/** Without a slash at the end. */
+function publicUrlFromEnv(): string | undefined {
+  const text = env['ANTASYNC_URL'];
+  if (!text) return undefined;
+  const url = URL.parse(text);
+  if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash) {
+    fail('ANTASYNC_URL must be the address of this server, such as https://sync.example.org.');
+  }
+  return url.href.replace(/\/+$/, '');
+}
+
 async function serve(store: Store): Promise<void> {
   const port = numberFromEnv('ANTASYNC_PORT', 8484);
   const host = env['ANTASYNC_HOST'] ?? '127.0.0.1';
@@ -129,7 +140,7 @@ async function serve(store: Store): Promise<void> {
 
   const show = { homepage: homepage === 'on', admin: adminPassword !== undefined, account: mail !== undefined };
   const site = loadSite(join(dataDir, 'legal'), show);
-  const app = createApp(store, loadSetupToken(), { site, adminPassword, mail });
+  const app = createApp(store, loadSetupToken(), { site, adminPassword, mail, publicUrl: publicUrlFromEnv() });
   const server =
     cert && key
       ? createHttpsServer({ cert: readFileSync(cert), key: readFileSync(key), minVersion: 'TLSv1.2' }, app.handler)

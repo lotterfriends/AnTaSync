@@ -10,10 +10,11 @@ import 'controller.dart';
 import 'desktop.dart';
 import 'folder_picker.dart';
 import 'messages.dart';
+import 'sharing_pages.dart';
 import 'text_page.dart';
 import 'versions_page.dart';
 
-enum _Action { open, versions, rename, move, delete }
+enum _Action { open, share, versions, rename, move, delete }
 
 /// Browses and manages the synced folder.
 class FilesView extends StatefulWidget {
@@ -29,6 +30,9 @@ class FilesView extends StatefulWidget {
 class _FilesViewState extends State<FilesView> {
   String _dir = '';
   List<FolderEntry> _entries = const [];
+
+  /// Whether the open folder is shared, or in a shared one.
+  bool _inShared = false;
   String? _error;
   StreamSubscription<FileSystemEvent>? _watch;
   Timer? _reload;
@@ -85,6 +89,7 @@ class _FilesViewState extends State<FilesView> {
     setState(() {
       try {
         _entries = _files.list(_dir);
+        _inShared = _files.isInShared(_dir);
         _error = null;
         final folder = Directory(_files.absolute(_dir));
         if (_watch == null && folder.existsSync()) {
@@ -128,6 +133,9 @@ class _FilesViewState extends State<FilesView> {
     switch (action) {
       case _Action.open:
         await _run(() => openWithSystem(_files.absolute(entry.path)));
+      case _Action.share:
+        await (entry.shared ? openSharedFolder : shareFolder)(context, widget.controller, entry.path);
+        _load();
       case _Action.versions:
         await Navigator.push(
           context,
@@ -149,7 +157,8 @@ class _FilesViewState extends State<FilesView> {
           context,
           title: 'Delete $name?',
           text:
-              'This deletes ${entry.isFolder ? 'the folder and everything in it' : 'the file'} on all your devices. '
+              'This deletes ${entry.isFolder ? 'the folder and everything in it' : 'the file'} on all your devices'
+              '${_files.isInShared(entry.path) ? ', and for everyone in this shared folder' : ''}. '
               'The server keeps deleted files for a while, so you can bring them back under “Deleted files”.',
           action: 'Delete',
         );
@@ -216,6 +225,7 @@ class _FilesViewState extends State<FilesView> {
                   itemCount: _entries.length,
                   itemBuilder: (context, i) => _EntryTile(
                     entry: _entries[i],
+                    canShare: _entries[i].isFolder && !_inShared,
                     onTap: () => _tap(_entries[i]),
                     onAction: (action) => _act(action, _entries[i]),
                   ),
@@ -227,9 +237,10 @@ class _FilesViewState extends State<FilesView> {
 }
 
 class _EntryTile extends StatelessWidget {
-  const _EntryTile({required this.entry, required this.onTap, required this.onAction});
+  const _EntryTile({required this.entry, required this.canShare, required this.onTap, required this.onAction});
 
   final FolderEntry entry;
+  final bool canShare;
   final VoidCallback onTap;
   final void Function(_Action) onAction;
 
@@ -243,7 +254,14 @@ class _EntryTile extends StatelessWidget {
       EntryState.remoteOnly => (Icons.cloud_download_outlined, 'Not on this device yet'),
     };
     return ListTile(
-      leading: Icon(entry.isFolder ? Icons.folder : Icons.insert_drive_file_outlined, color: colors.primary),
+      leading: Icon(
+        entry.shared
+            ? Icons.folder_shared
+            : entry.isFolder
+            ? Icons.folder
+            : Icons.insert_drive_file_outlined,
+        color: colors.primary,
+      ),
       title: Text(p.posix.basename(entry.path), overflow: TextOverflow.ellipsis),
       subtitle: entry.modified == null ? null : Text('${formatSize(entry.size)}, ${formatTime(entry.modified!)}'),
       onTap: onTap,
@@ -262,11 +280,13 @@ class _EntryTile extends StatelessWidget {
             itemBuilder: (_) => [
               if (here && (isDesktop || !entry.isFolder))
                 PopupMenuItem(value: _Action.open, child: Text(isText(entry.path) ? 'Open in another app' : 'Open')),
+              if (here && canShare)
+                PopupMenuItem(value: _Action.share, child: Text(entry.shared ? 'Shared with …' : 'Share')),
               if (!entry.isFolder) const PopupMenuItem(value: _Action.versions, child: Text('Versions')),
-              if (here) ...const [
-                PopupMenuItem(value: _Action.rename, child: Text('Rename')),
-                PopupMenuItem(value: _Action.move, child: Text('Move')),
-                PopupMenuItem(value: _Action.delete, child: Text('Delete')),
+              if (here) ...[
+                const PopupMenuItem(value: _Action.rename, child: Text('Rename')),
+                const PopupMenuItem(value: _Action.move, child: Text('Move')),
+                if (!entry.shared) const PopupMenuItem(value: _Action.delete, child: Text('Delete')),
               ],
             ],
           ),
