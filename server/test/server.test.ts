@@ -616,12 +616,18 @@ test('settings and passkeys of the operator', async () => {
 
 test('how a user signs in', async (t) => {
   const vaultId = vault();
-  assert.equal(await store.startLogin(vaultId, 'a'.repeat(64)), false, 'no such vault');
+  const email = 'login@example.org';
+  const signIn = (key: string, changes = {}) =>
+    store.signIn(vaultId, { keyHash: key.repeat(64), email, round: 0, isRemembered: true, ttlMs: 60_000, before: '', ...changes });
+  assert.equal(await signIn('a'), undefined, 'no such vault');
   await store.createVault(vaultId, vault(), 'eA');
+  await store.updateVault(vaultId, { email });
   assert.equal(await store.findLogin(vaultId), undefined);
-  const started = await Promise.all(['a', 'b', 'c'].map((key) => store.startLogin(vaultId, key.repeat(64))));
+  assert.equal(await signIn('a', { email: 'old@example.org' }), undefined, 'the address has changed');
+  const started = await Promise.all(['a', 'b', 'c'].map((key) => signIn(key)));
   assert.equal(started.filter(Boolean).length, 1, 'the first key stays');
   const login = (await store.findLogin(vaultId))!;
+  const key = login.keyHash![0]!;
   assert.deepEqual([login.otpSecret, login.passkeys], [undefined, []]);
 
   const secret = 'A'.repeat(32);
@@ -643,9 +649,9 @@ test('how a user signs in', async (t) => {
   assert.equal(await store.removeUserPasskey(vault(), added!.id), false);
 
   const [kept, short, expired] = [
-    await store.addBrowser(vaultId, true, 60_000),
-    await store.addBrowser(vaultId, false, 60_000),
-    await store.addBrowser(vaultId, true, -1),
+    (await signIn(key, { before: started.find(Boolean) }))!,
+    (await signIn(key, { isRemembered: false }))!,
+    (await signIn(key, { ttlMs: -1 }))!,
   ];
   const find = (token: string) => store.findBrowser(token, 120_000);
   assert.equal(await find(expired), undefined);
@@ -658,8 +664,8 @@ test('how a user signs in', async (t) => {
   // Only one that is remembered stays signed in for longer than the minute.
   const later = Date.now();
   t.mock.timers.enable({ apis: ['Date'], now: later });
-  const long = await store.addBrowser(vaultId, true, 90_000);
-  const once = await store.addBrowser(vaultId, false, 90_000);
+  const long = (await signIn(key, { ttlMs: 90_000 }))!;
+  const once = (await signIn(key, { isRemembered: false, ttlMs: 90_000 }))!;
   t.mock.timers.setTime(later + 80_000);
   assert.deepEqual([Boolean(await find(long)), Boolean(await find(once))], [true, true]);
   t.mock.timers.setTime(later + 100_000);
@@ -669,9 +675,10 @@ test('how a user signs in', async (t) => {
   t.mock.timers.reset();
 
   assert.equal(await store.resetLogin(vaultId), true);
-  assert.equal(await store.resetLogin(vaultId), false);
+  assert.equal(await store.resetLogin(vault()), false);
   assert.equal(await find(long), undefined);
-  assert.equal(await store.startLogin(vaultId, 'd'.repeat(64)), true);
+  assert.equal(await signIn('d'), undefined, 'begun before the reset');
+  assert.ok(await signIn('d', { round: 1 }));
   assert.equal(await store.deleteVault(vaultId), true);
   assert.equal(await store.findLogin(vaultId), undefined);
 });

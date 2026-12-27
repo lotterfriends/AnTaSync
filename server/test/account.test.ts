@@ -112,7 +112,7 @@ test('a user signs in with the login key and a code from an email', async () => 
   const proof = await askForCode({ ...user, email: ` ${user.email.toUpperCase()} ` });
   assert.equal(await errorOf(await call('POST', '/session', { ...proof, code: wrongFor(proof.code) })), 'wrong-code');
   const res = await call('POST', '/session', proof);
-  assert.match(res.headers.get('set-cookie')!, /^antasync-account=.*; Path=\/v1\/account; Max-Age=86400; HttpOnly; SameSite=Strict$/);
+  assert.match(res.headers.get('set-cookie')!, /^antasync-account=.*; Path=\/v1\/account; HttpOnly; SameSite=Strict$/);
   const cookie = cookieOf(res);
   const session = (await (await call('POST', '/visit', undefined, cookie)).json()) as any;
   assert.deepEqual([session.email, session.unlockKey, session.isNamed], [user.email, null, false]);
@@ -163,7 +163,33 @@ test('the first sign-in decides about the login key', async () => {
   assert.equal((await call('POST', '/session', { ticket, otp: '000000' })).status, 401);
   await signIn(user);
   assert.equal(await errorOf(await showKey(stranger)), 'wrong-login');
-  assert.equal(await store.startLogin(user.vaultId, ticket.split('.')[1]!), false, 'also with a ticket from before');
+  // Also not with a ticket from before.
+  sink.messages.length = 0;
+  const { request } = (await (await call('POST', '/code', { ticket })).json()) as { request: string };
+  const code = await waitForMail(user.email);
+  assert.equal(await errorOf(await call('POST', '/session', { ticket, request, code })), 'login-expired');
+});
+
+test('a reset of the sign-in also ends what has begun', async () => {
+  const user = await newUser();
+  const stranger = { ...user, loginKey: id() };
+  await signIn(stranger);
+  assert.equal(await errorOf(await showKey(user)), 'wrong-login');
+  const begun = await askForCode(stranger);
+  await store.resetLogin(user.vaultId);
+  assert.equal(await errorOf(await call('POST', '/session', begun)), 'login-expired');
+  const { ticket } = await ticketFor(stranger);
+  assert.equal(await errorOf(await call('POST', '/session', { ...begun, ticket })), 'wrong-code');
+  await signIn(user);
+  assert.equal(await errorOf(await showKey(stranger)), 'wrong-login');
+});
+
+test('signing in again replaces the browser from before', async () => {
+  const user = await newUser();
+  const cookie = await signIn(user);
+  assert.equal((await call('POST', '/session', await askForCode(user), cookie)).status, 204);
+  assert.equal((await call('GET', `/vaults/${user.vaultId}`, undefined, cookie)).status, 401);
+  assert.equal((await store.listDevices(user.vaultId)).length, 2);
 });
 
 test('a code from an authenticator app is a second step', async () => {

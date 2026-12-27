@@ -68,7 +68,11 @@ void main() {
       await process.stdout.transform(utf8.decoder).firstWhere((text) => text.contains('listening'));
       return process;
     }))!;
-    addTearDown(() => server.kill(ProcessSignal.sigkill));
+    addTearDown(() async {
+      server.kill(ProcessSignal.sigkill);
+      // Windows does not delete its files while it is still running.
+      await server.exitCode;
+    });
 
     Future<_Controller> user(String name) async {
       final store = ConfigStore('${home.path}/$name/config');

@@ -110,9 +110,10 @@ export async function createSchema(db: Database): Promise<void> {
     mac ${id} NOT NULL, name ${words}, created_at ${int} NOT NULL, last_used ${int}
   ) ${table}`);
   // Version 10: how users sign in on their page. `key_hash` is that of the login key, which belongs to the recovery key.
-  // `otp_used` is the time step of the last code.
+  // `otp_used` is the time step of the last code. The operator can reset all that, which starts another `round`.
   await db.run(`CREATE TABLE IF NOT EXISTS logins (
-    vault_id ${id} PRIMARY KEY, key_hash ${id} NOT NULL, otp_secret ${id}, otp_used ${int} NOT NULL DEFAULT 0,
+    vault_id ${id} PRIMARY KEY, key_hash ${id}, otp_secret ${id}, otp_used ${int} NOT NULL DEFAULT 0,
+    round ${int} NOT NULL DEFAULT 0,
     FOREIGN KEY (vault_id) REFERENCES vaults (id)
   ) ${table}`);
   await db.run(`CREATE TABLE IF NOT EXISTS user_passkeys (

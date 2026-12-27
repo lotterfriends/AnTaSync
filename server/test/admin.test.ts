@@ -315,7 +315,8 @@ test('the mail server is set up on the page', async () => {
   const asked = await ask('/code', { ticket });
   assert.deepEqual([asked.status, await errorOf(asked)], [503, 'mail-off']);
   // A user whose recovery key is refused can start over.
-  await store.startLogin(user.vaultId, 'a'.repeat(64));
+  const signIn = { keyHash: 'a'.repeat(64), email: user.email, round: 0, isRemembered: true, ttlMs: 1000, before: '' };
+  assert.ok(await store.signIn(user.vaultId, signIn));
   assert.equal(await errorOf(await ask('/login', user)), 'wrong-login');
   assert.equal((await fetch(`${base}/v1/admin/vaults/${user.vaultId}/login`, { method: 'DELETE' })).status, 401);
   assert.equal((await admin('DELETE', `/vaults/${user.vaultId}/login`)).status, 204);

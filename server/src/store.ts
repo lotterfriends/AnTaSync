@@ -76,9 +76,23 @@ export interface StoredPasskey extends UserPasskey {
 
 /** How a user signs in. */
 export interface Login {
-  keyHash: string;
+  /** Undefined if the next sign-in decides about it. */
+  keyHash: string | undefined;
+  /** How often the operator has reset the sign-in. */
+  round: number;
   otpSecret: string | undefined;
   passkeys: UserPasskey[];
+}
+
+/** What `Store.signIn` needs to know. */
+export interface SignIn {
+  keyHash: string;
+  /** Normalized. */
+  email: string;
+  round: number;
+  isRemembered: boolean;
+  ttlMs: number;
+  before: string;
 }
 
 /** A browser in which a user is signed in. */
@@ -814,7 +828,8 @@ export class Store {
     if (!row) return undefined;
     const passkeys = await this.#db.all('SELECT * FROM user_passkeys WHERE vault_id = ? ORDER BY created_at, id', vaultId);
     return {
-      keyHash: String(row['key_hash']),
+      keyHash: row['key_hash'] === null ? undefined : String(row['key_hash']),
+      round: Number(row['round']),
       otpSecret: row['otp_secret'] === null ? undefined : String(row['otp_secret']),
       passkeys: passkeys.map(readPasskey),
     };
@@ -822,43 +837,56 @@ export class Store {
 
   /**
    * Called once somebody has shown both the login key and the second factor. The first time, the key is noted down, and
-   * from then on no other one is accepted. Returns false for another key.
+   * from then on no other one is accepted. Returns the token for the cookie, or undefined if the key is another one, or if
+   * the address or the `round` has changed since the first step. `before` is the cookie that the new one replaces.
    */
-  startLogin(vaultId: string, keyHash: string): Promise<boolean> {
+  signIn(vaultId: string, { keyHash, email, round, isRemembered, ttlMs, before }: SignIn): Promise<string | undefined> {
     return this.#db.transaction(async (tx) => {
-      const [vault] = await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
-      if (!vault) return false;
-      const [known] = await tx.all('SELECT key_hash FROM logins WHERE vault_id = ?', vaultId);
-      if (known) return String(known['key_hash']) === keyHash;
-      await tx.run('INSERT INTO logins (vault_id, key_hash) VALUES (?, ?)', vaultId, keyHash);
-      return true;
+      const [vault] = await tx.all(`SELECT email FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
+      if (!vault || normalizeEmail(String(vault['email'] ?? '')) !== email) return undefined;
+      const [login] = await tx.all('SELECT key_hash, round FROM logins WHERE vault_id = ?', vaultId);
+      if (Number(login?.['round'] ?? 0) !== round) return undefined;
+      if (!login) await tx.run('INSERT INTO logins (vault_id, key_hash) VALUES (?, ?)', vaultId, keyHash);
+      else if (login['key_hash'] === null) await tx.run('UPDATE logins SET key_hash = ? WHERE vault_id = ?', keyHash, vaultId);
+      else if (String(login['key_hash']) !== keyHash) return undefined;
+
+      if (before) await tx.run('DELETE FROM browsers WHERE token_hash = ?', digest(before));
+      const token = newToken();
+      const now = Date.now();
+      await tx.run(
+        `INSERT INTO browsers (id, vault_id, token_hash, unlock_key, enc_name, created_at, last_seen, expires_at)
+         VALUES (?, ?, ?, ?, '', ?, ?, ?)`,
+        randomBytes(16).toString('hex'),
+        vaultId,
+        digest(token),
+        isRemembered ? newToken() : null,
+        now,
+        now,
+        now + ttlMs,
+      );
+      return token;
     });
   }
 
-  /** Forgets how a user signs in, with all browsers. The next sign-in counts as the first one again. False if there was none. */
+  /**
+   * Forgets how a user signs in, with all browsers. The next sign-in counts as the first one again, but one that has begun
+   * before does not go through any more, and neither do codes that were already sent. False if there is no such vault.
+   */
   resetLogin(vaultId: string): Promise<boolean> {
     return this.#db.transaction(async (tx) => {
+      const [vault] = await tx.all(`SELECT email FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
+      if (!vault) return false;
       for (const table of ['browsers', 'user_passkeys']) await tx.run(`DELETE FROM ${table} WHERE vault_id = ?`, vaultId);
-      return (await tx.run('DELETE FROM logins WHERE vault_id = ?', vaultId)) > 0;
+      const changed = await tx.run(
+        'UPDATE logins SET key_hash = NULL, otp_secret = NULL, otp_used = 0, round = round + 1 WHERE vault_id = ?',
+        vaultId,
+      );
+      if (changed === 0) await tx.run('INSERT INTO logins (vault_id, round) VALUES (?, 1)', vaultId);
+      // The rows stay, because they also count how many codes were sent.
+      const emailHash = digest(normalizeEmail(String(vault['email'] ?? ''))).toString('hex');
+      await tx.run("UPDATE email_codes SET code_hash = '' WHERE email_hash = ?", emailHash);
+      return true;
     });
-  }
-
-  /** Signs a browser in for `ttlMs`, and returns the token for its cookie. */
-  async addBrowser(vaultId: string, isRemembered: boolean, ttlMs: number): Promise<string> {
-    const token = newToken();
-    const now = Date.now();
-    await this.#db.run(
-      `INSERT INTO browsers (id, vault_id, token_hash, unlock_key, enc_name, created_at, last_seen, expires_at)
-       VALUES (?, ?, ?, ?, '', ?, ?, ?)`,
-      randomBytes(16).toString('hex'),
-      vaultId,
-      digest(token),
-      isRemembered ? newToken() : null,
-      now,
-      now,
-      now + ttlMs,
-    );
-    return token;
   }
 
   /** One that is remembered stays signed in for another `ttlMs`. */
