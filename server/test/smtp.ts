@@ -32,7 +32,7 @@ export async function startMailSink(): Promise<MailSink> {
           }
           sink.messages.push({ to, text: decode(text.join('\n')) });
           text = undefined;
-          answer('250 ok');
+          answer(`250 ok <${to}> queued as 4711`);
         } else if (line.startsWith('EHLO')) answer('250-test\r\n250 AUTH PLAIN');
         else if (line.startsWith('AUTH PLAIN ')) {
           sink.login = Buffer.from(line.slice(11), 'base64').toString().split('\0').slice(1);
