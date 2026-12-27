@@ -13,6 +13,7 @@ import 'links.dart';
 import 'messages.dart';
 import 'recovery_page.dart';
 import 'sharing_pages.dart';
+import 'update_tiles.dart';
 import 'versions_page.dart';
 
 /// The app after the setup: files, devices, and the state of the sync with the settings.
@@ -32,18 +33,64 @@ class _HomePageState extends State<HomePage> {
   static const _status = 2;
   int _selected = 0;
   final _files = GlobalKey<FilesViewState>();
+  late final _updates = widget.controller.updates;
+  late final AppLifecycleListener _lifecycle;
+  String? _announced;
+  bool _covered = false;
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _message;
 
   @override
   void initState() {
     super.initState();
     widget.links?.addListener(_openLink);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _openLink());
+    _updates.addListener(_announceUpdate);
+    _lifecycle = AppLifecycleListener(onResume: _announceUpdate);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _openLink();
+    });
   }
 
   @override
   void dispose() {
     widget.links?.removeListener(_openLink);
+    _updates.removeListener(_announceUpdate);
+    _lifecycle.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Also called when another page covers this one, or no longer does.
+    _covered = !(ModalRoute.isCurrentOf(context) ?? true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_covered) _message?.close();
+      _announceUpdate();
+    });
+  }
+
+  /// Names each newer version once, as soon as this page can be seen.
+  void _announceUpdate() {
+    final version = _updates.available?.version;
+    if (!mounted || _covered || version == null || version == _announced) return;
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state != null && state != AppLifecycleState.resumed) return;
+    _announced = version;
+    if (_selected == _status) return;
+    final message = _message = ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('AnTaSync $version is available.'),
+        duration: const Duration(seconds: 10),
+        persist: false,
+        action: SnackBarAction(
+          label: 'Show',
+          onPressed: () {
+            if (mounted) setState(() => _selected = _status);
+          },
+        ),
+      ),
+    );
+    unawaited(message.closed.then((_) => _message = null));
   }
 
   void _openLink() {
@@ -61,7 +108,20 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// What waits for the user on the page with the state of the sync.
-  int get _news => widget.controller.status.issues.length + widget.controller.status.requests.length;
+  int get _news =>
+      widget.controller.status.issues.length +
+      widget.controller.status.requests.length +
+      (_updates.available == null ? 0 : 1);
+
+  /// The sign of a page, with the number of news on it.
+  Widget _icon(int page, IconData icon, {double? size}) => ListenableBuilder(
+    listenable: Listenable.merge([widget.controller, _updates]),
+    builder: (context, _) => Badge.count(
+      count: _news,
+      isLabelVisible: page == _status && _news > 0,
+      child: Icon(icon, size: size),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -83,24 +143,14 @@ class _HomePageState extends State<HomePage> {
             child: Row(
               children: [
                 Expanded(
-                  child: ListenableBuilder(
-                    listenable: controller,
-                    builder: (context, _) => NavigationBar(
-                      elevation: 0,
-                      selectedIndex: _selected,
-                      onDestinationSelected: select,
-                      destinations: [
-                        for (final (i, (icon, label)) in destinations.indexed)
-                          NavigationDestination(
-                            icon: Badge.count(
-                              count: _news,
-                              isLabelVisible: i == _status && _news > 0,
-                              child: Icon(icon),
-                            ),
-                            label: label,
-                          ),
-                      ],
-                    ),
+                  child: NavigationBar(
+                    elevation: 0,
+                    selectedIndex: _selected,
+                    onDestinationSelected: select,
+                    destinations: [
+                      for (final (i, (icon, label)) in destinations.indexed)
+                        NavigationDestination(icon: _icon(i, icon), label: label),
+                    ],
                   ),
                 ),
                 Padding(
@@ -129,15 +179,21 @@ class _HomePageState extends State<HomePage> {
         child: Row(
           children: [
             if (isDesktop)
-              _Sidebar(destinations: destinations, selected: _selected, onSelected: select)
+              _Sidebar(
+                destinations: [
+                  for (final (i, (icon, label)) in destinations.indexed) (_icon(i, icon, size: 20), label),
+                ],
+                selected: _selected,
+                onSelected: select,
+              )
             else
               NavigationRail(
                 selectedIndex: _selected,
                 onDestinationSelected: select,
                 labelType: NavigationRailLabelType.all,
                 destinations: [
-                  for (final (icon, label) in destinations)
-                    NavigationRailDestination(icon: Icon(icon), label: Text(label)),
+                  for (final (i, (icon, label)) in destinations.indexed)
+                    NavigationRailDestination(icon: _icon(i, icon), label: Text(label)),
                 ],
               ),
             const VerticalDivider(width: 1),
@@ -153,7 +209,7 @@ class _HomePageState extends State<HomePage> {
 class _Sidebar extends StatelessWidget {
   const _Sidebar({required this.destinations, required this.selected, required this.onSelected});
 
-  final List<(IconData, String)> destinations;
+  final List<(Widget, String)> destinations;
   final int selected;
   final ValueChanged<int> onSelected;
 
@@ -172,7 +228,7 @@ class _Sidebar extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 2),
                 child: ListTile(
                   dense: true,
-                  leading: Icon(icon, size: 20),
+                  leading: icon,
                   title: Text(label, style: Theme.of(context).textTheme.bodyMedium),
                   selected: i == selected,
                   selectedTileColor: colors.secondaryContainer,
@@ -280,6 +336,7 @@ class StatusView extends StatelessWidget {
       body: PageBody(
         children: [
           _StatusCard(controller: controller),
+          UpdateCard(updates: controller.updates),
           for (final path in status.requests)
             Card(
               child: ListTile(
@@ -338,6 +395,7 @@ class StatusView extends StatelessWidget {
               ],
             ),
           ),
+          UpdateTiles(updates: controller.updates),
           ListTile(
             leading: const Icon(Icons.key),
             title: const Text('Recovery key'),
