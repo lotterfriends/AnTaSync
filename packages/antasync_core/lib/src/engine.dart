@@ -13,7 +13,7 @@ import 'manifest.dart';
 import 'state.dart';
 
 /// Why a file, or the whole sync, needs attention.
-enum IssueKind { unreadable, badName, caseCollision, link, fileError, damaged, quota }
+enum IssueKind { unreadable, badName, caseCollision, link, fileError, damaged, quota, changing }
 
 typedef SyncIssue = ({IssueKind kind, String path, String detail});
 
@@ -532,9 +532,10 @@ class SyncEngine {
             report.issues.add((kind: IssueKind.quota, path: task.path, detail: ''));
           } else if (e.status == 409 || e.status == 422 || e.status == 404) {
             settled = false;
-            // Still missing after several looks: the server has lost it.
+            // Still missing after several looks: the server has lost it, or there is a newer version each time.
             if (_lastPass && e.status == 404) {
-              report.issues.add((kind: IssueKind.damaged, path: task.path, detail: ''));
+              final kind = await _isCurrent(task.path) ? IssueKind.damaged : IssueKind.changing;
+              report.issues.add((kind: kind, path: task.path, detail: ''));
             }
           } else {
             fatal = e;
@@ -556,6 +557,18 @@ class SyncEngine {
     await worker();
     if (fatal != null) Error.throwWithStackTrace(fatal!, fatalTrace!);
     return settled;
+  }
+
+  /// Whether the version this device knows is still the newest. If the server keeps no older ones, the chunks of a version
+  /// disappear as soon as there is a newer one.
+  Future<bool> _isCurrent(String path) async {
+    final known = _state.remote(path);
+    if (known == null) return true;
+    try {
+      return (await _api.file(known.fileId)).rev == known.rev;
+    } on Exception {
+      return true;
+    }
   }
 
   // --- Actions ------------------------------------------------------------------------------

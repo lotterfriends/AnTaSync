@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
 import { createApp, MAX_CHUNK_BYTES } from '../src/app.ts';
-import { QuotaError, Store } from '../src/store.ts';
+import { QuotaError, Store, UserLimitError } from '../src/store.ts';
 
 const SETUP = 'setup-token-for-the-tests';
 const id = (): string => randomBytes(32).toString('base64url');
@@ -201,6 +201,66 @@ test('cleanup keeps current versions and drops old ones with their chunks', asyn
   assert.deepEqual((await store.history(vaultId, file)).map((v) => v.rev), [2]);
 });
 
+test('a file without versioning only keeps the current version, and its last content after a deletion', async () => {
+  const { vaultId, token } = await newVault();
+  const [file, shared, ...chunks] = Array.from({ length: 6 }, id) as [string, string, ...string[]];
+  for (const chunk of [shared, ...chunks]) await store.putChunk(vaultId, chunk, randomBytes(1000));
+  const commit = (baseRev: number, chunks: string[]) => call('PUT', `/files/${file}`, token, { baseRev, meta: 'eA', chunks });
+  const set = async (versioned: unknown) => (await call('PUT', `/files/${file}/versioned`, token, { versioned })).status;
+  const history = async () => {
+    const { versions, versioned } = (await call('GET', `/files/${file}/history`, token)).json;
+    return [versioned, ...versions.map((v: any) => v.rev)];
+  };
+  const held = () => Promise.all([shared, ...chunks].map((chunk) => store.hasChunk(vaultId, chunk)));
+  // Chunks marked in this very moment stay for the cleanup.
+  const tick = () => new Promise((done) => setTimeout(done, 5));
+
+  assert.equal(await set(false), 404);
+  await commit(0, [shared, chunks[0]!]);
+  await commit(1, [shared, chunks[1]!]);
+  assert.deepEqual(await history(), [true, 2, 1]);
+  assert.equal(await set('no'), 400);
+
+  await tick();
+  assert.equal(await set(false), 204);
+  assert.deepEqual(await history(), [false, 2]);
+  assert.deepEqual(await held(), [true, false, true, true, true]);
+  const { used } = await store.usage(vaultId);
+  await tick();
+  await commit(2, [shared, chunks[2]!]);
+  assert.deepEqual(await history(), [false, 3]);
+  assert.deepEqual(await held(), [true, false, false, true, true]);
+  assert.equal((await store.usage(vaultId)).used, used - 1000, 'the room is free at once');
+
+  await commit(3, []);
+  await commit(4, []);
+  assert.deepEqual(await history(), [false, 5, 3], 'the last content can be restored');
+  assert.equal(await set(false), 204);
+  assert.deepEqual(await history(), [false, 5, 3]);
+  assert.ok(await store.hasChunk(vaultId, chunks[2]!));
+
+  await commit(5, [chunks[3]!]);
+  assert.deepEqual(await history(), [false, 6], 'also after a deletion');
+  assert.equal(await set(true), 204);
+  await commit(6, [chunks[3]!]);
+  assert.deepEqual(await history(), [true, 7, 6]);
+});
+
+test('a chunk moves from a file without versioning to another one', async () => {
+  const { vaultId } = await newVault();
+  for (let i = 0; i < 20; i++) {
+    const [log, rotated, old, next] = [id(), id(), id(), id()];
+    for (const chunk of [old, next]) await store.putChunk(vaultId, chunk, randomBytes(50));
+    await store.commit(vaultId, log, 0, 'eA', [old]);
+    await store.setVersioned(vaultId, log, false);
+    const [, moved] = await Promise.all([
+      store.commit(vaultId, log, 1, 'eA', [next]),
+      store.commit(vaultId, rotated, 0, 'eA', [old]),
+    ]);
+    assert.equal(moved.status === 'ok', await store.hasChunk(vaultId, old), 'what a version refers to is there');
+  }
+});
+
 test('of concurrent commits on the same version exactly one wins, and the others take turns', async () => {
   const { vaultId, token } = await newVault();
   const chunks = Array.from({ length: 20 }, id);
@@ -311,7 +371,7 @@ test('data from version 0.1, without the marks, is taken over', async (t) => {
     await own.putChunk(vaultId, id(), randomBytes(50));
   });
   const db = new DatabaseSync(join(folder, 'antasync.db'));
-  db.exec('DROP TABLE info; DROP TABLE epochs; DROP TABLE deleted_vaults; ALTER TABLE vaults DROP COLUMN quota');
+  db.exec('DROP TABLE info; DROP TABLE epochs; DROP TABLE deleted_vaults; ALTER TABLE vaults DROP COLUMN quota; ALTER TABLE files DROP COLUMN versioned');
   for (const column of ['approved', 'name', 'email', 'email_confirmed', 'address']) db.exec(`ALTER TABLE vaults DROP COLUMN ${column}`);
   db.close();
   rmSync(join(folder, 'instance'));
@@ -411,6 +471,58 @@ test('a full vault takes no more content until something is deleted', async () =
   assert.equal(await store.hasChunk(vaultId, second), false, 'unless it was given up');
   await store.setQuota(vaultId, null);
   assert.equal((await usage()).limit, null);
+});
+
+test('all vaults together stay within the limit of the server', async () => {
+  const [a, b] = [await newVault(), await newVault()];
+  let before = 0;
+  for (const { used } of await store.describeVaults()) before += used;
+  await store.setServerLimits({ users: null, storage: before + 1000 });
+  try {
+    // At the same time, from both.
+    let refused = 0;
+    const uploads = Array.from({ length: 10 }, (_, i) =>
+      store.putChunk((i % 2 ? a : b).vaultId, id(), randomBytes(300)).catch((error: unknown) => {
+        assert.ok(error instanceof QuotaError);
+        refused++;
+      }),
+    );
+    await Promise.all(uploads);
+    assert.equal(refused, 7);
+    assert.equal((await call('POST', '/chunks/missing', a.token, { ids: [] })).json.free, 100);
+    const { status, json } = await call('PUT', `/chunks/${id()}`, a.token, randomBytes(101));
+    assert.deepEqual([status, json.error], [507, 'quota-exceeded']);
+
+    // Deleting has to work on a full server, and makes room for others. So does sending a chunk again.
+    const known = id();
+    await store.putChunk(a.vaultId, known, randomBytes(50));
+    await store.setServerLimits({ users: null, storage: 1 });
+    await store.putChunk(a.vaultId, known, randomBytes(50));
+    assert.equal((await store.commit(a.vaultId, id(), 0, 'eA', [])).status, 'ok');
+    assert.equal(await store.free(b.vaultId), 0);
+    // But not without end, even without a limit for the vault.
+    const commit = () => store.commit(b.vaultId, id(), 0, 'e'.repeat(1_000_000), []);
+    for (let n = 0; n < 15; n++) await commit();
+    await assert.rejects(commit, QuotaError);
+    await store.deleteVault(b.vaultId);
+    await store.setServerLimits({ users: null, storage: before + 1000 });
+    await store.deleteVault(a.vaultId);
+    assert.equal(await store.free((await newVault()).vaultId), 1000);
+  } finally {
+    await store.setServerLimits({ users: null, storage: null });
+  }
+});
+
+test('new users at the same time do not share the last place', async () => {
+  const taken = (await store.listVaults()).length + (await store.listInvitations()).filter((i) => i.expiresAt > Date.now()).length;
+  await store.setServerLimits({ users: taken + 1, storage: null });
+  try {
+    const results = await Promise.allSettled(Array.from({ length: 5 }, () => store.createVault(vault(), vault(), 'eA')));
+    assert.equal(results.filter(({ status }) => status === 'fulfilled').length, 1);
+    for (const result of results) assert.ok(result.status === 'fulfilled' || result.reason instanceof UserLimitError, String((result as any).reason));
+  } finally {
+    await store.setServerLimits({ users: null, storage: null });
+  }
 });
 
 test('versions cannot be used to get around the limit', async () => {
