@@ -9,7 +9,11 @@ import { search } from './search.js';
 import { CHUNK_SIZE, decodeRecoveryKey, openMasterKey, sealMasterKey, VaultKeys } from './vault.js';
 import { browserName, ORDERS, sortEntries } from './view.js';
 
-translatePage();
+translatePage(async () => {
+  // Otherwise, the key is still there afterwards, or was not entered yet.
+  if (!ask.elements.key.value && (!keys || remembered.get())) return true;
+  return agree(t('Change the language?'), t('The page is then loaded anew, and you have to enter your recovery key again.'), t('Change'), false);
+});
 
 const ask = $('#ask');
 const enter = $('#enter');

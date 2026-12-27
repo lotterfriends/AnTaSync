@@ -79,6 +79,7 @@ export async function attempt(area, work) {
   } catch (problem) {
     if (!(problem instanceof Failure)) console.error(problem);
     error.textContent = messageOf(problem);
+    error.scrollIntoView({ block: 'nearest' });
   } finally {
     busy.splice(busy.indexOf(area), 1);
     updateButtons();
@@ -99,6 +100,7 @@ export function showPage(name, tab = name) {
 }
 
 const question = $('#question');
+let answer = () => {};
 
 /** Whether the user agrees. */
 export function agree(title, text, action, isDangerous = true) {
@@ -107,10 +109,17 @@ export function agree(title, text, action, isDangerous = true) {
   $('p', question).textContent = text;
   yes.textContent = action;
   yes.classList.toggle('danger', isDangerous);
-  question.returnValue = '';
+  answer(false);
   question.showModal();
-  return new Promise((done) => question.addEventListener('close', () => done(question.returnValue === 'yes'), { once: true }));
+  return new Promise((done) => (answer = done));
 }
 
-$('[name=yes]', question).addEventListener('click', () => question.close('yes'));
-$('[name=cancel]', question).addEventListener('click', () => question.close());
+function close(isYes) {
+  answer(isYes);
+  question.close();
+}
+
+$('[name=yes]', question).addEventListener('click', () => close(true));
+$('[name=cancel]', question).addEventListener('click', () => close(false));
+// The Escape key. Browsers may report this only after the next question is there.
+question.addEventListener('close', () => question.open || answer(false));

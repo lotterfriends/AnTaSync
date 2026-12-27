@@ -16,7 +16,8 @@ function choose() {
   } catch {
     // Some browsers can be set to refuse this.
   }
-  const wanted = [chosen, ...navigator.languages].map((tag) => tag?.split('-')[0].toLowerCase());
+  const inAddress = new URLSearchParams(globalThis.location?.search).get('language');
+  const wanted = [chosen, inAddress, ...navigator.languages].map((tag) => tag?.split('-')[0].toLowerCase());
   return wanted.find((tag) => Object.hasOwn(LANGUAGES, tag)) ?? 'en';
 }
 
@@ -46,14 +47,26 @@ function translate(root) {
   }
 }
 
-/** Translates what is in the HTML, and lets the user choose the language in every `select.language`. */
-export function translatePage() {
+/**
+ * Translates what is in the HTML, and lets the user choose the language in every `select.language`. The page is then loaded
+ * anew, if `mayReload` agrees.
+ */
+export function translatePage(mayReload = async () => true) {
   document.documentElement.lang = language;
   translate(document);
   for (const select of document.querySelectorAll('select.language')) {
     select.replaceChildren(...Object.entries(LANGUAGES).map(([value, { name }]) => new Option(name, value, value === language, value === language)));
-    select.addEventListener('change', () => {
-      localStorage.setItem(SETTING, select.value);
+    select.addEventListener('change', async () => {
+      const { value } = select;
+      // Until the page is loaded anew, it stays as it is.
+      select.value = language;
+      if (!(await mayReload())) return;
+      try {
+        localStorage.setItem(SETTING, value);
+      } catch {
+        location.search = `?language=${value}`;
+        return;
+      }
       location.reload();
     });
   }

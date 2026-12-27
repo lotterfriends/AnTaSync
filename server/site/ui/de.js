@@ -3,6 +3,10 @@ export const german = {
   // --- On several pages ---
   Language: 'Sprache',
   Pages: 'Seiten',
+  'Change the language?': 'Sprache ändern?',
+  'The page is then loaded anew, and you have to enter your recovery key again.':
+    'Die Seite wird dann neu geladen, und du musst deinen Wiederherstellungsschlüssel noch einmal eingeben.',
+  Change: 'Ändern',
   Back: 'Zurück',
   Cancel: 'Abbrechen',
   Close: 'Schließen',

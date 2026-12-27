@@ -74,6 +74,9 @@ function showLogin() {
   for (const dialog of document.querySelectorAll('dialog')) dialog.close();
   // Nothing about the users stays in the page.
   for (const list of ['#user-list', '#invited ul', '#log-entries', '#passkeys']) $(list).replaceChildren();
+  for (const text of ['#edit code', '#question-title', '#question p']) $(text).textContent = '';
+  for (const dialog of [editor, inviter]) $('form', dialog).reset();
+  current = undefined;
   logEntries = [];
   admin.hidden = true;
   login.hidden = false;
@@ -286,7 +289,7 @@ $('form', editor).elements.delete.addEventListener('click', async () => {
   });
 });
 
-$('form', editor).elements.reset.addEventListener('click', async () => {
+$('form', editor).elements.signin.addEventListener('click', async () => {
   const user = current;
   const text = t(
     'All browsers are signed out, and the authenticator app and passkeys are removed. Do this if the right recovery key is refused. ' +
