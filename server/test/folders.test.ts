@@ -14,6 +14,8 @@ import { startMailSink, type MailSink } from './smtp.ts';
 
 const id = (): string => randomBytes(32).toString('base64url');
 const hex = (): string => randomBytes(16).toString('hex');
+/** Like that of a key pair for ECDH with P-256. */
+const publicKey = Buffer.concat([Buffer.from([4]), randomBytes(64)]).toString('base64url');
 const chunk = (): Buffer => randomBytes(1000);
 
 let dir: string;
@@ -163,7 +165,8 @@ test('someone invited by email waits for the owner', async () => {
   const invites = `/folders/${folderId}/invites`;
   assert.equal((await anna.call('POST', invites, { email: 'nobody', server: origin })).status, 400);
   assert.equal((await anna.call('POST', invites, { email: 'ben@example.org' })).status, 400);
-  // The test server has a local address, as if behind a proxy, so the name is believed. The rest is checked.
+  const elsewhere = await anna.call('POST', invites, { email: 'ben@example.org', server: 'https://a.example' });
+  assert.deepEqual([elsewhere.status, elsewhere.json], [503, { error: 'unknown-address' }], 'only links to this server');
   assert.equal((await anna.call('POST', invites, { email: 'ben@example.org', server: 'https://a.example/?x' })).status, 400);
   const invited = await anna.call('POST', invites, { email: 'Ben@Example.org', server: origin });
   assert.equal(invited.status, 201);
@@ -174,8 +177,9 @@ test('someone invited by email waits for the owner', async () => {
 
   assert.deepEqual((await ben.call('POST', '/folder-invites', { token })).json, { folderId, box: '' });
   assert.equal((await accept(ben, token!)).status, 404, 'needs a public key');
-  assert.equal((await accept(ben, token!, { publicKey: 'cHVibGlj' })).status, 201);
-  assert.equal((await accept(eve, token!, { publicKey: 'ZXZl' })).status, 404, 'works once');
+  assert.equal((await accept(ben, token!, { publicKey: 'A' })).status, 400, 'needs a real one');
+  assert.equal((await accept(ben, token!, { publicKey })).status, 201);
+  assert.equal((await accept(eve, token!, { publicKey })).status, 404, 'works once');
   assert.equal((await ben.call('GET', `/folders/${folderId}/changes`)).status, 403);
   assert.equal((await anna.call('GET', '/folders')).json.folders[0].waiting, 1);
 
@@ -183,9 +187,9 @@ test('someone invited by email waits for the owner', async () => {
   const waiting = members.find((m: any) => !m.active);
   assert.equal(waiting.email, 'ben@example.org');
   const admit = `/folders/${folderId}/members/${waiting.memberId}`;
-  assert.equal((await ben.call('PUT', admit, { publicKey: 'cHVibGlj', grant: 'eA' })).status, 403);
-  assert.equal((await anna.call('PUT', admit, { publicKey: 'b3RoZXI', grant: 'eA' })).status, 404);
-  assert.equal((await anna.call('PUT', admit, { publicKey: 'cHVibGlj', grant: 'Z3JhbnQ' })).status, 204);
+  assert.equal((await ben.call('PUT', admit, { publicKey, grant: 'eA' })).status, 403);
+  assert.equal((await anna.call('PUT', admit, { publicKey: `BB${publicKey.slice(2, -1)}A`, grant: 'eA' })).status, 404);
+  assert.equal((await anna.call('PUT', admit, { publicKey, grant: 'Z3JhbnQ' })).status, 204);
   const [folder] = (await ben.call('GET', '/folders')).json.folders;
   assert.deepEqual([folder.active, folder.grant, folder.sealed], [true, 'Z3JhbnQ', 'bWluZQ']);
 
@@ -193,6 +197,24 @@ test('someone invited by email waits for the owner', async () => {
   assert.equal((await update('b2xk')).status, 409);
   assert.equal((await update('bWluZQ')).status, 204);
   assert.equal((await ben.call('GET', '/folders')).json.folders[0].grant, '');
+});
+
+test('the operator can say which address is in the emails', async () => {
+  const mail = new Mail(store, parseMailUrl(`smtp://127.0.0.1:${sink.port}`, 'mail@example.org'));
+  const other = createServer(createApp(store, 'setup-token-for-the-tests', { mail, publicUrl: 'https://sync.example.org' }).handler);
+  await new Promise<void>((done) => other.listen(0, '127.0.0.1', done));
+  const [vaultId, folderId] = [hex(), hex()];
+  const { token } = (await store.createVault(vaultId, hex(), 'eA'))!;
+  await store.createFolder(vaultId, folderId, { memberId: hex(), sealed: 'eA', encName: 'eA' });
+  const res = await fetch(`http://127.0.0.1:${(other.address() as AddressInfo).port}/v1/folders/${folderId}/invites`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}` },
+    body: JSON.stringify({ email: 'dora@example.org', server: 'https://evil.example' }),
+  });
+  assert.equal(res.status, 201);
+  assert.match(sink.messages.find(({ to }) => to === 'dora@example.org')!.text, /^https:\/\/sync\.example\.org\/folder\/#m\./m);
+  other.closeAllConnections();
+  other.close();
 });
 
 test('devices hear at once about a folder, and about its end', async () => {

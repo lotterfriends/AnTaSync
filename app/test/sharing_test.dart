@@ -15,6 +15,8 @@ class _Controller extends AppController {
   @override
   void syncNow({bool allowMassDeletion = false}) {}
 
+  Future<void> stop() => leave(force: true);
+
   Future<void> sync() async {
     final engine = vault!.engine();
     try {
@@ -156,8 +158,32 @@ void main() {
     await tester.runAsync(cleo.sync);
     expect(File('${home.path}/cleo/files/Trip/plan.txt').readAsStringSync(), 'one');
 
+    // The operator locks Anna. Ben can still leave the folder, though the server refuses to show who is in it.
+    final locked = await tester.runAsync(
+      () => Process.run(_node, [
+        '-e',
+        "const { DatabaseSync } = require('node:sqlite'); const [path, id] = process.argv.slice(1);"
+            "new DatabaseSync(path).prepare('UPDATE vaults SET approved = 0 WHERE id = ?').run(id);",
+        '${home.path}/server/antasync.db',
+        anna.vault!.keys.vaultId,
+      ]),
+    );
+    expect(locked!.exitCode, 0, reason: '${locked.stderr}');
+    await tester.pumpWidget(AnTaSyncApp(key: UniqueKey(), controller: ben));
+    await tap(find.byTooltip('Actions'));
+    await tap(find.text('Shared with …'));
+    await waitFor(find.textContaining('You have no access'));
+    await tap(find.text('Leave this folder'));
+    await tap(find.text('Leave'));
+    await tap(find.text('Leave anyway'));
+    await waitFor(find.byTooltip('Actions'));
+    expect(find.text('Leave this folder'), findsNothing);
+    expect(await tester.runAsync(() => ben.vault!.sharing.list()), isEmpty);
+    // Leaving has started the real sync.
+    await tester.runAsync(ben.stop);
+
     // Ends the timers of idle connections.
-    for (final user in [anna, ben, cleo]) {
+    for (final user in [anna, cleo]) {
       user.vault!.close();
     }
     await tester.pumpWidget(const SizedBox());

@@ -89,6 +89,8 @@ class LocalFolder {
     );
   }
 
+  bool isLink(String path) => FileSystemEntity.isLinkSync(absolute(path));
+
   /// Whether there may be something at [path] that cannot be looked at, for lack of permission or because the drive
   /// fails. Otherwise a file without [stat] is really gone.
   bool isInaccessible(String path) {

@@ -261,6 +261,7 @@ active yet.
 | 429    | `too-many-requests` | Too many emails within an hour                        |
 | 502    | `mail-failed`       |                                                       |
 | 503    | `mail-off`          | The server cannot send email                          |
+| 503    | `unknown-address`   | The server was not reached under the name in `server`, so it does not put it into an email |
 
 A client that knows shared folders adds `folders=<tag>` to `GET /changes` of the vault, with the `tag` of its last `GET
 /folders`. The response then contains the current `folders` tag, and comes at once if it is another one.
@@ -301,7 +302,8 @@ digits. The member computes it from the key pair in the own entry, not from what
 
 **Where a folder is** is up to each vault. A device that notices that the folder was moved changes `path`, and the others
 follow. The folder is only put where the vault has no other files. If the place is taken, the client finds another name.
-Otherwise private files would be shared by accident. The AnTaSync clients recognize the folder by a file `.antasync-folder` in it, which
+Otherwise private files would be shared by accident. A device that has never synced a `converted` folder,
+but has something else in its place, gives that another name. The AnTaSync clients recognize the folder by a file `.antasync-folder` in it, which
 is not synced.
 
 **A folder with files in it** is shared as `converted`. The devices of the vault upload what they have below `path` to the shared folder.

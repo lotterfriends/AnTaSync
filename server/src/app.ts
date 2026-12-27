@@ -45,9 +45,11 @@ export interface AppOptions {
   adminPassword?: string | undefined;
   /** With it, users can sign in with their email address, as soon as a mail server is set up. */
   mail?: Mail | undefined;
+  /** The address of this server for links in emails, without a slash at the end. By default the one that clients use. */
+  publicUrl?: string | undefined;
 }
 
-export function createApp(store: Store, setupToken: string, { site, adminPassword, mail }: AppOptions = {}): App {
+export function createApp(store: Store, setupToken: string, { site, adminPassword, mail, publicUrl }: AppOptions = {}): App {
   const waiters = new Map<string, Set<() => void>>();
 
   const notify = (vaultId: string): void => {
@@ -73,7 +75,7 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
   }
 
   const admin = adminPassword === undefined ? undefined : createAdmin(store, adminPassword, notify, mail ?? new Mail(store));
-  const folders = createFolders(store, mail, notify);
+  const folders = createFolders(store, mail, publicUrl, notify);
   const account = mail && createAccount(store, mail, notify);
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {

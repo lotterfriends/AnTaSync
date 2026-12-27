@@ -1,15 +1,22 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+
 import 'api.dart';
 import 'config.dart';
 import 'crypto.dart';
 import 'file_manager.dart';
+import 'files.dart';
 import 'folder_keys.dart';
+import 'manifest.dart';
 import 'shared_folders.dart';
 
 /// A folder that is shared with others. [path] is where it is in the synced folder, or null as long as the owner has not let
 /// this user in. Then [code] is what both can compare.
 typedef SharedFolder = ({String id, String? path, bool owner, int waiting, String? code});
 
-/// Someone in a shared folder, or waiting for the owner, who then sees the [code] and the [email] of the invitation.
+/// Someone in a shared folder, or waiting for the owner, who then sees the [code] and the [email] of the invitation. Without a
+/// [code], what they sent makes no sense.
 typedef SharedFolderMember = ({
   String id,
   String name,
@@ -44,6 +51,9 @@ enum SharingProblem {
 
   /// The invitation is for another server than the one of this device.
   otherServer,
+
+  /// Some files of the folder are not on this device yet.
+  incomplete,
 
   /// The server is too old for shared folders.
   unsupported,
@@ -99,18 +109,23 @@ class FolderSharing {
     );
   }
 
-  /// Shares the folder at [path], with everything in it. [me] is how the others see this user. Returns its id.
-  Future<String> share(String path, {required String me}) async {
+  /// Shares the folder at the relative path [folder], with everything in it. [me] is how the others see this user. Returns its id.
+  Future<String> share(String folder, {required String me}) async {
+    final path = p.split(p.normalize(folder)).join('/');
+    if (path == '.' || !isValidPath(path, windows: Platform.isWindows) || path.split('/').any(isIgnoredName)) {
+      throw SharingException(SharingProblem.noFolder);
+    }
     for (final other in await list()) {
       if (other.path case final shared? when '$shared/'.startsWith('$path/') || '$path/'.startsWith('$shared/')) {
         throw SharingException(SharingProblem.nested);
       }
     }
     final files = FileManager(_config.folder, _store.statePath);
-    if (path.isEmpty || !files.isFolder(path)) throw SharingException(SharingProblem.noFolder);
+    if (!files.isFolder(path)) throw SharingException(SharingProblem.noFolder);
     final keys = await VaultKeys.generate();
     final place = FolderPlace(me: me, key: keys.masterKey, path: path, converted: true);
     await _api.createFolder(keys.vaultId, await _membership(keys.vaultId, place));
+    markFolder(LocalFolder(_config.folder), path, keys.vaultId);
     return keys.vaultId;
   }
 
@@ -139,6 +154,14 @@ class FolderSharing {
         name = m.encName.isEmpty ? '' : await keys.openMemberName(m.memberId, m.encName);
       } on DecryptionException {
         name = 'Unknown user';
+      } on FormatException {
+        name = 'Unknown user';
+      }
+      String? code;
+      try {
+        if (!m.active) code = await FolderGrant.code(folderId, m.publicKey);
+      } on FormatException {
+        // Can still be removed, but not let in.
       }
       members.add((
         id: m.memberId,
@@ -147,7 +170,7 @@ class FolderSharing {
         owner: m.owner,
         active: m.active,
         isThis: m.memberId == mine,
-        code: m.active ? null : await FolderGrant.code(folderId, m.publicKey),
+        code: code,
         publicKey: m.publicKey,
       ));
     }

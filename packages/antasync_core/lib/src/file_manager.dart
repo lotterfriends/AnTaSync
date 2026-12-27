@@ -163,8 +163,14 @@ class FileManager {
     }
   }
 
-  bool isFolder(String path) =>
-      FileSystemEntity.typeSync(absolute(path), followLinks: false) == FileSystemEntityType.directory;
+  /// Whether there is a folder at [path], spelled exactly like this.
+  bool isFolder(String path) => withParents(path).every((part) {
+    final folder = Directory(absolute(part));
+    final entries = folder.parent.existsSync()
+        ? folder.parent.listSync(followLinks: false)
+        : const <FileSystemEntity>[];
+    return entries.any((entry) => entry is Directory && p.basename(entry.path) == p.posix.basename(part));
+  });
 
   /// Whether [path] is a shared folder or lies in one.
   bool isInShared(String path) => _shared.any((shared) => '$path/'.startsWith('${shared.path}/'));

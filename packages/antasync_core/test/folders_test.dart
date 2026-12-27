@@ -219,13 +219,155 @@ void main() {
     expect(() => anna.vault.files.delete('Trip'), throwsA(isA<FileOperationException>()));
   });
 
+  test('a private folder is not shared because it has the same name', () async {
+    final (:anna, :ben, id: _) = await shared();
+    // Ben syncs another folder, which has a private one with the name of the shared one.
+    final next = Directory('${ben.home.path}/Documents');
+    File('${next.path}/Trip/diary.txt')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('private');
+    final moved = ben.vault.changeFolder(next.path, move: false);
+    addTearDown(moved.close);
+    final engine = moved.engine();
+    await engine.sync();
+    await engine.sync();
+    engine.close();
+    await anna.sync();
+    expect(files(anna).keys, isNot(contains('Trip/diary.txt')));
+    expect(File('${next.path}/Trip/diary.txt').readAsStringSync(), 'private');
+    expect(File('${next.path}/Trip (2)/plan.txt').readAsStringSync(), 'one');
+
+    // The same on a new device of the one who shared the folder.
+    final phone = await anna.pair('Anna phone');
+    phone.write('Trip/phone.txt', 'private');
+    await phone.sync();
+    await ben.sync();
+    expect(files(phone), {
+      'Trip/plan.txt': 'one',
+      'Trip/pictures/a.txt': 'a',
+      'Trip (2)/phone.txt': 'private',
+      'private.txt': 'secret',
+    });
+    await anna.sync();
+    expect(files(anna).keys, contains('Trip (2)/phone.txt'));
+  });
+
+  test('a file with a link in its place is kept in the vault', () async {
+    final anna = await TestDevice.first(server, 'Anna');
+    anna.write('Trip/plan.txt', 'one');
+    anna.write('Trip/other.txt', 'two');
+    await anna.sync();
+    anna.delete('Trip/plan.txt');
+    Link(anna.file('Trip/plan.txt').path).createSync('/dev/null');
+    await anna.vault.sharing.share('Trip', me: 'Anna');
+    expect(
+      [for (final issue in (await anna.sync()).issues) (issue.kind, issue.path)],
+      [(IssueKind.link, 'Trip/plan.txt')],
+    );
+    Link(anna.file('Trip/plan.txt').path).deleteSync();
+    final phone = await anna.pair('Anna phone');
+    await phone.sync();
+    expect(files(phone), {'Trip/plan.txt': 'one', 'Trip/other.txt': 'two'});
+  }, testOn: '!windows');
+
+  test('the sharing does not end while files are missing here', () async {
+    final (:anna, :ben, :id) = await shared();
+    ben.write('Trip/big.txt', 'only on the server');
+    await ben.sync();
+    // Nothing can be written where the file belongs.
+    Link(anna.file('Trip/big.txt').path).createSync('/dev/null');
+    final incomplete = throwsA(isA<SharingException>().having((e) => e.problem, 'problem', SharingProblem.incomplete));
+    await expectLater(anna.vault.leaveFolder(id), incomplete);
+    Link(anna.file('Trip/big.txt').path).deleteSync();
+    await anna.vault.leaveFolder(id);
+    expect(anna.read('Trip/big.txt'), 'only on the server');
+    expect(await anna.vault.sharing.list(), isEmpty);
+  }, testOn: '!windows');
+
+  test('a folder can move into another one with its old name, and back', () async {
+    final (:anna, :ben, id: _) = await shared();
+    final phone = await ben.pair('Ben phone');
+    await phone.sync();
+    ben.rename('Trip', 'between');
+    Directory(ben.file('Trip').path).createSync();
+    ben.rename('between', 'Trip/2024');
+    await ben.sync();
+    expect((await phone.sync()).issues, isEmpty);
+    expect(files(phone), {'Trip/2024/plan.txt': 'one', 'Trip/2024/pictures/a.txt': 'a'});
+    ben.rename('Trip/2024', 'between');
+    Directory(ben.file('Trip').path).deleteSync();
+    ben.rename('between', 'Trip');
+    await ben.sync();
+    expect((await phone.sync()).issues, isEmpty);
+    expect(files(phone), {'Trip/plan.txt': 'one', 'Trip/pictures/a.txt': 'a'});
+    await anna.sync();
+    expect(files(anna).keys, contains('Trip/plan.txt'));
+  });
+
+  test(
+    'a private folder that differs from a shared one only in case is reported where it cannot be',
+    () async {
+      final (:anna, ben: _, id: _) = await shared();
+      final phone = await anna.pair('Anna phone', parent: TestDevice.caseless);
+      anna.write('trip/notes.txt', 'private');
+      await anna.sync();
+      final report = await phone.sync();
+      expect(
+        [for (final issue in report.issues) (issue.kind, issue.path)],
+        [(IssueKind.caseCollision, 'trip/notes.txt')],
+      );
+      expect(phone.read('Trip/notes.txt'), isNull);
+    },
+    skip: TestDevice.caseless == null ? 'Needs a folder that ignores case' : null,
+    testOn: 'linux',
+  );
+
+  test('a file in place of the folder above does not stop the sync', () async {
+    final (anna: _, :ben, id: _) = await shared();
+    Directory(ben.file('Holidays').path).createSync();
+    ben.rename('Trip', 'Holidays/Rome');
+    await ben.sync();
+    final phone = await ben.pair('Ben phone');
+    phone.write('Holidays', 'a file');
+    await phone.sync();
+    await phone.sync();
+    expect(files(phone), containsPair('Rome/plan.txt', 'one'));
+    expect(files(phone), containsPair('Holidays', 'a file'));
+  });
+
+  test('while the owner is locked, the others wait, and can leave', () async {
+    final (:anna, :ben, :id) = await shared();
+    server.setApproved(anna.vault.keys.vaultId, false);
+    final engine = ben.vault.engine();
+    final report = await engine.sync();
+    expect(report.issues.single.kind, IssueKind.sharedFolderRefused);
+    final watch = Stopwatch()..start();
+    expect(await engine.waitForRemoteChange(2), isFalse);
+    expect(watch.elapsed, greaterThan(const Duration(seconds: 1)));
+    engine.close();
+    await ben.vault.leaveFolder(id, force: true);
+    expect((await ben.sync()).issues, isEmpty);
+    expect(files(ben)['Trip/plan.txt'], 'one');
+  });
+
+  test('nonsense from someone who wants to get in does not lock out the owner', () async {
+    final (:anna, ben: _, :id) = await shared();
+    server.addBrokenMember(id, (await TestDevice.first(server, 'Eve')).vault.keys.vaultId);
+    final broken = (await anna.vault.sharing.members(id)).members.singleWhere((m) => !m.active);
+    expect(broken.code, isNull);
+    await anna.vault.sharing.removeMember(id, broken.id);
+    expect((await anna.vault.sharing.members(id)).members, hasLength(2));
+  });
+
   test('shared folders cannot be nested, and need a folder', () async {
     final (:anna, ben: _, id: _) = await shared();
     Matcher fails(SharingProblem problem) =>
         throwsA(isA<SharingException>().having((e) => e.problem, 'problem', problem));
     await expectLater(anna.vault.sharing.share('Trip/pictures', me: 'Anna'), fails(SharingProblem.nested));
-    await expectLater(anna.vault.sharing.share('', me: 'Anna'), fails(SharingProblem.noFolder));
-    await expectLater(anna.vault.sharing.share('private.txt', me: 'Anna'), fails(SharingProblem.noFolder));
+    for (final path in ['', '.', '..', 'private.txt', 'trip', '/etc', '.antasync-tmp']) {
+      await expectLater(anna.vault.sharing.share(path, me: 'Anna'), fails(SharingProblem.noFolder), reason: path);
+    }
+    await expectLater(anna.vault.sharing.share('./Trip/', me: 'Anna'), fails(SharingProblem.nested));
   });
 
   test('comparing everything again, or moving to another folder, loses nothing', () async {

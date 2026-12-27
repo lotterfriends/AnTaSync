@@ -60,6 +60,7 @@ get a code of their own instead.
 | `ANTASYNC_SETUP_TOKEN`                  | Your own setup token, at least 24 characters  | generated           |
 | `ANTASYNC_ADMIN_PASSWORD`               | Turns on the page for managing users, see below | off               |
 | `ANTASYNC_SMTP_URL`, `ANTASYNC_MAIL_FROM` | Mail server, also on the admin page, see below | off                 |
+| `ANTASYNC_URL`                          | Address of the server for the links in invitations to shared folders. Set it if the proxy does not pass on the name, or if the server also answers under names that are not yours | the name in the request |
 | `ANTASYNC_LOG_FILE`                     | Also write the messages of the server here    |                     |
 
 The server also delivers the homepage of the project from [`server/site`](server/site) at `/`, for example at

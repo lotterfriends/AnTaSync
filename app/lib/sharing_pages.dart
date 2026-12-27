@@ -275,21 +275,29 @@ class SharedFolderPage extends StatelessWidget {
 
   FolderSharing get _sharing => controller.vault!.sharing;
 
-  Future<({SharedFolder folder, List<SharedFolderMember> members, List<SharedFolderInvite> invites})> _load() async {
+  /// Without the members, there is an [error] in their place. It must not keep anyone from leaving.
+  Future<({SharedFolder folder, List<SharedFolderMember> members, List<SharedFolderInvite> invites, String? error})>
+  _load() async {
     final folder = (await _sharing.list()).where((folder) => folder.id == id).firstOrNull;
     if (folder == null) throw ApiException(403, 'no-access');
-    if (folder.code != null) {
-      return (folder: folder, members: const <SharedFolderMember>[], invites: const <SharedFolderInvite>[]);
+    var members = const <SharedFolderMember>[];
+    var invites = const <SharedFolderInvite>[];
+    String? error;
+    if (folder.code == null) {
+      try {
+        (:members, :invites) = await _sharing.members(id);
+      } on Exception catch (e) {
+        error = describeError(e);
+      }
     }
-    final (:members, :invites) = await _sharing.members(id);
-    return (folder: folder, members: members, invites: invites);
+    return (folder: folder, members: members, invites: invites, error: error);
   }
 
   @override
   Widget build(BuildContext context) => Loader(
     load: _load,
     builder: (context, loaded, reload) {
-      final (:folder, :members, :invites) = loaded;
+      final (:folder, :members, :invites, :error) = loaded;
       final name = p.posix.basename(folder.path ?? '');
       final colors = Theme.of(context).colorScheme;
 
@@ -400,11 +408,36 @@ class SharedFolderPage extends StatelessWidget {
               : 'Leave',
         );
         if (!yes || !context.mounted) return;
-        final navigator = Navigator.of(context);
+        // The last sync can take a while. Meanwhile, the user may go somewhere else.
         final messenger = ScaffoldMessenger.of(context);
+        final page = ModalRoute.of(context);
+        void close() {
+          if (page != null && page.isActive) page.navigator!.removeRoute(page);
+        }
+
         try {
           await controller.leaveFolder(id);
-          navigator.pop();
+          close();
+        } on SharingException catch (e) {
+          if (e.problem != SharingProblem.incomplete || !context.mounted) {
+            messenger.showSnackBar(SnackBar(content: Text('$name: ${describeError(e)}')));
+            return;
+          }
+          final anyway = await confirm(
+            context,
+            title: 'Some files are missing here',
+            text:
+                'Not all files of the folder are on this device, for example because there was no room for them. '
+                '${folder.owner ? 'If you stop sharing now, the server deletes them.' : 'If you leave now, you do not get them any more.'}',
+            action: folder.owner ? 'Stop sharing anyway' : 'Leave anyway',
+          );
+          if (!anyway) return;
+          try {
+            await controller.leaveFolder(id, force: true);
+            close();
+          } on Exception catch (e) {
+            messenger.showSnackBar(SnackBar(content: Text(describeError(e))));
+          }
         } on Exception catch (e) {
           messenger.showSnackBar(SnackBar(content: Text(describeError(e))));
         }
@@ -443,7 +476,7 @@ class SharedFolderPage extends StatelessWidget {
                   trailing: Wrap(
                     children: [
                       TextButton(onPressed: () => remove(member), child: const Text('Decline')),
-                      TextButton(onPressed: () => admit(member), child: const Text('Let in')),
+                      if (member.code != null) TextButton(onPressed: () => admit(member), child: const Text('Let in')),
                     ],
                   ),
                 ),
@@ -463,7 +496,8 @@ class SharedFolderPage extends StatelessWidget {
                       )
                     : null,
               ),
-            if (folder.owner) ...[
+            if (error != null) Text(error),
+            if (folder.owner && error == null) ...[
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
@@ -494,16 +528,21 @@ class SharedFolderPage extends StatelessWidget {
                 ),
             ],
             const Divider(),
-            ListTile(
-              leading: const Icon(Icons.logout),
-              title: Text(
-                folder.code != null
-                    ? 'Withdraw'
-                    : folder.owner
-                    ? 'Stop sharing'
-                    : 'Leave this folder',
+            ListenableBuilder(
+              listenable: controller,
+              builder: (context, _) => ListTile(
+                enabled: !controller.leaving.contains(id),
+                subtitle: controller.leaving.contains(id) ? const Text('Syncing the last changes …') : null,
+                leading: const Icon(Icons.logout),
+                title: Text(
+                  folder.code != null
+                      ? 'Withdraw'
+                      : folder.owner
+                      ? 'Stop sharing'
+                      : 'Leave this folder',
+                ),
+                onTap: leave,
               ),
-              onTap: leave,
             ),
           ],
         ),
