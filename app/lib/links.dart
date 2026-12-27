@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 class AppLinks extends ChangeNotifier {
   static const _channel = MethodChannel('antasync/links');
 
+  AppLinks([this._link]);
+
   String? _link;
 
   Future<void> init() async {
@@ -23,10 +25,11 @@ class AppLinks extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The last link, once.
-  String? take() {
+  /// The last link, once, if [parse] knows what it is.
+  T? take<T extends Object>(T? Function(String) parse) {
     final link = _link;
-    _link = null;
-    return link;
+    final parsed = link == null ? null : parse(link);
+    if (parsed != null) _link = null;
+    return parsed;
   }
 }

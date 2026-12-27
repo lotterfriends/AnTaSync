@@ -36,5 +36,30 @@
     "server": "https://sync.example.org",
     "invite": "einladung",
     "code": "antasync1:eyJzIjoiaHR0cHM6Ly9zeW5jLmV4YW1wbGUub3JnIiwiayI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJpIjoiZWlubGFkdW5nIn0"
+  },
+  "folder": {
+    "key": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+    "id": "19439cc473360abbbe189108938d2164",
+    "place": {
+      "json": "{\"me\":\"Änne\",\"key\":\"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8\",\"path\":\"Reisen/Rom\"}",
+      "sealed": "ZuepH8hCRxQRNLrKoIyjKx-xS4IHNjNJ-1FdOymnoa3RtuGMhvVqZhNFrl2Y3RDPjO9Qai2NEwpRsMVCNPM4sMpz40uhRxD7zu6AMr27ZCVVkRDm2GkmznV5laYjDZa4AkV7K4dtHr_FWUZgT6P4AS6l"
+    },
+    "member": {
+      "id": "000102030405060708090a0b0c0d0e0f",
+      "name": "Änne",
+      "sealed": "0qdW6F0RWkPWkd0l_28QJr7Q_ajigJqddzCMvEcikCfS"
+    },
+    "link": {
+      "url": "https://sync.example.org/folder/#QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+      "token": "vexwmbzAoBYXI5tCmrHsZKy0HeFL04-Q-NwWG0RTEE4",
+      "json": "{\"key\":\"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8\",\"name\":\"Rom\"}",
+      "box": "sZAPgtQ343yI5q8M266LC0suM9pwK-e-AHrnkBNwgEnF7EVZ3_3lODlRIcxBZvL0QUQSrS1nhxoH8IJQ79uQJ8RIZjdWt0nDR5jb_nGV6flqnKpUHSNpbIMcliVodA"
+    },
+    "grant": {
+      "privateKey": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgzepSRAih6UCCH8WxsESwgQzImYwtpNVfT6mDFnabpfmhRANCAAQvTkDFRT2b5ljXvUKdOeNywWDNSnLbNW7SBFcGG8lBvRDhPG4BSUAqjgWvl2hGdejz_NbuJPiwirm3KRo_zlEt",
+      "publicKey": "BC9OQMVFPZvmWNe9Qp0543LBYM1Kcts1btIEVwYbyUG9EOE8bgFJQCqOBa-XaEZ16PP81u4k-LCKubcpGj_OUS0",
+      "code": "17585 95016 24487 77956",
+      "sealed": "eyJwdWJsaWNLZXkiOiJCTjY5T3JzblpqUnFQUzFuOVRfemF3T0hxR0VwTUpwWXo4Z1BCdnZRTzRkb2JoM0Uxc2FjSkR4VjlMMnVVdzJxRmpJWC00RzNONU1VNE51OVlkclNpVVEiLCJib3giOiJVN0RSbDZNSS1UUWp4TURUZzhYSmdMQnhHSWs2NkxXVll4TGNRYTR1RGxxbmVqR0lGNmx5T3RQUHNKeVRjc2xfaVd5QTRIeUwxb1dpZTZscFRxWE1yWTBmWlZuaEN0N3pZRkFGalZubktMeVlpQzIyWVpBSHkxZ0F5MjFOLUEifQ"
+    }
   }
 }

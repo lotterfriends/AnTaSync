@@ -21,7 +21,11 @@ enum EntryState {
   remoteOnly,
 }
 
-typedef FolderEntry = ({String path, bool isFolder, int size, DateTime? modified, EntryState state});
+/// [shared] is only true for the shared folder itself, not for what is in it.
+typedef FolderEntry = ({String path, bool isFolder, int size, DateTime? modified, EntryState state, bool shared});
+
+/// A shared folder in the synced one, which has a sync state of its own.
+typedef SharedPlace = ({String path, String statePath});
 
 /// A file operation that is refused, with the reason.
 class FileOperationException implements Exception {
@@ -38,20 +42,36 @@ enum FileOperationError {
 
   /// The folder to sync contains the settings of AnTaSync, or the other way round.
   containsSettings,
+
+  /// It is a shared folder, or contains one. It would be gone here, but not for the others.
+  shared,
+
+  /// A shared folder cannot be in another one.
+  intoShared,
 }
 
 /// Shows and changes the synced folder for a user interface. Changes are plain changes to local
 /// files: the sync picks them up like those of any other program.
 class FileManager {
-  FileManager(String root, this._statePath) : _folder = LocalFolder(root);
+  FileManager(String root, this._statePath, [this._shared = const []]) : _folder = LocalFolder(root);
 
   final LocalFolder _folder;
   final String _statePath;
+  final List<SharedPlace> _shared;
 
   String absolute(String path) => path.isEmpty ? _folder.root : _folder.absolute(path);
 
   /// What is in the folder [dir], and what is about to arrive there. Folders first, then by name.
   List<FolderEntry> list(String dir) {
+    for (final shared in _shared) {
+      if (!'$dir/'.startsWith('${shared.path}/')) continue;
+      final inside = FileManager(absolute(shared.path), shared.statePath);
+      return [
+        for (final e in inside.list(dir == shared.path ? '' : dir.substring(shared.path.length + 1)))
+          _within(shared.path, e),
+      ];
+    }
+    final sharedPaths = {for (final shared in _shared) shared.path};
     final prefix = dir.isEmpty ? '' : '$dir/';
     final entries = <String, FolderEntry>{};
     final state = SyncState(_statePath);
@@ -68,7 +88,14 @@ class FileManager {
         if (isIgnoredName(name) || entity is Link) continue;
         final path = '$prefix$name';
         if (entity is Directory) {
-          entries[name] = (path: path, isFolder: true, size: 0, modified: null, state: EntryState.synced);
+          entries[name] = (
+            path: path,
+            isFolder: true,
+            size: 0,
+            modified: null,
+            state: EntryState.synced,
+            shared: sharedPaths.contains(path),
+          );
           continue;
         }
         if (_fileEntry(path, bases[path]) case final entry?) entries[name] = entry;
@@ -76,7 +103,7 @@ class FileManager {
       for (final path in state.livePathsBelow(prefix)) {
         final parts = path.substring(prefix.length).split('/');
         // A file with a base was here before: it was deleted, not waiting to arrive.
-        if (bases.containsKey(path)) continue;
+        if (bases.containsKey(path) || withParents(path).any(sharedPaths.contains)) continue;
         entries.putIfAbsent(
           parts.first,
           () => (
@@ -85,6 +112,7 @@ class FileManager {
             size: 0,
             modified: null,
             state: EntryState.remoteOnly,
+            shared: false,
           ),
         );
       }
@@ -93,6 +121,16 @@ class FileManager {
     }
     return entries.values.toList()..sort(_compare);
   }
+
+  /// The [entry] of the shared folder at [place], as the user sees it.
+  static FolderEntry _within(String place, FolderEntry entry) => (
+    path: '$place/${entry.path}',
+    isFolder: entry.isFolder,
+    size: entry.size,
+    modified: entry.modified,
+    state: entry.state,
+    shared: false,
+  );
 
   FolderEntry? _fileEntry(String path, Base? base) {
     final info = _folder.stat(path);
@@ -103,6 +141,7 @@ class FileManager {
       size: info.size,
       modified: DateTime.fromMicrosecondsSinceEpoch(info.modifiedUs),
       state: base != null && info.matches(base) ? EntryState.synced : EntryState.pending,
+      shared: false,
     );
   }
 
@@ -123,10 +162,11 @@ class FileManager {
   /// Some systems write `ü` as two characters, others as one.
   static String _searchable(String text) => unorm.nfc(text).toLowerCase();
 
-  /// Reads the state once and looks closer only at what matches, unlike [list] for each folder.
-  List<FolderEntry> _search(List<String> words) {
+  /// Reads the state once and looks closer only at what matches, unlike [list] for each folder. [place] is where the root
+  /// is for the user, if it is a shared folder.
+  List<FolderEntry> _search(List<String> words, [String place = '']) {
     bool matches(String path) {
-      final whole = _searchable(path);
+      final whole = _searchable(place.isEmpty ? path : '$place/$path');
       final name = p.posix.basename(whole);
       return words.every(whole.contains) && words.any(name.contains);
     }
@@ -141,6 +181,7 @@ class FileManager {
       state.close();
     }
 
+    final sharedPaths = {for (final shared in _shared) shared.path};
     final found = <FolderEntry>[];
     final here = <String>{};
     final folders = [''];
@@ -158,9 +199,22 @@ class FileManager {
         final path = dir.isEmpty ? name : '$dir/$name';
         here.add(path);
         if (entity is Directory) {
-          folders.add(path);
+          final isShared = sharedPaths.contains(path);
+          if (isShared) {
+            final inside = FileManager(absolute(path), _shared.firstWhere((shared) => shared.path == path).statePath);
+            found.addAll([for (final entry in inside._search(words, path)) _within(path, entry)]);
+          } else {
+            folders.add(path);
+          }
           if (matches(path)) {
-            found.add((path: path, isFolder: true, size: 0, modified: null, state: EntryState.synced));
+            found.add((
+              path: path,
+              isFolder: true,
+              size: 0,
+              modified: null,
+              state: EntryState.synced,
+              shared: isShared,
+            ));
           }
         } else if (matches(path)) {
           if (_fileEntry(path, bases[path]) case final entry?) found.add(entry);
@@ -169,11 +223,18 @@ class FileManager {
     }
     for (final path in live) {
       // As in [list].
-      if (bases.containsKey(path)) continue;
+      if (bases.containsKey(path) || withParents(path).any(sharedPaths.contains)) continue;
       // If a folder is known, those above it are as well.
       for (final part in withParents(path).takeWhile(here.add)) {
         if (!matches(part)) continue;
-        found.add((path: part, isFolder: part != path, size: 0, modified: null, state: EntryState.remoteOnly));
+        found.add((
+          path: part,
+          isFolder: part != path,
+          size: 0,
+          modified: null,
+          state: EntryState.remoteOnly,
+          shared: false,
+        ));
       }
     }
     return found..sort(_compare);
@@ -206,6 +267,23 @@ class FileManager {
     }
   }
 
+  /// Whether there is a folder at [path], spelled exactly like this.
+  bool isFolder(String path) => withParents(path).every((part) {
+    final folder = Directory(absolute(part));
+    final entries = folder.parent.existsSync()
+        ? folder.parent.listSync(followLinks: false)
+        : const <FileSystemEntity>[];
+    return entries.any((entry) => entry is Directory && p.basename(entry.path) == p.posix.basename(part));
+  });
+
+  /// Whether [path] is a shared folder or lies in one.
+  bool isInShared(String path) => _shared.any((shared) => '$path/'.startsWith('${shared.path}/'));
+
+  /// Whether a link for downloads can lead there. Files in shared folders have other keys than the vault.
+  bool canLink(String path) => !isInShared(path) && !_hasShared(path);
+
+  bool _hasShared(String path) => _shared.any((shared) => '${shared.path}/'.startsWith('$path/'));
+
   void createFolder(String dir, String name) {
     final path = _child(dir, name);
     _requireFree(path);
@@ -235,6 +313,10 @@ class FileManager {
     final target = _child(dir, name);
     if (target == path) return;
     if (target.startsWith('$path/')) throw FileOperationException(FileOperationError.intoItself);
+    if (_hasShared(path) &&
+        _shared.any((shared) => !'${shared.path}/'.startsWith('$path/') && '$target/'.startsWith('${shared.path}/'))) {
+      throw FileOperationException(FileOperationError.intoShared);
+    }
     _requireFree(target);
     final full = absolute(path);
     FileSystemEntity.isDirectorySync(full)
@@ -243,6 +325,7 @@ class FileManager {
   }
 
   void delete(String path) {
+    if (_hasShared(path)) throw FileOperationException(FileOperationError.shared);
     final full = absolute(path);
     FileSystemEntity.isDirectorySync(full) ? Directory(full).deleteSync(recursive: true) : File(full).deleteSync();
   }

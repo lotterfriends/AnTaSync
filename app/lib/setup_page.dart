@@ -50,13 +50,15 @@ class _SetupPageState extends State<SetupPage> {
 
   void _openLink() {
     if (_busy) return;
-    final link = widget.links?.take();
-    if (link != null) _takeInvitation(link);
+    // One to a shared folder has to wait until this device is set up.
+    if (widget.links?.take(Invitation.tryParse) case final invitation?) _useInvitation(invitation);
   }
 
   void _takeInvitation(String text) {
-    final invitation = Invitation.tryParse(text);
-    if (invitation == null) return;
+    if (Invitation.tryParse(text) case final invitation?) _useInvitation(invitation);
+  }
+
+  void _useInvitation(Invitation invitation) {
     _server.text = '${invitation.server}';
     _token.text = invitation.code;
     setState(() {
@@ -226,7 +228,8 @@ class _SetupPageState extends State<SetupPage> {
               _field(
                 _token,
                 'Setup token, or code of your invitation',
-                help: 'You can also paste the link of the invitation. The setup token is on the server, in the file '
+                help:
+                    'You can also paste the link of the invitation. The setup token is on the server, in the file '
                     'setup-token in the data folder.',
                 secret: true,
               ),

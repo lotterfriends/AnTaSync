@@ -226,4 +226,10 @@ void main() {
     expect(a.store.load()!.folder, fresh.config.folder);
     expect(() => fresh.changeFolder(moved.config.folder, move: true), refuses(FileOperationError.exists));
   });
+
+  test('links do not lead into shared folders, or to what contains one', () {
+    final files = FileManager('/synced', '/state', [(path: 'Trips/Rome', statePath: '/other')]);
+    expect(['Trips', 'Trips/Rome', 'Trips/Rome/a.txt'].where(files.canLink), isEmpty);
+    expect(['Trips/Rome2', 'Trips/a.txt', 'Rome'].every(files.canLink), isTrue);
+  });
 }

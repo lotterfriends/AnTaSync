@@ -119,6 +119,8 @@ class SyncState {
     );
   }
 
+  bool isLive(String path) => !(remote(path)?.manifest.deleted ?? true);
+
   void setRemote(Remote remote) {
     _db.execute(
       'INSERT INTO remote VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET '

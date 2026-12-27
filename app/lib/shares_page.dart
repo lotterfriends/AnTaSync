@@ -140,7 +140,7 @@ class SharesPage extends StatelessWidget {
               child: Padding(
                 padding: EdgeInsets.all(24),
                 child: Text(
-                  'There are no links. Create one with “Share a download link” in the menu of a file or folder.',
+                  'There are no links. Create one with “Create a download link” in the menu of a file or folder.',
                   textAlign: TextAlign.center,
                 ),
               ),

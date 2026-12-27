@@ -7,6 +7,7 @@ import 'package:watcher/watcher.dart';
 import 'api.dart';
 import 'engine.dart';
 import 'manifest.dart';
+import 'vault_engine.dart';
 
 enum SyncPhase { starting, syncing, idle, offline, busy, needsAttention }
 
@@ -15,7 +16,15 @@ enum SyncProblem { signedOut, notApproved, folderMissing, massDeletion, serverRo
 
 /// What the user gets to see. Plain data, so that it can cross isolates.
 class SyncStatus {
-  const SyncStatus(this.phase, {this.lastSync, this.progress, this.problem, this.detail = '', this.issues = const []});
+  const SyncStatus(
+    this.phase, {
+    this.lastSync,
+    this.progress,
+    this.problem,
+    this.detail = '',
+    this.issues = const [],
+    this.requests = const [],
+  });
 
   final SyncPhase phase;
   final DateTime? lastSync;
@@ -23,6 +32,9 @@ class SyncStatus {
   final SyncProblem? problem;
   final String detail;
   final List<SyncIssue> issues;
+
+  /// Shared folders of this user that others want to get into.
+  final List<String> requests;
 }
 
 /// Translates what [SyncEngine.sync] throws, or returns null for a bug.
@@ -51,7 +63,7 @@ class SyncLoop {
   static const _rescanInterval = Duration(minutes: 10);
   static const _longPollSeconds = 45;
 
-  final SyncEngine _engine;
+  final VaultEngine _engine;
   final String _folder;
   final _status = StreamController<SyncStatus>.broadcast();
   final _done = Completer<void>();
@@ -96,7 +108,7 @@ class SyncLoop {
         _emit(SyncStatus(SyncPhase.syncing, lastSync: _engine.lastSync));
         final report = await _engine.sync(allowMassDeletion: allowMassDeletion);
         failures = 0;
-        _emit(SyncStatus(SyncPhase.idle, lastSync: _engine.lastSync, issues: report.issues));
+        _emit(SyncStatus(SyncPhase.idle, lastSync: _engine.lastSync, issues: report.issues, requests: report.requests));
         // Without a working watcher, look more often. Not for a full vault: every look reads the files again.
         pause = _watch == null || report.issues.any((issue) => issue.kind != IssueKind.quota)
             ? const Duration(minutes: 1)
