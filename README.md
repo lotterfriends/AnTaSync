@@ -120,7 +120,7 @@ They are personal data, so mention them in your privacy policy. Without the pass
 are approved at once. Vaults that still wait at that point keep waiting.
 
 **Page for users:** at `/account`, users can sign in to see their storage and devices, search, look at, edit and download their
-files, make and withdraw links for downloads, remove a device, or delete everything. For this, the server has to send email.
+files, make and withdraw links for downloads, lock out a device, or delete everything. It looks like the app. For this, the server has to send email.
 Enter the mail server on the admin page, or without that page in the environment. What is entered on the page comes first.
 
     ANTASYNC_SMTP_URL=smtps://user:password@mail.example.org
@@ -249,10 +249,10 @@ removes the folder from its device. The other devices and the server keep it.
   for good. After a deletion, the last content can still be restored for 30 days. This applies to all devices, and to the
   name of the file: after renaming it, turn it off again. The command is `antasync versioning PATH off`, or `on`. The
   server has to be up to date for this.
-- **Download links:** choose “Create a download link” in the menu of a file or folder, on a PC or on Android, or “Share” on the page
+- **Download links:** choose “Create a download link” in the menu of a file or folder, in the app or on the page
   for users, and when the link should stop working.
   Anybody with the link can then download the files in the browser, as they are now and without an account. A folder comes as a ZIP file,
-  or file by file. The button “Download links” in **Files** lists the links, to copy them again or to withdraw them. As long as
+  or file by file. The button “Links” in **Files** lists the links, to copy them again or to withdraw them. As long as
   a link works, its files take up room on the server, even if you change or delete them. The key is part of the link, so only send
   it to people who may have the files. The commands are `antasync link PATH --days 7`, `antasync links` and `antasync unlink LINK`. The
   server has to be up to date for this, and to be at the top of its address, as in `https://sync.example.org`.

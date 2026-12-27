@@ -1,7 +1,9 @@
+import { fileIcon, folderIcon, icon } from './icons.js';
 import { makeLink, openLink } from './links.js';
 import { renderMarkdown } from './markdown.js';
 import { search } from './search.js';
 import { CHUNK_SIZE, decodeRecoveryKey, VaultKeys } from './vault.js';
+import { formatAge, formatSize, formatTime, ORDERS, sortEntries } from './view.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const ask = $('#ask');
@@ -11,6 +13,8 @@ const unlock = $('#unlock');
 const browser = $('#browser');
 const preview = $('#preview');
 const searchField = $('#search');
+const menu = $('#menu');
+const question = $('#question');
 const shareDialog = $('#share');
 const newLink = $('#new-link');
 /** What the dialog is about to share. */
@@ -22,6 +26,9 @@ const PICTURES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif:
 const MARKDOWN = new Set(['md', 'markdown']);
 const TEXTS = new Set(['txt', 'text', 'csv', 'tsv', 'log', 'json', 'xml', 'yaml', 'yml', 'ini', 'conf', 'cfg', 'toml', 'properties', 'env']);
 const MAX_PREVIEW = 20e6;
+/** What the list shows a small version of. Each has to be loaded as a whole for that, so large ones only get an icon. */
+const THUMBNAILS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp']);
+const MAX_THUMBNAIL = 5e6;
 const MAX_EDIT = 1e6;
 
 /** The code that was asked for. Kept in the tab, because a phone may drop the page while the user looks at the email. */
@@ -42,6 +49,12 @@ let files = [];
 /** How many shared folders do not decrypt. */
 let unreadable = 0;
 let folder = '';
+/** How the files are shown. */
+let order = 'name';
+let isReversed = false;
+let isGrid = false;
+/** The page that the links were opened from. */
+let linksFrom = 'files';
 /**
  * The vault, followed by the shared folders in it. Each has keys of its own, and `route` is where its files are on the
  * server. `known` has the latest version by file id, undefined if it is damaged, and `cursor` is how far the changes of
@@ -66,7 +79,8 @@ const MESSAGES = {
   'storage-full': 'The server is out of storage.',
 };
 
-async function send(method, path, body) {
+/** What fails in the background does not lead to the page for signing in. */
+async function send(method, path, body, isInBackground = false) {
   let res;
   try {
     res = await fetch(`/v1/account${path}`, { method, body: body instanceof Uint8Array ? body : body && JSON.stringify(body) });
@@ -78,7 +92,7 @@ async function send(method, path, body) {
   if (error in MESSAGES) throw new Failure(MESSAGES[error]);
   if (detail === 'email') throw new Failure('This is not an email address.');
   if (error === 'conflict') throw Object.assign(new Failure('This file was changed in the meantime.'), { code: error });
-  if (res.status === 401) {
+  if (res.status === 401 && !isInBackground) {
     // Signing in would close the file, and the text would be lost.
     if (isUnsaved()) throw new Failure('You are not signed in any more. Copy your text, then reload the page and sign in again.');
     showLogin();
@@ -114,20 +128,80 @@ async function attempt(area, work) {
   }
 }
 
-function formatSize(bytes) {
-  const units = ['bytes', 'KB', 'MB', 'GB', 'TB'];
-  let unit = 0;
-  for (; bytes >= 1000 && unit < units.length - 1; unit++) bytes /= 1000;
-  return `${bytes.toLocaleString('en', { maximumFractionDigits: unit && bytes < 100 ? 1 : 0 })} ${units[unit]}`;
-}
-
-const formatTime = (time) => new Date(time).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
-
 function element(tag, properties = {}, ...children) {
   const node = Object.assign(document.createElement(tag), properties);
   node.append(...children);
   return node;
 }
+
+function iconButton(name, label, action, isDisabled = false) {
+  const button = element('button', { type: 'button', className: 'round', title: label, disabled: isDisabled }, icon(name));
+  button.setAttribute('aria-label', label);
+  button.addEventListener('click', action);
+  return button;
+}
+
+/** Shows `items` next to `anchor`, or on a phone at the bottom. `head` says there what they are for. */
+function showMenu(anchor, head, items) {
+  $('#menu-head').replaceChildren(...head);
+  $('ul', menu).replaceChildren(
+    ...items.map(({ name, label, isChosen, action }) => {
+      const button = element('button', { type: 'button' }, name ? icon(name) : '', label);
+      if (isChosen) button.setAttribute('aria-current', 'true');
+      button.addEventListener('click', () => {
+        menu.close();
+        action();
+      });
+      return element('li', {}, button);
+    }),
+  );
+  menu.showModal();
+  const { left, right, top, bottom } = anchor.getBoundingClientRect();
+  const { offsetWidth: width, offsetHeight: height } = menu;
+  menu.style.left = `${left + width > innerWidth - 8 ? Math.max(8, right - width) : left}px`;
+  menu.style.top = `${bottom + height > innerHeight - 8 ? Math.max(8, top - height) : bottom}px`;
+}
+
+// A click next to it.
+menu.addEventListener('click', ({ target }) => target === menu && menu.close());
+window.addEventListener('resize', () => menu.close());
+
+/** Whether the user agrees. */
+function agree(title, text, action, isDangerous = true) {
+  const yes = $('[name=yes]', question);
+  $('h2', question).textContent = title;
+  $('p', question).textContent = text;
+  yes.textContent = action;
+  yes.classList.toggle('danger', isDangerous);
+  question.returnValue = '';
+  question.showModal();
+  return new Promise((done) => question.addEventListener('close', () => done(question.returnValue === 'yes'), { once: true }));
+}
+
+$('[name=yes]', question).addEventListener('click', () => question.close('yes'));
+$('[name=cancel]', question).addEventListener('click', () => question.close());
+
+/** `tab` is where the page belongs in the navigation. */
+function showPage(name, tab = name) {
+  for (const page of document.querySelectorAll('.page')) page.hidden = page.id !== name;
+  for (const button of document.querySelectorAll('#tabs button')) {
+    if (button.value === tab) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  $('.error', account).textContent = '';
+  scrollTo(0, 0);
+}
+
+for (const button of document.querySelectorAll('#tabs button')) button.addEventListener('click', () => showPage(button.value));
+
+function openLinks(from) {
+  linksFrom = from;
+  showPage('links', from);
+}
+
+$('#open-links').addEventListener('click', () => openLinks('files'));
+$('#links-tile button').addEventListener('click', () => openLinks('settings'));
+$('#leave-links').addEventListener('click', () => showPage(linksFrom));
 
 // --- Signing in ---
 
@@ -138,18 +212,21 @@ function forget() {
   spaces = [];
   folder = '';
   searchField.value = '';
-  preview.close();
-  shareDialog.close();
+  thumbnails.clear();
+  stopThumbnails();
+  for (const dialog of [preview, shareDialog, menu, question]) dialog.close();
   unlock.reset();
+  $('#files h1').textContent = 'AnTaSync';
+  $('#up').hidden = true;
   // Nothing that was decrypted stays in the page. The buttons to copy hold the links, with their secrets.
-  for (const node of ['#trail', '#found', '#entries', '#devices', '#shares', '#share-title', '#made-link h2']) $(node).replaceChildren();
+  for (const node of ['#trail', '#found', '#entries', '#damaged', '#device-list', '#shares', '#share-title', '#made-link h2', '#menu-head', '#question p', '#question-title']) $(node).replaceChildren();
 }
 
 function showLogin() {
   forget();
   vaults = [];
   vault = undefined;
-  account.hidden = $('#menu').hidden = enter.hidden = true;
+  account.hidden = enter.hidden = true;
   $('#login').hidden = ask.hidden = false;
   ask.elements.email.focus();
 }
@@ -201,7 +278,6 @@ $('#sign-out').addEventListener('click', () =>
 
 async function load() {
   ({ vaults } = await get('/vaults'));
-  $('#none').hidden = vaults.length > 0;
   $('#choice').hidden = vaults.length < 2;
   $('#choice select').replaceChildren(
     ...vaults.map((v) => element('option', { value: v.vaultId, textContent: `${v.vaultId.slice(0, 8)}, since ${formatTime(v.createdAt)}` })),
@@ -212,8 +288,10 @@ async function load() {
 async function show(chosen) {
   if (keys && keys.vaultId !== chosen?.vaultId) forget();
   vault = chosen;
-  $('#vault').hidden = !vault;
-  if (!vault) return;
+  $('#none').hidden = vault !== undefined;
+  $('#tabs').hidden = !vault;
+  for (const tile of document.querySelectorAll('.of-vault')) tile.hidden = !vault;
+  if (!vault) return showPage('settings');
   $('#choice select').value = vault.vaultId;
   $('#waiting').hidden = vault.approved;
   unlock.hidden = !vault.approved || keys !== undefined;
@@ -222,7 +300,7 @@ async function show(chosen) {
   $('#vault-id').textContent = vault.vaultId;
 
   const { used, old, limit } = vault.usage;
-  const progress = $('#vault progress');
+  const progress = $('#settings progress');
   progress.hidden = limit === null;
   if (limit !== null) progress.value = Math.min(1, used / limit);
   $('#usage').textContent =
@@ -230,31 +308,36 @@ async function show(chosen) {
     (old ? `, ${formatSize(old)} of it by older versions and deleted files` : '');
 
   const names = await Promise.all(vault.devices.map((d) => keys?.openDeviceName(d.deviceId, d.encName)));
-  $('#devices').replaceChildren(
+  $('#device-list').replaceChildren(
     ...vault.devices.map((device, i) => {
       const name = names[i] ?? (keys ? 'Unknown device' : `Device ${i + 1}, name encrypted`);
-      const remove = element('button', { type: 'button', className: 'danger', textContent: 'Remove' });
-      remove.addEventListener('click', () => {
-        if (!confirm(`Remove “${name}”? It loses access to the server. The files on it stay there.`)) return;
+      const remove = iconButton('block', 'Lock out', async () => {
+        const text = 'From now on the device cannot load or change anything. It keeps the files and keys it already has.';
+        if (!(await agree(`Lock out ${name}?`, text, 'Lock out'))) return;
         attempt(account, async () => {
           await send('DELETE', `/vaults/${vault.vaultId}/devices/${device.deviceId}`);
           await load();
         });
       });
-      const seen = element('p', { className: 'seen', textContent: `Last seen ${formatTime(device.lastSeen)}` });
-      return element('li', {}, element('div', {}, element('p', { className: 'entry', textContent: name }), seen), remove);
+      return tile('devices', name, `Last connected ${formatTime(device.lastSeen)}`, remove);
     }),
-    ...(vault.devices.length ? [] : [element('li', { textContent: 'No device is connected.' })]),
   );
+  $('#no-devices').hidden = vault.devices.length > 0;
   await showLinks();
 }
+
+const tile = (name, title, details, ...buttons) =>
+  element('li', {}, icon(name), element('div', {}, element('p', { textContent: title }), element('p', { className: 'hint', textContent: details })), ...buttons);
 
 $('#choice select').addEventListener('change', (event) =>
   attempt(account, () => show(vaults.find((v) => v.vaultId === event.target.value))),
 );
 
-$('#delete').addEventListener('click', () => {
-  if (!confirm(`Delete all ${formatSize(vault.usage.used)} on the server for good? This cannot be undone.`)) return;
+$('#delete').addEventListener('click', async () => {
+  const text =
+    `This erases ${formatSize(vault.usage.used)}: your files, their older versions, your devices, and what the operator noted down about ` +
+    'you. The files on your devices stay there. This cannot be undone.';
+  if (!(await agree('Delete all data on the server?', text, 'Delete everything'))) return;
   attempt(account, async () => {
     await send('DELETE', `/vaults/${vault.vaultId}`);
     await load();
@@ -375,83 +458,223 @@ function showEntries(path) {
   // The folder may be gone, together with the ones above it.
   while (path && !files.some((file) => file.path.startsWith(`${path}/`))) path = parentOf(path);
   folder = path;
-  $('#no-files').hidden = files.length > 0;
   const found = search(files, searchField.value);
-  $('#trail').hidden = found !== undefined;
+  $('#trail').hidden = $('#quick').hidden = found !== undefined;
+  $('#end-search').hidden = found === undefined;
+  $('#up').hidden = !path && !found;
+  $('#files h1').textContent = found ? 'Search' : path ? path.split('/').at(-1) : 'AnTaSync';
   $('#found').textContent = found ? describeFound(found) : '';
-  if (found) return showFound(found);
+  if (found) return showRows([...found.folders.map(([path]) => folderAt(path)), ...found.files], true);
   const depth = path ? path.split('/').length : 0;
-  const folders = new Map();
+  const folders = new Set();
   const here = [];
   for (const file of files) {
     if (path && !file.path.startsWith(`${path}/`)) continue;
     const parts = file.path.split('/');
     if (parts.length === depth + 1) here.push(file);
-    else folders.set(parts[depth], (folders.get(parts[depth]) ?? 0) + 1);
+    else folders.add(parts[depth]);
   }
   const byName = new Intl.Collator(undefined, { numeric: true }).compare;
 
   const crumbs = path ? path.split('/') : [];
-  const trail = ['All files', ...crumbs].map((name, i) => {
-    const button = element('button', { type: 'button', textContent: name });
-    button.addEventListener('click', () => openFolder(crumbs.slice(0, i).join('/')));
+  const trail = ['AnTaSync', ...crumbs].map((name, i) => {
+    const button = element('button', { type: 'button', }, i ? '' : icon('home'), name);
+    button.addEventListener('click', () => goTo(crumbs.slice(0, i).join('/')));
     if (i === crumbs.length) button.setAttribute('aria-current', 'page');
     return button;
   });
-  $('#trail').replaceChildren(...trail.flatMap((button, i) => (i ? ['/', button] : [button])));
+  $('#trail').replaceChildren(...trail.flatMap((button, i) => (i ? [icon('chevron-right'), button] : [button])));
 
-  $('#entries').replaceChildren(
-    ...[...folders].sort(([a], [b]) => byName(a, b)).map(([name, count]) => folderRow(path ? `${path}/${name}` : name, count)),
-    ...here.sort((a, b) => byName(a.path, b.path)).map((file) => fileRow(file, nameOf(file))),
-  );
+  showRows([
+    ...[...folders].sort(byName).map((name) => folderAt(path ? `${path}/${name}` : name)),
+    ...here.sort((a, b) => byName(a.path, b.path)),
+  ]);
 }
+
+const folderAt = (path) => ({ path, isFolder: true, isShared: spaces.slice(1).some((space) => space.path === path) });
 
 function describeFound({ folders, files }) {
   const count = folders.length + files.length;
-  if (!count) return 'Nothing found.';
+  if (!count) return '';
   return count > MAX_FOUND ? `The first ${MAX_FOUND} of ${count} results` : count === 1 ? '1 result' : `${count} results`;
 }
 
-function showFound({ folders, files }) {
-  const rows = [
-    ...folders.map(([path, count]) => [path, () => folderRow(path, count)]),
-    ...files.map((file) => [file.path, () => fileRow(file, nameOf(file))]),
-  ];
-  $('#entries').replaceChildren(
-    ...rows.slice(0, MAX_FOUND).map(([path, makeRow]) => {
-      const parent = parentOf(path);
-      const place = element('button', { type: 'button', className: 'place', textContent: parent || 'All files' });
-      place.setAttribute('aria-label', `Open the folder ${parent || 'All files'}`);
-      place.addEventListener('click', () => leaveSearch(parent));
-      const row = makeRow();
-      row.firstElementChild.append(place);
-      return row;
-    }),
-  );
+/** `entries` come sorted by name. */
+function showRows(entries, isFound = false) {
+  stopThumbnails();
+  $('#no-files').hidden = entries.length > 0;
+  $('#no-files').textContent = isFound ? 'Nothing found.' : 'This folder is empty.';
+  $('#sort').replaceChildren(ORDERS[order], icon(isReversed ? 'arrow-downward' : 'arrow-upward'));
+  const layout = $('#layout');
+  layout.replaceChildren(icon(isGrid ? 'view-agenda' : 'grid-view'));
+  layout.title = isGrid ? 'Show as a list' : 'Show as a grid';
+  layout.setAttribute('aria-label', layout.title);
+  const list = $('#entries');
+  list.classList.toggle('grid', isGrid);
+  const shown = sortEntries(entries, order, isReversed);
+  list.replaceChildren(...(isFound ? shown.slice(0, MAX_FOUND) : shown).map((entry) => rowOf(entry, isFound)));
 }
 
-function leaveSearch(path) {
+/** Opens a folder because the user wants to see it. */
+function goTo(path) {
   searchField.value = '';
+  $('.error', browser).textContent = '';
   openFolder(path);
+  scrollTo(0, 0);
 }
 
-searchField.addEventListener('input', () => openFolder(folder));
+searchField.addEventListener('input', () => {
+  openFolder(folder);
+  scrollTo(0, 0);
+});
+$('#end-search').addEventListener('click', () => goTo(folder));
+$('#up').addEventListener('click', () => goTo(searchField.value.trim() ? folder : parentOf(folder)));
 
-function folderRow(path, count) {
-  const open = element('button', { type: 'button', className: 'entry', textContent: `${path.split('/').at(-1)}/` });
-  open.addEventListener('click', () => leaveSearch(path));
-  const details = element('p', { className: 'seen', textContent: count === 1 ? '1 file' : `${count} files` });
-  return element('li', {}, element('div', {}, open, details), element('div', { className: 'buttons' }, shareButton(path, true)));
+$('#sort').addEventListener('click', ({ currentTarget }) => {
+  const items = Object.entries(ORDERS).map(([value, label]) => ({
+    label,
+    isChosen: value === order,
+    action: () => {
+      isReversed = value === order && !isReversed;
+      order = value;
+      openFolder(folder);
+    },
+  }));
+  showMenu(currentTarget, ['Sort by'], items);
+});
+
+$('#layout').addEventListener('click', () => {
+  isGrid = !isGrid;
+  openFolder(folder);
+});
+
+function rowOf(entry, isFound) {
+  const { path, isFolder } = entry;
+  const name = nameOf(entry);
+  const parent = parentOf(path);
+  const details = [
+    ...(isFound ? [parent || 'AnTaSync'] : []),
+    ...(isFolder ? [] : [formatSize(entry.size), ...(isGrid ? [] : [`changed ${formatAge(entry.modified)}`])]),
+  ].join(', ');
+  const text = element('span', {}, element('span', { className: 'name', textContent: name }));
+  if (details) text.append(element('span', { className: 'hint', textContent: details }));
+  const open = element('button', { type: 'button', className: 'entry' }, isFolder ? folderIcon(entry.isShared) : pictureOrIcon(entry), text);
+  open.addEventListener('click', () => (isFolder ? goTo(path) : attempt(browser, () => openFile(entry))));
+
+  const actions = [];
+  if (!isFolder) {
+    actions.push({ name: 'file-download', label: 'Download', action: () => attempt(browser, async () => save(await latest(entry))) });
+  }
+  if (canShare(path)) actions.push({ name: 'link', label: 'Create a download link', action: () => share(path, Boolean(isFolder)) });
+  if (isFound) actions.push({ name: 'folder', label: 'Show in its folder', action: () => goTo(parent) });
+  const row = element('li', {}, open);
+  if (actions.length) {
+    const button = iconButton('more-vert', 'Actions', () =>
+      showMenu(button, [isFolder ? folderIcon(entry.isShared) : fileIcon(typeOf(entry)), element('span', { textContent: name })], actions),
+    );
+    button.setAttribute('aria-label', `Actions for ${name}`);
+    row.append(button);
+  }
+  return row;
 }
 
-function fileRow(file, name) {
-  const open = element('button', { type: 'button', className: 'entry', textContent: name });
-  open.addEventListener('click', () => attempt(browser, () => openFile(file)));
-  const download = element('button', { type: 'button', textContent: 'Download' });
-  download.addEventListener('click', () => attempt(browser, async () => save(await latest(file))));
-  const details = element('p', { className: 'seen', textContent: `${formatSize(file.size)}, ${formatTime(file.modified)}` });
-  return element('li', {}, element('div', {}, open, details), element('div', { className: 'buttons' }, shareButton(file.path, false), download));
+// --- Small versions of pictures ---
+
+/** The finished ones, by content. Null for what the browser cannot show. */
+const thumbnails = new Map();
+const MAX_THUMBNAILS = 300;
+/** The size in the grid, on a screen with two pixels for each. */
+const THUMBNAIL_PIXELS = 144;
+/** The icons on the screen that wait for their picture, with the file. */
+const waiting = new Map();
+const fileOfIcon = new WeakMap();
+let loadingThumbnails = 0;
+
+const onScreen = new IntersectionObserver((changes) => {
+  for (const { target, isIntersecting } of changes) {
+    if (isIntersecting) waiting.set(target, fileOfIcon.get(target));
+    else waiting.delete(target);
+  }
+  loadThumbnails();
+});
+
+function stopThumbnails() {
+  onScreen.disconnect();
+  waiting.clear();
 }
+
+const contentOf = (file) => `${file.space.route} ${file.chunks.join()}`;
+
+function pictureOrIcon(file) {
+  const type = typeOf(file);
+  const known = thumbnails.get(contentOf(file));
+  if (known) return squareOf(known, known.width, known.height);
+  const result = fileIcon(type);
+  if (known === null || !THUMBNAILS.has(type) || file.size > MAX_THUMBNAIL || navigator.connection?.saveData) return result;
+  fileOfIcon.set(result, file);
+  onScreen.observe(result);
+  return result;
+}
+
+/** Two at a time, so that what the user clicks does not have to wait for all of them. */
+function loadThumbnails() {
+  while (loadingThumbnails < 2 && waiting.size) {
+    const [[target, file]] = waiting;
+    waiting.delete(target);
+    onScreen.unobserve(target);
+    loadingThumbnails++;
+    loadThumbnail(target, file)
+      // The icon stays. The user did not ask for the picture, so there is nothing to report.
+      .catch(() => {})
+      .finally(() => {
+        loadingThumbnails--;
+        loadThumbnails();
+      });
+  }
+}
+
+async function loadThumbnail(target, file) {
+  const picture = await shrink(await fetchFile(file, PICTURES[typeOf(file)], true), typeOf(file));
+  // The user has signed out.
+  if (!spaces.includes(file.space)) return;
+  if (thumbnails.size >= MAX_THUMBNAILS) thumbnails.delete(thumbnails.keys().next().value);
+  thumbnails.set(contentOf(file), picture);
+  if (picture) target.replaceWith(squareOf(picture, picture.width, picture.height));
+}
+
+/** The middle of `source`. */
+function squareOf(source, width, height) {
+  const side = Math.min(width, height);
+  const canvas = element('canvas', { className: 'entry-icon', width: THUMBNAIL_PIXELS, height: THUMBNAIL_PIXELS });
+  canvas.setAttribute('aria-hidden', 'true');
+  const context = canvas.getContext('2d');
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(source, (width - side) / 2, (height - side) / 2, side, side, 0, 0, THUMBNAIL_PIXELS, THUMBNAIL_PIXELS);
+  return canvas;
+}
+
+/** A small version of a picture. Null if the browser cannot show it. */
+async function shrink(blob, type) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const picture = new Image();
+    await new Promise((done, fail) => {
+      picture.onload = done;
+      picture.onerror = fail;
+      picture.src = url;
+    });
+    const { naturalWidth: width, naturalHeight: height } = picture;
+    // A small file can hold a picture that does not fit into the memory. As in app/lib/file_icons.dart.
+    if (width * height > (type === 'jpg' || type === 'jpeg' ? 200e6 : 25e6)) return null;
+    return squareOf(picture, width, height);
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// --- Loading files ---
 
 /** The file as it is on the server now. It may have changed since the list was loaded. */
 async function latest({ space, fileId }) {
@@ -461,15 +684,18 @@ async function latest({ space, fileId }) {
   return inSpace(space, file);
 }
 
-/** Fetches and decrypts a file. Each part is checked, so what comes out is what a device of the user put in. */
-async function fetchFile(file, type) {
+/**
+ * Fetches and decrypts a file. Each part is checked, so what comes out is what a device of the user put in. In the
+ * background, the user does not see that it is loading.
+ */
+async function fetchFile(file, type, isInBackground = false) {
   const parts = [];
   const state = $('#progress');
   let size = 0;
   try {
     for (const [i, id] of file.chunks.entries()) {
-      state.textContent = `Loading ${file.path}: ${Math.round((i / file.chunks.length) * 100)} %`;
-      const res = await send('GET', `${file.space.route}/chunks/${id}`);
+      if (!isInBackground) state.textContent = `Loading ${file.path}: ${Math.round((i / file.chunks.length) * 100)} %`;
+      const res = await send('GET', `${file.space.route}/chunks/${id}`, undefined, isInBackground);
       const sealed = new Uint8Array(await res.arrayBuffer());
       const content = await file.space.keys.openChunk(id, sealed).catch(() => {
         throw new Failure('This file is damaged or was altered on the server.');
@@ -479,7 +705,7 @@ async function fetchFile(file, type) {
       parts.push(new Blob([content]));
     }
   } finally {
-    state.textContent = '';
+    if (!isInBackground) state.textContent = '';
   }
   if (size !== file.size) throw new Failure('This file is damaged or was altered on the server.');
   return new Blob(parts, { type });
@@ -647,8 +873,8 @@ function conflictPath(path) {
 }
 
 /** Leaves the editor first, then the file. */
-function leave() {
-  if (isUnsaved() && !confirm('Close without saving your changes?')) return;
+async function leave() {
+  if (isUnsaved() && !(await agree('Close without saving?', 'Your changes to this file will be lost.', 'Close'))) return;
   if (opened?.editor) showOpened();
   else preview.close();
 }
@@ -687,23 +913,18 @@ window.addEventListener('beforeunload', (event) => {
 const canShare = (path) =>
   !spaces.slice(1).some((shared) => `${path}/`.startsWith(`${shared.path}/`) || `${shared.path}/`.startsWith(`${path}/`));
 
-function shareButton(path, isFolder) {
-  const button = element('button', { type: 'button', textContent: 'Share' });
-  button.setAttribute('aria-label', `Share ${path}`);
-  button.hidden = !canShare(path);
-  button.addEventListener('click', () => {
-    sharing = { path, isFolder };
-    newLink.reset();
-    $('.error', newLink).textContent = '';
-    $('#share-title').textContent = `Download link for ${path.split('/').at(-1)}`;
-    $('#share-text').textContent =
-      `Anybody with the link can download ${isFolder ? 'everything in this folder' : 'this file'} as it is now, without an ` +
-      'account. Later changes are not included.';
-    newLink.hidden = false;
-    $('#made-link').hidden = true;
-    shareDialog.showModal();
-  });
-  return button;
+/** Asks for how long the link should work. */
+function share(path, isFolder) {
+  sharing = { path, isFolder };
+  newLink.reset();
+  $('.error', newLink).textContent = '';
+  $('#share-title').textContent = `Download link for ${path.split('/').at(-1)}`;
+  $('#share-text').textContent =
+    `Anybody with the link can download ${isFolder ? 'everything in this folder' : 'this file'} as it is now, without an ` +
+    'account. Later changes are not included.';
+  newLink.hidden = false;
+  $('#made-link').hidden = true;
+  shareDialog.showModal();
 }
 
 newLink.addEventListener('submit', (event) => {
@@ -750,42 +971,42 @@ shareDialog.addEventListener('close', () => {
 });
 
 async function copy(link, button) {
+  const before = [...button.childNodes];
   try {
     await navigator.clipboard.writeText(link);
     button.textContent = 'Copied';
   } catch {
     button.textContent = 'Not possible';
   }
-  setTimeout(() => (button.textContent = 'Copy link'), 2000);
+  setTimeout(() => button.replaceChildren(...before), 2000);
 }
 
 async function showLinks() {
   const { shares, approved } = vault;
-  $('#links').hidden = !approved;
+  $('#links-tile').hidden = !approved;
+  $('#no-links').hidden = shares.length > 0;
   const opened = await Promise.all(shares.map((share) => keys && openLink(keys, share)));
   $('#shares').replaceChildren(
-    ...shares.map(({ shareId, createdAt, expiresAt }, i) => {
+    ...shares.map(({ shareId, expiresAt }, i) => {
       const { path, isFolder, link } = opened[i] ?? {};
-      const name = path ? `${path}${isFolder ? '/' : ''}` : keys ? 'Unknown' : `Link ${i + 1}, name encrypted`;
+      const name = path ?? (keys ? 'Unknown' : `Link ${i + 1}, name encrypted`);
       const buttons = element('div', { className: 'buttons' });
       if (link) {
-        const button = element('button', { type: 'button', textContent: 'Copy link' });
-        button.addEventListener('click', () => copy(link, button));
+        const button = iconButton('content-copy', 'Copy link', () => copy(link, button));
         buttons.append(button);
       }
-      const remove = element('button', { type: 'button', className: 'danger', textContent: 'Withdraw' });
-      remove.addEventListener('click', () => {
-        if (!confirm(`Withdraw the link to “${name}”? Nobody can download anything with it any more. Files that somebody already downloaded stay with them.`)) return;
+      const withdraw = iconButton('link-off', 'Withdraw', async () => {
+        const text = 'Nobody can download anything with it from now on. Files that somebody already downloaded stay with them.';
+        if (!(await agree('Withdraw this link?', text, 'Withdraw'))) return;
         attempt($('#links'), async () => {
           await send('DELETE', `/vaults/${vault.vaultId}/shares/${shareId}`);
           await load();
         });
       });
-      buttons.append(remove);
-      const details = `Made ${formatTime(createdAt)}, ${expiresAt === null ? 'works until you withdraw it' : `works until ${formatTime(expiresAt)}`}`;
-      return element('li', {}, element('div', {}, element('p', { className: 'entry', textContent: name }), element('p', { className: 'seen', textContent: details })), buttons);
+      buttons.append(withdraw);
+      const until = expiresAt === null ? 'Works until you withdraw it' : `Until ${formatTime(expiresAt)}`;
+      return tile(isFolder ? 'folder-filled' : 'insert-drive-file', name, until, buttons);
     }),
-    ...(shares.length ? [] : [element('li', { textContent: 'There are no links.' })]),
   );
 }
 
@@ -799,9 +1020,10 @@ async function start() {
       return;
     }
     $('#email').textContent = email;
+    showPage('files');
     await load();
     $('#login').hidden = true;
-    account.hidden = $('#menu').hidden = false;
+    account.hidden = false;
   } catch (problem) {
     showLogin();
     $('.error', ask).textContent = problem instanceof Failure ? problem.message : 'Something went wrong.';
