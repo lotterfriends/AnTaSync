@@ -1,6 +1,6 @@
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
 import { createAccount } from './account.ts';
-import { createAdmin } from './admin.ts';
+import { createAdmin, type AdminOptions } from './admin.ts';
 import {
   bad,
   BASE64URL,
@@ -40,7 +40,7 @@ export interface App {
   releaseWaiters(): void;
 }
 
-export interface AppOptions {
+export interface AppOptions extends AdminOptions {
   /** Without it, the server delivers no pages. */
   site?: Site | undefined;
   /** With it, the server can be managed in the browser, and new vaults have to be approved there. */
@@ -51,7 +51,7 @@ export interface AppOptions {
   publicUrl?: string | undefined;
 }
 
-export function createApp(store: Store, setupToken: string, { site, adminPassword, mail, publicUrl }: AppOptions = {}): App {
+export function createApp(store: Store, setupToken: string, { site, adminPassword, mail, publicUrl, log, legal }: AppOptions = {}): App {
   const waiters = new Map<string, Set<() => void>>();
 
   const notify = (vaultId: string): void => {
@@ -76,7 +76,7 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
     return { changed: promise, stop };
   }
 
-  const admin = adminPassword === undefined ? undefined : createAdmin(store, adminPassword, notify, mail ?? new Mail(store));
+  const admin = adminPassword === undefined ? undefined : createAdmin(store, adminPassword, notify, mail ?? new Mail(store), { log, legal });
   const folders = createFolders(store, mail, publicUrl, notify);
   const account = mail && createAccount(store, mail, notify);
 

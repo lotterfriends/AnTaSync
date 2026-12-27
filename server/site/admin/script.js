@@ -8,6 +8,8 @@ const security = $('#security');
 const mail = $('#mail');
 const limitsDialog = $('#limits');
 const inviter = $('#invite');
+const legal = $('#legal');
+const log = $('#log');
 const canUsePasskeys = 'PublicKeyCredential' in window && !/^[\d.]+$|:/.test(location.hostname);
 
 let defaultQuota = 0;
@@ -31,6 +33,7 @@ const MESSAGES = {
   'passkey-exists': 'This passkey was already added.',
   'already-invited': 'This address already has an invitation. You can send it again.',
   'user-limit': 'The server has reached its number of users, open invitations included. You can change it under “Limits”.',
+  'too-large': 'The page is too large.',
   'mail-off': 'Enter a mail server under “Email” first.',
 };
 
@@ -99,6 +102,9 @@ function showLogin() {
   mail.close();
   inviter.close();
   limitsDialog.close();
+  legal.close();
+  log.close();
+  $('#log-entries').replaceChildren();
   $('tbody').replaceChildren();
   users.hidden = $('#menu').hidden = true;
   login.hidden = false;
@@ -154,6 +160,7 @@ async function load() {
   defaultQuota = result.defaultQuota;
   limits = result.limits;
   hasMail = result.mail;
+  $('#open-legal').hidden = !result.legal;
   // Whoever waits comes first.
   const list = result.vaults.sort((a, b) => a.approved - b.approved);
   const waiting = list.filter((user) => !user.approved).length;
@@ -450,6 +457,144 @@ function invitationRow(invitation) {
   });
   return li;
 }
+
+// --- Legal pages ---
+
+const legalForm = $('form', legal);
+/** Name of the page → HTML. */
+let savedPages = {};
+let editedPages = {};
+const unsavedPages = () => Object.keys(savedPages).filter((name) => editedPages[name] !== savedPages[name]);
+
+function showLegalPage() {
+  const { page, html, file } = legalForm.elements;
+  html.value = editedPages[page.value];
+  file.value = '';
+  const link = $('.buttons a', legal);
+  link.href = `/${page.value}.html`;
+  link.hidden = !savedPages[page.value];
+}
+
+function clearLegalMessages() {
+  for (const text of legal.querySelectorAll('.error, .sent')) text.textContent = '';
+}
+
+function closeLegal(event) {
+  event.preventDefault();
+  if (unsavedPages().length > 0) {
+    if (!confirm('Close without saving your changes?')) return;
+    editedPages = { ...savedPages };
+  }
+  legal.close();
+}
+
+$('#open-legal').addEventListener('click', () =>
+  attempt(users, async () => {
+    // After signing in again, changes that were not saved are still there.
+    const kept = Object.fromEntries(unsavedPages().map((name) => [name, editedPages[name]]));
+    const pages = await request('GET', '/legal');
+    // As a text field has them. Otherwise, every page with other line breaks would seem changed.
+    for (const name of Object.keys(pages)) pages[name] = pages[name].replace(/\r\n?/g, '\n');
+    savedPages = pages;
+    editedPages = { ...pages, ...kept };
+    clearLegalMessages();
+    showLegalPage();
+    legal.showModal();
+  }),
+);
+
+legalForm.elements.page.addEventListener('change', () => {
+  clearLegalMessages();
+  showLegalPage();
+});
+
+legalForm.elements.html.addEventListener('input', ({ target }) => {
+  editedPages[legalForm.elements.page.value] = target.value;
+  $('.sent', legal).textContent = '';
+});
+
+legalForm.elements.file.addEventListener('change', () =>
+  attempt(legal, async () => {
+    const { page, html, file } = legalForm.elements;
+    const name = page.value;
+    const [chosen] = file.files;
+    if (!chosen) return;
+    if (chosen.size > html.maxLength) throw new Failure(MESSAGES['too-large']);
+    const text = (await chosen.text()).replace(/\r\n?/g, '\n');
+    editedPages[name] = text;
+    if (page.value === name) html.value = text;
+    $('.sent', legal).textContent = `Took the text from ${chosen.name}. It is not saved yet.`;
+  }),
+);
+
+legalForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const name = legalForm.elements.page.value;
+  const html = editedPages[name].trim() && editedPages[name];
+  if (!html && savedPages[name] && !confirm(`Remove ${name}.html from the server?`)) return;
+  clearLegalMessages();
+  attempt(legal, async () => {
+    await request('PUT', `/legal/${name}`, { html });
+    savedPages[name] = html;
+    // Someone may have gone on typing meanwhile.
+    if (!editedPages[name].trim()) editedPages[name] = '';
+    if (legalForm.elements.page.value !== name) return;
+    $('.buttons a', legal).hidden = !html;
+    $('.sent', legal).textContent = html ? 'Saved. Visitors see it from now on.' : 'Removed.';
+  });
+});
+
+legalForm.elements.cancel.addEventListener('click', closeLegal);
+// The Escape key.
+legal.addEventListener('cancel', closeLegal);
+addEventListener('beforeunload', (event) => {
+  if (unsavedPages().length > 0) event.preventDefault();
+});
+
+// --- Log ---
+
+const LEVELS = { warn: 'Warning', error: 'Error' };
+let logEntries = [];
+
+async function loadLog() {
+  const { entries, isKept } = await request('GET', '/log');
+  logEntries = entries.reverse();
+  $('#log-state').textContent = isKept
+    ? 'The latest messages of the server, the newest first.'
+    : 'The messages since the server was started, the newest first. To keep them for longer, set ANTASYNC_LOG_FILE.';
+  showLog();
+}
+
+function showLog() {
+  const onlyProblems = $('#only-problems').checked;
+  // A file can have lines from before the server noted how serious they are.
+  const shown = logEntries.filter(({ level }) => !onlyProblems || level !== 'info');
+  $('#log-entries').replaceChildren(
+    ...shown.map(({ time, level, text }) => {
+      const li = $('#log-row').content.cloneNode(true).firstElementChild;
+      $('time', li).textContent = new Date(time).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'medium' });
+      $('time', li).dateTime = time;
+      $('strong', li).textContent = LEVELS[level] ?? '';
+      li.classList.toggle('problem', level === 'error');
+      $('pre', li).textContent = text;
+      return li;
+    }),
+  );
+  $('#log-entries').hidden = shown.length === 0;
+  $('#log-empty').hidden = shown.length > 0;
+  $('#log-empty').textContent = onlyProblems ? 'No warnings or errors.' : 'No messages yet.';
+}
+
+$('#open-log').addEventListener('click', () =>
+  attempt(users, async () => {
+    await loadLog();
+    $('.error', log).textContent = '';
+    log.showModal();
+  }),
+);
+$('#reload-log').addEventListener('click', () => attempt(log, loadLog));
+$('#only-problems').addEventListener('change', showLog);
+$('#close-log').addEventListener('click', () => log.close());
 
 // --- Passkeys ---
 

@@ -16,6 +16,8 @@ import {
   words,
 } from './http.ts';
 import { cleanCode, newCode } from './invitation.ts';
+import { LEGAL_PAGES, type LegalPage, type LegalPages } from './legal.ts';
+import type { Log } from './log.ts';
 import { Mail, MailOffError, MailPasswordError, type MailServer } from './mail.ts';
 import { checkOtpSetup, newOtpSetup, OtpChecker } from './otp.ts';
 import type { Passkey } from './passkey.ts';
@@ -30,6 +32,9 @@ const WRONG_PASSWORD_DELAY = 1000;
 const PASSKEY_ID = /^[0-9a-f]{64}$/;
 const MAX_NAME = 200;
 const MAX_NOTE = 1000;
+const MAX_LEGAL_PAGE = 500_000;
+/** Enough for a page of that length in JSON, whatever the letters. */
+const MAX_LEGAL_BODY = 2 * 1024 * 1024;
 const INVITATION_ID = /^[0-9a-f]{32}$/;
 const INVITATION_MS = 14 * 24 * 60 * 60 * 1000;
 /** Answers the requests below `/v1/admin`. `parts` is the rest of the path. */
@@ -96,12 +101,20 @@ function invitationText(origin: string, code: string, { name, expiresAt }: Invit
   );
 }
 
+export interface AdminOptions {
+  /** The latest messages of the server. */
+  log?: Log | undefined;
+  /** The pages of the operator, if the server shows them. */
+  legal?: LegalPages | undefined;
+}
+
 /** `changed` is called after a vault was locked, unlocked or deleted, so that waiting devices learn about it. */
 export function createAdmin(
   store: Store,
   password: string,
   changed: (vaultId: string) => void,
   mail: Mail,
+  { log, legal }: AdminOptions = {},
 ): Admin {
   // Made from the password. Everything survives a restart, and a new password ends all sessions, switches off the one-time
   // codes and voids the passkeys. That locks out an intruder, and is the way back in for an operator who lost the phone.
@@ -293,7 +306,8 @@ export function createAdmin(
         store.serverLimits(),
         mail.ready(),
       ]);
-      return sendJson(res, 200, { vaults, invitations, limits, defaultQuota: store.defaultQuota, mail: ready });
+      const { defaultQuota } = store;
+      return sendJson(res, 200, { vaults, invitations, limits, defaultQuota, mail: ready, legal: legal !== undefined });
     }
     if (route === 'PUT /limits') {
       const body = await readJson(req);
@@ -317,9 +331,25 @@ export function createAdmin(
       );
       return done(res);
     }
+    if (route === 'GET /log') {
+      if (!log) throw new HttpError(404, 'not-found');
+      return sendJson(res, 200, { isKept: log.isKept, entries: await log.read() });
+    }
+    if (legal && route === 'GET /legal') {
+      const read = (name: LegalPage): string => legal.read(name)?.toString('utf8') ?? '';
+      return sendJson(res, 200, { imprint: read('imprint'), privacy: read('privacy') });
+    }
     if (route === 'POST /invitations') return invite(req, res);
 
     const [collection, id = ''] = parts;
+    if (legal && collection === 'legal' && parts.length === 2 && req.method === 'PUT') {
+      if (!Object.hasOwn(LEGAL_PAGES, id)) throw new HttpError(404, 'not-found');
+      const { html } = await readJson(req, MAX_LEGAL_BODY);
+      if (typeof html !== 'string') throw bad('html');
+      if (html.length > MAX_LEGAL_PAGE) throw new HttpError(413, 'too-large');
+      legal.write(id as LegalPage, html);
+      return done(res);
+    }
     if (collection === 'passkeys' && parts.length === 2 && req.method === 'DELETE') {
       if (!PASSKEY_ID.test(id)) throw bad('id');
       if (!(await store.removePasskey(id))) throw new HttpError(404, 'not-found');

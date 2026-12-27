@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { createApp } from '../src/app.ts';
+import { LegalPages } from '../src/legal.ts';
 import { loadSite, type Site } from '../src/site.ts';
 import type { Store } from '../src/store.ts';
 
@@ -24,7 +25,7 @@ async function start(site?: Site): Promise<string> {
 }
 
 before(async () => {
-  withSite = await start(loadSite(legalDir));
+  withSite = await start(loadSite(new LegalPages(legalDir)));
   withoutSite = await start();
 });
 
@@ -85,7 +86,7 @@ test('the homepage can be switched off', async () => {
 });
 
 test('the page for invitations to shared folders is there for users as well', async () => {
-  const base = await start(loadSite(legalDir, { homepage: false, admin: false, account: true }));
+  const base = await start(loadSite(new LegalPages(legalDir), { homepage: false, admin: false, account: true }));
   const page = await fetch(`${base}/folder/`);
   assert.equal(page.status, 200);
   for (const [, path] of (await page.text()).matchAll(/(?:href|src)="(\/[^"]*)"/g)) {
@@ -99,11 +100,20 @@ test('the legal pages of the operator are linked if they exist', async () => {
   assert.equal((await fetch(`${withSite}/imprint.html`)).status, 404);
 
   writeFileSync(join(legalDir, 'imprint.html'), 'Operator');
-  const base = await start(loadSite(legalDir));
+  const base = await start(loadSite(new LegalPages(legalDir)));
   const home = await (await fetch(base)).text();
   assert.match(home, /<a href="\/imprint\.html">/);
   assert.doesNotMatch(home, /privacy\.html/);
-  assert.equal(await (await fetch(`${base}/imprint.html`)).text(), 'Operator');
+  const page = await fetch(`${base}/imprint.html`);
+  assert.equal(await page.text(), 'Operator');
+  assert.match(page.headers.get('content-security-policy')!, /script-src 'none'/);
+
+  // Without a restart. Another process may have made the change.
+  writeFileSync(join(legalDir, 'privacy.html'), 'Data');
+  rmSync(join(legalDir, 'imprint.html'));
+  assert.match(await (await fetch(base)).text(), /<a href="\/privacy\.html">/);
+  assert.doesNotMatch(await (await fetch(`${base}/share/`)).text(), /imprint/);
+  assert.equal((await fetch(`${base}/imprint.html`)).status, 404);
 });
 
 test('unusual request targets are no server errors', async () => {
@@ -125,7 +135,7 @@ test('unusual request targets are no server errors', async () => {
 });
 
 test('the page for downloads is there even without the homepage', async () => {
-  const base = await start(loadSite(legalDir, { homepage: false, admin: false, account: false }));
+  const base = await start(loadSite(new LegalPages(legalDir), { homepage: false, admin: false, account: false }));
   const page = await fetch(`${base}/share/`);
   assert.equal(page.status, 200);
   assert.equal(page.headers.get('referrer-policy'), 'no-referrer');

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { createApp } from '../src/app.ts';
 import { Mail, parseMailUrl } from '../src/mail.ts';
+import { LegalPages } from '../src/legal.ts';
 import { loadSite } from '../src/site.ts';
 import { QuotaError, Store } from '../src/store.ts';
 import { createTestDatabase, type TestDatabase } from './database.ts';
@@ -32,7 +33,7 @@ before(async () => {
   store = await Store.open(dir, database.url);
   sink = await startMailSink();
   const mail = new Mail(store, parseMailUrl(`smtp://127.0.0.1:${sink.port}`, 'mail@example.org'));
-  server = createServer(createApp(store, 'setup-token-for-the-tests', { site: loadSite(dir), mail }).handler);
+  server = createServer(createApp(store, 'setup-token-for-the-tests', { site: loadSite(new LegalPages(dir)), mail }).handler);
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
