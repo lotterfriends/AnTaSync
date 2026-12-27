@@ -108,13 +108,14 @@ class LocalFolder {
   static const _ownerOnly = 7 << 6;
   static const _allModes = 0xfff;
 
-  Future<ScanResult> scan({required bool ignoreCase}) async {
+  /// Leaves out the folders in [except], which are given by [ScanResult.key].
+  Future<ScanResult> scan({required bool ignoreCase, Set<String> except = const {}}) async {
     final result = ScanResult(ignoreCase: ignoreCase);
-    await _scan('', result);
+    await _scan('', result, except);
     return result;
   }
 
-  Future<void> _scan(String dir, ScanResult result) async {
+  Future<void> _scan(String dir, ScanResult result, Set<String> except) async {
     final List<FileSystemEntity> entries;
     try {
       entries = await Directory(dir.isEmpty ? root : absolute(dir)).list(followLinks: false).toList();
@@ -126,6 +127,7 @@ class LocalFolder {
       final name = p.basename(entry.path);
       if (isIgnoredName(name)) continue;
       final path = dir.isEmpty ? name : '$dir/$name';
+      if (except.contains(result.key(path))) continue;
       if (entry is Link) {
         result.links[result.key(path)] = path;
         continue;
@@ -134,7 +136,7 @@ class LocalFolder {
         result.badNames.add(path);
       } else if (entry is Directory) {
         result.folders[result.key(path)] = path;
-        await _scan(path, result);
+        await _scan(path, result, except);
       } else {
         final info = stat(path);
         if (info != null) {

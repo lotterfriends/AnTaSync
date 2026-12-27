@@ -64,7 +64,7 @@ async function newUser(): Promise<User> {
 
 async function share(owner: User): Promise<string> {
   const folderId = hex();
-  assert.equal((await owner.call('POST', '/folders', { folderId, sealed: 'c2VhbGVk', encName: 'QW5uYQ' })).status, 201);
+  assert.equal((await owner.call('POST', '/folders', { folderId, memberId: hex(), sealed: 'c2VhbGVk', encName: 'QW5uYQ' })).status, 201);
   return folderId;
 }
 
@@ -76,7 +76,7 @@ async function link(owner: User, folderId: string): Promise<string> {
 }
 
 const accept = (user: User, token: string, extra = {}) =>
-  user.call('PUT', '/folder-invites', { token, sealed: 'bWluZQ', encName: 'QmVu', ...extra });
+  user.call('PUT', '/folder-invites', { token, memberId: hex(), sealed: 'bWluZQ', encName: 'QmVu', ...extra });
 
 async function upload(user: User, at: string, fileId = id(), baseRev = 0): Promise<{ fileId: string; chunkId: string; status: number }> {
   const chunkId = id();
@@ -116,6 +116,18 @@ test('whoever has the link can read and change the files of the folder, and noth
   assert.equal((await eve.call('DELETE', at)).status, 404);
   // A vault of someone else is no folder.
   assert.equal((await eve.call('GET', `/folders/${anna.vaultId}/changes`)).status, 403);
+});
+
+test('the history of a file that moved into a folder can be forgotten', async () => {
+  const anna = await newUser();
+  const { fileId, chunkId } = await upload(anna, '');
+  assert.equal((await anna.call('PUT', `/files/${fileId}`, { baseRev: 1, meta: 'bWV0YQ', chunks: [] })).status, 200);
+  assert.equal(await store.hasChunk(anna.vaultId, chunkId), true);
+  await new Promise((done) => setTimeout(done, 5));
+  assert.equal((await anna.call('DELETE', `/files/${fileId}/history`)).status, 204);
+  assert.equal(await store.hasChunk(anna.vaultId, chunkId), false);
+  assert.deepEqual((await anna.call('GET', `/files/${fileId}/history`)).json.versions.map((v: any) => v.rev), [2]);
+  assert.equal((await anna.call('DELETE', `/files/${id()}/history`)).status, 404);
 });
 
 test('only the owner decides who is in', async () => {

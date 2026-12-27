@@ -2,9 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:antasync_core/antasync_core.dart';
+import 'package:antasync_core/src/crypto.dart' show encodeHex;
 import 'package:antasync_core/src/files.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
+import 'package:webcrypto/webcrypto.dart' show Hash;
 
 const setupToken = 'setup-token-for-the-tests';
 
@@ -53,6 +56,22 @@ class TestServer {
       environment: {'ANTASYNC_DATA': dataDir.path},
     );
     if (result.exitCode != 0) throw StateError('${result.stderr}');
+  }
+
+  /// What the server does before it sends an invitation to a shared folder by email.
+  Future<void> addEmailInvite(String folderId, String token, String email) async {
+    final hash = encodeHex(await Hash.sha256.digestBytes(utf8.encode(token)));
+    final db = sqlite3.open(p.join(dataDir.path, 'antasync.db'));
+    try {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      db.execute(
+        'INSERT INTO folder_invites (id, folder_id, token_hash, box, email, created_at, expires_at) '
+        "VALUES (lower(hex(randomblob(16))), ?, ?, '', ?, ?, ?)",
+        [folderId, hash, email, now, now + 1000 * 60],
+      );
+    } finally {
+      db.close();
+    }
   }
 
   Future<void> restart() async => _process = await _spawn(url.port, dataDir);
