@@ -211,15 +211,29 @@ class Api {
   }
 
   Future<void> commit(String fileId, {required int baseRev, required String meta, required List<String> chunks}) =>
-      _json('PUT', '/files/$fileId', json: {'baseRev': baseRev, 'meta': meta, 'chunks': chunks});
+      // Without older versions, the server also deletes the chunks of the one before.
+      _json(
+        'PUT',
+        '/files/$fileId',
+        json: {'baseRev': baseRev, 'meta': meta, 'chunks': chunks},
+        timeout: const Duration(minutes: 10),
+      );
 
-  Future<List<RemoteVersion>> history(String fileId) async {
+  /// `versioned` tells whether older versions of the file are kept. An older server does not know about that: null.
+  Future<({List<RemoteVersion> versions, bool? versioned})> history(String fileId) async {
     final res = await _json('GET', '/files/$fileId/history');
-    return [
-      for (final v in _maps(res['versions']))
-        (rev: v['rev'] as int, meta: v['meta'] as String, createdAt: _time(v['createdAt'])),
-    ];
+    return (
+      versions: [
+        for (final v in _maps(res['versions']))
+          (rev: v['rev'] as int, meta: v['meta'] as String, createdAt: _time(v['createdAt'])),
+      ],
+      versioned: res['versioned'] as bool?,
+    );
   }
+
+  /// Deletes the older versions of the file if [versioned] is false, which can take a while.
+  Future<void> setVersioned(String fileId, bool versioned) =>
+      _send('PUT', '/files/$fileId/versioned', json: {'versioned': versioned}, timeout: const Duration(minutes: 10));
 
   /// With the bytes that still fit into the vault, or null if there is no limit.
   Future<({List<String> missing, int? free})> missingChunks(List<String> ids) async {
