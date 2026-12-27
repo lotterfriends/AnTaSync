@@ -219,6 +219,24 @@ void main() {
     expect(() => anna.vault.files.delete('Trip'), throwsA(isA<FileOperationException>()));
   });
 
+  test('the search looks into shared folders', () async {
+    final (:anna, ben: _, id: _) = await shared();
+    anna.write('Trip/Day 1/photo.jpg', '1');
+    anna.write('photo.jpg', '1');
+    await anna.sync();
+    anna.write('Trip/new photo.jpg', '1');
+    Future<List<(String, EntryState, bool)>> search(String query) async => [
+      for (final e in await anna.vault.files.search(query)) (e.path, e.state, e.shared),
+    ];
+    expect(await search('photo'), [
+      ('photo.jpg', EntryState.synced, false),
+      ('Trip/Day 1/photo.jpg', EntryState.synced, false),
+      ('Trip/new photo.jpg', EntryState.pending, false),
+    ]);
+    expect(await search('trip'), [('Trip', EntryState.synced, true)]);
+    expect((await search('trip day')).map((e) => e.$1), ['Trip/Day 1']);
+  });
+
   test('a private folder is not shared because it has the same name', () async {
     final (:anna, :ben, id: _) = await shared();
     // Ben syncs another folder, which has a private one with the name of the shared one.

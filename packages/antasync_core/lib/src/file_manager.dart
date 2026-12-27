@@ -68,14 +68,7 @@ class FileManager {
       final inside = FileManager(absolute(shared.path), shared.statePath);
       return [
         for (final e in inside.list(dir == shared.path ? '' : dir.substring(shared.path.length + 1)))
-          (
-            path: '${shared.path}/${e.path}',
-            isFolder: e.isFolder,
-            size: e.size,
-            modified: e.modified,
-            state: e.state,
-            shared: false,
-          ),
+          _within(shared.path, e),
       ];
     }
     final sharedPaths = {for (final shared in _shared) shared.path};
@@ -85,7 +78,11 @@ class FileManager {
     try {
       final bases = state.basesBelow(prefix);
       final folder = Directory(absolute(dir));
-      final entities = folder.existsSync() ? folder.listSync(followLinks: false) : const <FileSystemEntity>[];
+      // What is behind a link is not synced, even if the server has a folder of the same name.
+      final isOutside = dir.isNotEmpty && withParents(dir).any((part) => FileSystemEntity.isLinkSync(absolute(part)));
+      final entities = !isOutside && folder.existsSync()
+          ? folder.listSync(followLinks: false)
+          : const <FileSystemEntity>[];
       for (final entity in entities) {
         final name = p.basename(entity.path);
         if (isIgnoredName(name) || entity is Link) continue;
@@ -101,17 +98,7 @@ class FileManager {
           );
           continue;
         }
-        final info = _folder.stat(path);
-        if (info == null) continue;
-        final base = bases[path];
-        entries[name] = (
-          path: path,
-          isFolder: false,
-          size: info.size,
-          modified: DateTime.fromMicrosecondsSinceEpoch(info.modifiedUs),
-          state: base != null && info.matches(base) ? EntryState.synced : EntryState.pending,
-          shared: false,
-        );
+        if (_fileEntry(path, bases[path]) case final entry?) entries[name] = entry;
       }
       for (final path in state.livePathsBelow(prefix)) {
         final parts = path.substring(prefix.length).split('/');
@@ -135,6 +122,29 @@ class FileManager {
     return entries.values.toList()..sort(_compare);
   }
 
+  /// The [entry] of the shared folder at [place], as the user sees it.
+  static FolderEntry _within(String place, FolderEntry entry) => (
+    path: '$place/${entry.path}',
+    isFolder: entry.isFolder,
+    size: entry.size,
+    modified: entry.modified,
+    state: entry.state,
+    shared: false,
+  );
+
+  FolderEntry? _fileEntry(String path, Base? base) {
+    final info = _folder.stat(path);
+    if (info == null) return null;
+    return (
+      path: path,
+      isFolder: false,
+      size: info.size,
+      modified: DateTime.fromMicrosecondsSinceEpoch(info.modifiedUs),
+      state: base != null && info.matches(base) ? EntryState.synced : EntryState.pending,
+      shared: false,
+    );
+  }
+
   static int _compare(FolderEntry a, FolderEntry b) {
     if (a.isFolder != b.isFolder) return a.isFolder ? -1 : 1;
     return a.path.toLowerCase().compareTo(b.path.toLowerCase());
@@ -152,21 +162,79 @@ class FileManager {
   /// Some systems write `ü` as two characters, others as one.
   static String _searchable(String text) => unorm.nfc(text).toLowerCase();
 
-  List<FolderEntry> _search(List<String> words) {
+  /// Reads the state once and looks closer only at what matches, unlike [list] for each folder. [place] is where the root
+  /// is for the user, if it is a shared folder.
+  List<FolderEntry> _search(List<String> words, [String place = '']) {
+    bool matches(String path) {
+      final whole = _searchable(place.isEmpty ? path : '$place/$path');
+      final name = p.posix.basename(whole);
+      return words.every(whole.contains) && words.any(name.contains);
+    }
+
+    final Map<String, Base> bases;
+    final List<String> live;
+    final state = SyncState(_statePath);
+    try {
+      bases = state.bases();
+      live = state.livePathsBelow('');
+    } finally {
+      state.close();
+    }
+
+    final sharedPaths = {for (final shared in _shared) shared.path};
     final found = <FolderEntry>[];
+    final here = <String>{};
     final folders = [''];
     while (folders.isNotEmpty) {
-      final List<FolderEntry> entries;
+      final dir = folders.removeLast();
+      final List<FileSystemEntity> entities;
       try {
-        entries = list(folders.removeLast());
+        entities = Directory(absolute(dir)).listSync(followLinks: false);
       } on FileSystemException {
         continue;
       }
-      for (final entry in entries) {
-        if (entry.isFolder) folders.add(entry.path);
-        final path = _searchable(entry.path);
-        final name = p.posix.basename(path);
-        if (words.every(path.contains) && words.any(name.contains)) found.add(entry);
+      for (final entity in entities) {
+        final name = p.basename(entity.path);
+        if (isIgnoredName(name) || entity is Link) continue;
+        final path = dir.isEmpty ? name : '$dir/$name';
+        here.add(path);
+        if (entity is Directory) {
+          final isShared = sharedPaths.contains(path);
+          if (isShared) {
+            final inside = FileManager(absolute(path), _shared.firstWhere((shared) => shared.path == path).statePath);
+            found.addAll([for (final entry in inside._search(words, path)) _within(path, entry)]);
+          } else {
+            folders.add(path);
+          }
+          if (matches(path)) {
+            found.add((
+              path: path,
+              isFolder: true,
+              size: 0,
+              modified: null,
+              state: EntryState.synced,
+              shared: isShared,
+            ));
+          }
+        } else if (matches(path)) {
+          if (_fileEntry(path, bases[path]) case final entry?) found.add(entry);
+        }
+      }
+    }
+    for (final path in live) {
+      // As in [list].
+      if (bases.containsKey(path) || withParents(path).any(sharedPaths.contains)) continue;
+      // If a folder is known, those above it are as well.
+      for (final part in withParents(path).takeWhile(here.add)) {
+        if (!matches(part)) continue;
+        found.add((
+          path: part,
+          isFolder: part != path,
+          size: 0,
+          modified: null,
+          state: EntryState.remoteOnly,
+          shared: false,
+        ));
       }
     }
     return found..sort(_compare);

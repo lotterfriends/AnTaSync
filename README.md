@@ -119,9 +119,9 @@ Name, email and notes are only for you. The apps do not get them, and unlike the
 They are personal data, so mention them in your privacy policy. Without the password, the page does not exist and new vaults
 are approved at once. Vaults that still wait at that point keep waiting.
 
-**Page for users:** at `/account`, users can sign in to see their storage and devices, look at, edit and download their files,
-make and withdraw links for downloads, remove a device, or delete everything. For this, the server has to send email. Enter the mail server on the admin
-page, or without that page in the environment. What is entered on the page comes first.
+**Page for users:** at `/account`, users can sign in to see their storage and devices, search, look at, edit and download their
+files, make and withdraw links for downloads, remove a device, or delete everything. For this, the server has to send email.
+Enter the mail server on the admin page, or without that page in the environment. What is entered on the page comes first.
 
     ANTASYNC_SMTP_URL=smtps://user:password@mail.example.org
     ANTASYNC_MAIL_FROM=AnTaSync <no-reply@example.org>
