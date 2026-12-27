@@ -36,6 +36,8 @@ class _HomePageState extends State<HomePage> {
   late final _updates = widget.controller.updates;
   late final AppLifecycleListener _lifecycle;
   String? _announced;
+  bool _covered = false;
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _message;
 
   @override
   void initState() {
@@ -45,7 +47,6 @@ class _HomePageState extends State<HomePage> {
     _lifecycle = AppLifecycleListener(onResume: _announceUpdate);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _openLink();
-      _announceUpdate();
     });
   }
 
@@ -57,22 +58,39 @@ class _HomePageState extends State<HomePage> {
     super.dispose();
   }
 
-  /// Names each newer version once, as soon as the app can be seen.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Also called when another page covers this one, or no longer does.
+    _covered = !(ModalRoute.isCurrentOf(context) ?? true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_covered) _message?.close();
+      _announceUpdate();
+    });
+  }
+
+  /// Names each newer version once, as soon as this page can be seen.
   void _announceUpdate() {
     final version = _updates.available?.version;
-    if (!mounted || version == null || version == _announced) return;
+    if (!mounted || _covered || version == null || version == _announced) return;
     final state = WidgetsBinding.instance.lifecycleState;
     if (state != null && state != AppLifecycleState.resumed) return;
     _announced = version;
     if (_selected == _status) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    final message = _message = ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('AnTaSync $version is available.'),
         duration: const Duration(seconds: 10),
         persist: false,
-        action: SnackBarAction(label: 'Show', onPressed: () => setState(() => _selected = _status)),
+        action: SnackBarAction(
+          label: 'Show',
+          onPressed: () {
+            if (mounted) setState(() => _selected = _status);
+          },
+        ),
       ),
     );
+    unawaited(message.closed.then((_) => _message = null));
   }
 
   void _openLink() {

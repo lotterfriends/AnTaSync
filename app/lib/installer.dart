@@ -59,7 +59,6 @@ class Installer {
 
   @visibleForTesting
   static PackageKind? linuxKind(String program, Map<String, String> environment) {
-    if (environment['APPIMAGE']?.isNotEmpty ?? false) return PackageKind.appImage;
     if (program == '/usr/lib/antasync/app/antasync') return PackageKind.deb;
     // Where packaging/linux/install.sh puts it.
     final data = switch (environment['XDG_DATA_HOME']) {
@@ -68,7 +67,13 @@ class Installer {
     };
     final installed = File(p.join(data, 'antasync', 'app', 'antasync'));
     // The path of the running program has no links in it any more.
-    return installed.existsSync() && installed.resolveSymbolicLinksSync() == program ? PackageKind.tar : null;
+    if (installed.existsSync() && installed.resolveSymbolicLinksSync() == program) return PackageKind.tar;
+    // Another AppImage may have started this app, and leaves the same variables behind.
+    if (environment case {'APPIMAGE': final image, 'APPDIR': final mount} when image.isNotEmpty && mount.isNotEmpty) {
+      final folder = Directory(mount);
+      if (folder.existsSync() && p.isWithin(folder.resolveSymbolicLinksSync(), program)) return PackageKind.appImage;
+    }
+    return null;
   }
 
   /// Asks GitHub for the latest release.
@@ -283,23 +288,20 @@ class Installer {
   /// the old version.
   @visibleForTesting
   static Future<void> startWindowsSetup(String setup, String program, int pid) {
-    String quoted(String text) => "'${text.replaceAll("'", "''")}'";
+    // The paths are no part of the script, because many characters in them would have a meaning there.
+    const setupPath = 'ANTASYNC_UPDATE_SETUP', programPath = 'ANTASYNC_UPDATE_PROGRAM';
     final script =
         'Wait-Process -Id $pid -Timeout 600 -ErrorAction SilentlyContinue; '
         'if (Get-Process -Id $pid -ErrorAction SilentlyContinue) { exit 1 }; '
-        'Start-Process -FilePath ${quoted(setup)} '
+        'Start-Process -FilePath \$env:$setupPath '
         "-ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait; "
-        'Start-Process -FilePath ${quoted(program)}';
-    return Process.start('powershell.exe', [
-      '-WindowStyle',
-      'Hidden',
-      '-NoProfile',
-      '-NonInteractive',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-Command',
-      script,
-    ], mode: ProcessStartMode.detached);
+        'Start-Process -FilePath \$env:$programPath';
+    return Process.start(
+      'powershell.exe',
+      ['-WindowStyle', 'Hidden', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+      environment: {setupPath: setup, programPath: program},
+      mode: ProcessStartMode.detached,
+    );
   }
 
   static Future<T> _explain<T>(Future<T> Function() action) async {

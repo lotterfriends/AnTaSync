@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:antasync/controller.dart';
+import 'package:antasync/home_page.dart';
 import 'package:antasync/installer.dart';
 import 'package:antasync/release.dart';
 import 'package:antasync/update_tiles.dart';
@@ -65,6 +68,11 @@ class _Installer extends Installer {
 
 class _Controller extends AppController {
   _Controller(super.store, this.calls);
+
+  late Updates current;
+
+  @override
+  Updates get updates => current;
 
   final List<String> calls;
 
@@ -193,8 +201,14 @@ void main() {
       final program = File('${home.path}/data/antasync/app/antasync')..createSync(recursive: true);
       final data = {'XDG_DATA_HOME': '${home.path}/data'};
       expect(Installer.linuxKind(program.resolveSymbolicLinksSync(), data), PackageKind.tar);
-      expect(Installer.linuxKind('/tmp/.mount_x/antasync', {'APPIMAGE': '/a.AppImage'}), PackageKind.appImage);
+      final mount = Directory('${home.path}/mount')..createSync();
+      final image = {...data, 'APPIMAGE': '/a.AppImage', 'APPDIR': mount.path};
+      expect(Installer.linuxKind('${mount.resolveSymbolicLinksSync()}/antasync', image), PackageKind.appImage);
       expect(Installer.linuxKind('/usr/lib/antasync/app/antasync', data), PackageKind.deb);
+      // Started from another program that is an AppImage.
+      expect(Installer.linuxKind('/usr/lib/antasync/app/antasync', image), PackageKind.deb);
+      expect(Installer.linuxKind(program.resolveSymbolicLinksSync(), image), PackageKind.tar);
+      expect(Installer.linuxKind('/src/antasync', image), isNull);
       expect(Installer.linuxKind('/src/app/build/linux/x64/release/bundle/antasync', data), isNull);
       expect(Installer.linuxKind('/src/antasync', {'HOME': home.path}), isNull);
     }, testOn: 'linux');
@@ -205,8 +219,8 @@ void main() {
         if (Platform.isWindows) ...['-n', '4', '127.0.0.1'] else '3',
       ]);
       if (Platform.isWindows) {
-        // With a quote and a space, as in the name of a user.
-        final folder = Directory('${home.path}\\it\'s me')..createSync();
+        // With quotes and a space, as in the name of a user.
+        final folder = Directory('${home.path}\\it\'s Tim’s \$HOME')..createSync();
         final setup = File('${folder.path}\\setup.cmd')..writeAsStringSync('@echo setup %* >> "${log.path}"\r\n');
         final app = File('${folder.path}\\app.cmd')..writeAsStringSync('@echo app >> "${log.path}"\r\n');
         await Installer.startWindowsSetup(setup.path, app.path, old.pid);
@@ -236,7 +250,7 @@ void main() {
     void create([PackageKind? kind = PackageKind.appImage, String version = '0.3.0']) {
       installer = _Installer(kind);
       controller = _Controller(ConfigStore('${home.path}/config'), installer.calls);
-      updates = Updates(controller, installer: installer, installedVersion: () async => version);
+      updates = controller.current = Updates(controller, installer: installer, installedVersion: () async => version);
     }
 
     setUp(create);
@@ -247,15 +261,15 @@ void main() {
       final steps = <UpdateStep>{};
       updates.addListener(() => steps.add(updates.step));
       await updates.install();
-      expect(installer.calls, ['fetch', 'download 0.4.0', 'install', 'restart', 'quit']);
-      expect(steps, [UpdateStep.downloading, UpdateStep.installing, UpdateStep.none]);
+      expect(installer.calls, ['fetch', 'fetch', 'download 0.4.0', 'install', 'restart', 'quit']);
+      expect(steps, {UpdateStep.checking, UpdateStep.none, UpdateStep.downloading, UpdateStep.installing});
     });
 
     test('are left to the system on Android, and to the user on macOS', () async {
       create(PackageKind.apk);
       await updates.check();
       await updates.install();
-      expect(installer.calls, ['fetch', 'download 0.4.0', 'install']);
+      expect(installer.calls, ['fetch', 'fetch', 'download 0.4.0', 'install']);
       create(PackageKind.dmg);
       await updates.check();
       await updates.install();
@@ -266,20 +280,67 @@ void main() {
     });
 
     test('do not cost a text that is not saved', () async {
+      create(PackageKind.windowsSetup);
       await updates.check();
       controller.confirmQuit = () async => false;
       await updates.install();
-      expect(installer.calls, ['fetch', 'download 0.4.0']);
+      expect(installer.calls, ['fetch', 'fetch', 'download 0.4.0']);
       expect(updates.busy, isFalse);
 
       // One that was only begun while the system asked for the password.
-      controller.confirmQuit = null;
-      installer
-        ..calls.clear()
-        ..whileInstalling = () => controller.confirmQuit = () async => false;
+      create(PackageKind.deb);
+      await updates.check();
+      installer.whileInstalling = () => controller.confirmQuit = () async => false;
       await updates.install();
-      expect(installer.calls, ['download 0.4.0', 'install']);
+      expect(installer.calls, ['fetch', 'fetch', 'download 0.4.0', 'install']);
       expect(updates.error, contains('start it again'));
+    });
+
+    test('are looked up again before the download, but a failure does not stop it', () async {
+      await updates.check();
+      installer.latest = _release('v0.5.0');
+      // An automatic check that has just begun does not get in the way.
+      final check = updates.check(silent: true);
+      await updates.install();
+      expect(await check, isTrue);
+      expect(installer.calls, ['fetch', 'fetch', 'download 0.5.0', 'install', 'restart', 'quit']);
+
+      installer.calls.clear();
+      installer.latest = null;
+      await updates.install();
+      expect(installer.calls, contains('download 0.5.0'));
+      expect(updates.error, isNull);
+
+      installer.calls.clear();
+      installer.latest = _release('v0.3.0');
+      await updates.install();
+      expect(installer.calls, ['fetch']);
+      expect(updates.error, contains('not offered any more'));
+    });
+
+    test('are not missed while their packages are being built', () async {
+      installer.latest = _release('v0.4.0', kinds: []);
+      expect(await updates.check(), isFalse);
+      expect(updates.error, contains('0.4.0 is not ready yet'));
+      expect(updates.lastCheck, isNull);
+      installer.latest = _release('v0.3.0', kinds: []);
+      expect(await updates.check(), isTrue);
+    });
+
+    testWidgets('wait on Android until the user is back in the app', (tester) async {
+      create(PackageKind.apk);
+      await updates.check();
+      for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      final done = updates.install();
+      await tester.pump();
+      expect(installer.calls.last, 'download 0.4.0');
+      for (final state in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await done;
+      expect(installer.calls.last, 'install');
     });
 
     test('are remembered until they are installed', () async {
@@ -354,6 +415,44 @@ void main() {
       await tester.tap(find.text('Install').last);
       await tester.pumpAndSettle();
       expect(installer.calls.last, 'quit');
+    });
+
+    testWidgets('are announced once, when the files can be seen', (tester) async {
+      final store = ConfigStore('${home.path}/config')
+        ..save(
+          DeviceConfig(
+            server: Uri.parse('http://127.0.0.1:9'),
+            masterKey: Uint8List(32),
+            deviceId: 'device',
+            token: 'token',
+            deviceName: 'PC',
+            folder: (Directory('${home.path}/files')..createSync()).path,
+          ),
+        );
+      controller.vault = await tester.runAsync<Vault?>(() => Vault.open(store));
+      await tester.pumpWidget(MaterialApp(home: HomePage(controller: controller)));
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      unawaited(navigator.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('A text')))));
+      await tester.pumpAndSettle();
+      final message = find.text('AnTaSync 0.4.0 is available.');
+      await updates.check();
+      await tester.pumpAndSettle();
+      expect(message, findsNothing, reason: 'another page is on top');
+
+      navigator.pop();
+      await tester.pumpAndSettle();
+      expect(message, findsOneWidget);
+      await tester.tap(find.text('Show'));
+      await tester.pumpAndSettle();
+      expect(message, findsNothing);
+      expect(find.text('AnTaSync 0.4.0 is available'), findsOneWidget);
+      await updates.check();
+      await tester.pumpAndSettle();
+      expect(message, findsNothing);
+
+      controller.vault!.close();
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 1));
     });
 
     testWidgets('are not offered to an app that was just built', (tester) async {
