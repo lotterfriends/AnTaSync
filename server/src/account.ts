@@ -1,7 +1,19 @@
 import { createHmac, randomBytes, randomInt } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { EMAIL, MAX_EMAIL, normalizeEmail } from './email.ts';
-import { bad, checkSameOrigin, HttpError, readJson, sameSecret, sendChunk, sendJson, SessionCookie, VAULT_ID } from './http.ts';
+import {
+  bad,
+  checkSameOrigin,
+  HttpError,
+  readJson,
+  receiveChunk,
+  receiveVersion,
+  sameSecret,
+  sendChunk,
+  sendJson,
+  SessionCookie,
+  VAULT_ID,
+} from './http.ts';
 import type { Mailer } from './mail.ts';
 import type { Store, VaultInfo } from './store.ts';
 
@@ -184,6 +196,12 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
       return sendJson(res, 200, (await store.changes(vaultId, since))!);
     }
     if (part === 'chunks' && parts.length === 4 && req.method === 'GET') return sendChunk(res, store, vaultId, id);
+    if (part === 'chunks' && parts.length === 4 && req.method === 'PUT') return receiveChunk(req, res, store, vaultId, id);
+    if (part === 'files' && parts.length === 4 && req.method === 'PUT') {
+      await receiveVersion(req, res, store, vaultId, id);
+      changed(vaultId);
+      return;
+    }
     throw new HttpError(404, 'not-found');
   };
 }

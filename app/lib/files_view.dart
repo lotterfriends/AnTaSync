@@ -10,6 +10,7 @@ import 'controller.dart';
 import 'desktop.dart';
 import 'folder_picker.dart';
 import 'messages.dart';
+import 'text_page.dart';
 import 'versions_page.dart';
 
 enum _Action { open, versions, rename, move, delete }
@@ -126,7 +127,7 @@ class _FilesViewState extends State<FilesView> {
     final name = p.posix.basename(entry.path);
     switch (action) {
       case _Action.open:
-        await _run(() => openWithDesktop(_files.absolute(entry.path)));
+        await _run(() => openWithSystem(_files.absolute(entry.path)));
       case _Action.versions:
         await Navigator.push(
           context,
@@ -156,13 +157,25 @@ class _FilesViewState extends State<FilesView> {
     }
   }
 
+  /// Texts open in the app, everything else with the app that the system has chosen for it.
+  Future<void> _preview(FolderEntry entry) async {
+    if (!isText(entry.path) || entry.size > maxTextSize) return _act(_Action.open, entry);
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => TextPage(controller: widget.controller, path: entry.path),
+      ),
+    );
+    _load();
+  }
+
   void _tap(FolderEntry entry) {
     if (entry.isFolder) {
       _open(entry.path);
     } else if (entry.state == EntryState.remoteOnly) {
       showMessage(context, 'This file has not arrived on this device yet.');
     } else {
-      unawaited(_act(isDesktop ? _Action.open : _Action.versions, entry));
+      unawaited(_preview(entry));
     }
   }
 
@@ -177,7 +190,7 @@ class _FilesViewState extends State<FilesView> {
           IconButton(
             tooltip: 'Show in the file manager',
             icon: const Icon(Icons.open_in_new),
-            onPressed: () => _run(() => openWithDesktop(_files.absolute(_dir))),
+            onPressed: () => _run(() => openWithSystem(_files.absolute(_dir))),
           ),
         ],
         IconButton(
@@ -247,7 +260,8 @@ class _EntryTile extends StatelessWidget {
             enabled: here || !entry.isFolder,
             onSelected: onAction,
             itemBuilder: (_) => [
-              if (here && isDesktop) const PopupMenuItem(value: _Action.open, child: Text('Open')),
+              if (here && (isDesktop || !entry.isFolder))
+                PopupMenuItem(value: _Action.open, child: Text(isText(entry.path) ? 'Open in another app' : 'Open')),
               if (!entry.isFolder) const PopupMenuItem(value: _Action.versions, child: Text('Versions')),
               if (here) ...const [
                 PopupMenuItem(value: _Action.rename, child: Text('Rename')),
