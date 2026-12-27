@@ -37,6 +37,17 @@ export class MailPasswordError extends Error {
   }
 }
 
+/** Something is wrong with the mail server or its settings. The admin page can translate `text`, which has names in { } for the `values`. */
+export class MailProblem extends Error {
+  readonly text: string;
+  readonly values: Record<string, string | number>;
+  constructor(text: string, values: Record<string, string | number>, cause: unknown) {
+    super(text.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name])), { cause });
+    this.text = text;
+    this.values = values;
+  }
+}
+
 const SETTINGS = 'mail';
 const LOCAL = new Set(['localhost', '127.0.0.1', '::1']);
 
@@ -88,27 +99,28 @@ async function withTransport<T>(
   try {
     return await work(transport);
   } catch (error) {
-    throw new Error(explain(error as Error, server), { cause: error });
+    throw explain(error as Error, server);
   } finally {
     transport.close();
   }
 }
 
 /** Says what is wrong in words that help to correct the settings. What the mail server itself says stays in it. */
-function explain(error: Error & { code?: string; response?: string }, { host, port, security }: MailServer): string {
+function explain(error: Error & { code?: string; response?: string }, { host, port, security }: MailServer): MailProblem {
   const { code, message, response } = error;
-  if (code === 'EAUTH') return `The mail server refuses this user or password. It says: ${response || message}`;
-  if (code === 'EDNS' || /ENOTFOUND/.test(message)) return `There is no server with the name ${host}.`;
-  if (/ECONNREFUSED/.test(message)) return `${host} accepts no connections on port ${port}.`;
+  const problem = (text: string): MailProblem => new MailProblem(text, { host, port, answer: response || message }, error);
+  if (code === 'EAUTH') return problem('The mail server refuses this user or password. It says: {answer}');
+  if (code === 'EDNS' || /ENOTFOUND/.test(message)) return problem('There is no server with the name {host}.');
+  if (/ECONNREFUSED/.test(message)) return problem('{host} accepts no connections on port {port}.');
   // One side waits for TLS and the other one for plain text.
   if (/wrong version number|packet length too long/.test(message)) {
-    return `Port ${port} of ${host} does not work with TLS. Choose STARTTLS for it, or TLS with port 465.`;
+    return problem('Port {port} of {host} does not work with TLS. Choose STARTTLS for it, or TLS with port 465.');
   }
   if (message === 'Greeting never received' && security === 'starttls') {
-    return `Port ${port} of ${host} does not work with STARTTLS. Choose TLS for it, or STARTTLS with port 587.`;
+    return problem('Port {port} of {host} does not work with STARTTLS. Choose TLS for it, or STARTTLS with port 587.');
   }
-  if (code === 'ETIMEDOUT') return `${host} does not answer on port ${port}.`;
-  return `The mail server did not accept it: ${message}`;
+  if (code === 'ETIMEDOUT') return problem('{host} does not answer on port {port}.');
+  return new MailProblem('The mail server did not accept it: {answer}', { answer: message }, error);
 }
 
 /** Sends messages with the settings from the admin page, or else with those from the environment. */

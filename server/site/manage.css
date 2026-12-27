@@ -39,19 +39,8 @@ button:hover { background: var(--tint); }
 button:disabled { opacity: .55; cursor: default; }
 button.primary { background: var(--teal); border-color: var(--teal); color: #fff; }
 button.primary:hover { background: #00565a; }
-button.danger { color: var(--red); border-color: currentColor; }
-header button { border-color: #ffffff80; }
-header button:hover { background: #ffffff1f; }
-
-.fields { display: grid; gap: 18px; }
-.fields label { display: grid; gap: 6px; font-weight: 600; align-content: start; }
-.fields .check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
-.check input { width: 20px; height: 20px; accent-color: var(--fill); }
-input:not([type=checkbox]), select, textarea { width: 100%; min-height: 44px; padding: 9px 12px; border: 1px solid var(--field); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; font-weight: 400; }
-textarea { resize: vertical; }
-.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .error { color: var(--red); font-weight: 600; }
-.error:empty, .sent:empty { display: none; }
+.error:empty { display: none; }
 /* The page for people who were invited */
 #invitation h1 { margin-bottom: 12px; }
 .steps { max-width: 620px; margin: 28px 0 0; padding: 0; list-style: none; counter-reset: step; }
@@ -69,82 +58,10 @@ a.primary:hover { background: #00565a; }
 .list .buttons { margin: 0; }
 .entry { overflow-wrap: anywhere; }
 
-#login { max-width: 380px; margin: 6vh auto 0; }
-
-.title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 24px; margin-bottom: 20px; }
-#summary.full { color: var(--red); }
-#summary:not(.full), .note, .hint, .id, .seen, .storage, #empty { color: var(--soft); }
-.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-
-table { width: 100%; border-collapse: collapse; }
-th { text-align: left; font-weight: 600; color: var(--soft); padding: 0 24px 8px 0; }
-td { vertical-align: top; padding: 18px 24px 18px 0; border-top: 1px solid var(--rule); }
-tbody td:nth-child(1) { width: 34%; }
-tbody td:nth-child(2) { width: 22%; }
-td:last-child { padding-right: 0; }
-.name { font-weight: 700; font-size: 1.1rem; overflow-wrap: anywhere; }
-.nameless { font-weight: 500; font-style: italic; color: var(--soft); }
-.note { white-space: pre-line; overflow-wrap: anywhere; }
-.id { font-size: .9rem; }
-.note:empty { display: none; }
-.email { overflow-wrap: anywhere; }
 a { color: var(--fill); text-underline-offset: .2em; }
-.actions { text-align: right; white-space: nowrap; }
-.actions button + button { margin-left: 8px; }
-progress { appearance: none; display: block; width: 100%; height: 8px; margin: 8px 0 6px; border: 0; border-radius: 4px; overflow: hidden; background: var(--tint); }
-progress::-webkit-progress-bar { background: var(--tint); }
-progress::-webkit-progress-value { background: var(--fill); }
-progress::-moz-progress-bar { background: var(--fill); }
-.full progress::-webkit-progress-value { background: var(--red); }
-.full progress::-moz-progress-bar { background: var(--red); }
-
-dialog { width: min(520px, 100% - 32px); max-height: calc(100dvh - 32px); padding: 26px; border: 1px solid var(--rule); border-radius: 16px; background: var(--raised); color: inherit; }
-dialog.wide { width: min(860px, 100% - 32px); }
-dialog p { overflow-wrap: anywhere; }
-dialog::backdrop { background: #06232699; }
+.seen { color: var(--soft); }
 .buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 6px; }
-#edit .danger, #mail .danger { margin-right: auto; }
-#legal .buttons { align-items: center; }
-#legal .buttons a { margin-right: auto; }
-#legal textarea { font: 14px/1.5 "Red Hat Mono", ui-monospace, monospace; }
-#log-entries { list-style: none; margin: 0; padding: 0; max-height: 55dvh; overflow: auto; border-block: 1px solid var(--rule); }
-#log-entries li { padding-block: 10px; }
-#log-entries li + li { border-top: 1px solid var(--rule); }
-#log-entries .seen { font-size: .9rem; }
-#log-entries .problem strong { color: var(--red); }
-#log-entries pre { margin: 2px 0 0; font: 14px/1.5 "Red Hat Mono", ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-#mail-test { border-top: 1px solid var(--rule); padding-top: 18px; }
-#invited { margin-top: 40px; }
-#invited .name { font-size: 1rem; }
 .start { justify-content: flex-start; }
-#menu { display: flex; gap: 10px; }
-h3 { margin: 0; font-size: 1.1rem; }
-section.fields { gap: 12px; justify-items: start; }
-#security section { border-top: 1px solid var(--rule); padding-top: 18px; }
-.inline { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; width: 100%; }
-.inline label { flex: 1 1 200px; }
-#passkeys { list-style: none; margin: 0; padding: 0; width: 100%; }
-#passkeys:empty { display: none; }
-#passkeys li { display: grid; grid-template-columns: 1fr auto; column-gap: 16px; align-items: center; padding-block: 8px; }
-#passkeys button { grid-area: 1 / 2 / span 2; }
-#passkeys .name { font-size: 1rem; }
-#otp-setup svg { width: 200px; background: #fff; border-radius: 8px; }
-
-@media (max-width: 760px) {
-  header { flex-wrap: wrap; gap: 10px 16px; padding-block: 12px; }
-  #menu { flex-wrap: wrap; gap: 6px; }
-  #menu button { flex: none; padding-inline: 9px; font-size: 14px; white-space: nowrap; }
-  thead { display: none; }
-  table, tbody, td { display: block; }
-  tr { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 20px; padding-block: 18px; border-top: 1px solid var(--rule); }
-  tbody td { padding: 0; border: 0; width: auto !important; }
-  td:first-child, .actions { grid-column: 1 / -1; }
-  .actions { display: flex; gap: 8px; }
-  .actions button { flex: 1; }
-  #invited li { grid-template-columns: 1fr; gap: 10px; }
-  #invited .buttons { justify-content: flex-start; }
-  .actions button + button { margin-left: 0; }
-}
 
 /* The page behind links for downloads */
 #shared { max-width: 760px; margin-inline: auto; padding-inline: 20px; }

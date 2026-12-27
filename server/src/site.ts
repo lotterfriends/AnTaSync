@@ -38,9 +38,10 @@ const LEGAL_POLICY = SECURITY_HEADERS['content-security-policy']
 /** Answers the request if `path` belongs to the homepage. Returns false if it does not. */
 export type Site = (req: IncomingMessage, res: ServerResponse, path: string) => boolean;
 
-/** The page behind links for downloads, and what all the pages other than the homepage need. Links always have to work. */
+/** The page behind links for downloads, and what the pages other than the homepage share. Links always have to work. */
 const isAlwaysShown = (path: string): boolean =>
   path.startsWith('/share/') ||
+  path.startsWith('/ui/') ||
   path === '/account/vault.js' ||
   path === '/icon.svg' ||
   path === '/manage.css' ||

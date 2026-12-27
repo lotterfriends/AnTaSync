@@ -3,82 +3,203 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Users – AnTaSync</title>
+<title>Administration – AnTaSync</title>
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#00696e">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#242424" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/manage.css">
-<script src="/admin/script.js" defer></script>
+<link rel="stylesheet" href="/ui/style.css">
+<link rel="stylesheet" href="/admin/style.css">
+<script type="module" src="/admin/script.js"></script>
 </head>
 <body>
-<header>
-  <p class="brand"><img src="/icon.svg" alt="" width="36" height="36">AnTaSync</p>
-  <div id="menu" hidden><button id="open-mail" type="button">Email</button><button id="open-limits" type="button">Limits</button><button id="open-legal" type="button">Legal pages</button><button id="open-log" type="button">Log</button><button id="open-security" type="button">Security</button><button id="sign-out" type="button">Sign out</button></div>
-</header>
-
-<main>
 <noscript><p>This page needs JavaScript.</p></noscript>
 
-<form id="login" class="fields" hidden>
-  <h1>Manage this server</h1>
-  <input type="text" name="username" value="admin" autocomplete="username" hidden>
-  <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
-  <p class="error" role="alert"></p>
-  <label id="code" hidden>Code from your authenticator app <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\s*[0-9]{3}\s?[0-9]{3}\s*" title="6 digits" required disabled></label>
-  <div class="buttons start"><button class="primary">Sign in</button><button id="use-passkey" type="button" hidden>Use a passkey</button></div>
-</form>
-
-<section id="users" hidden>
-  <div class="title">
-    <h1>Users</h1>
-    <p id="summary"></p>
-    <button id="invite-user" class="primary" type="button">Invite someone</button>
-  </div>
-  <p class="error" role="alert"></p>
-  <table>
-    <thead><tr><th scope="col">User</th><th scope="col">Storage</th><th scope="col">Devices</th><th scope="col"><span class="unseen">Actions</span></th></tr></thead>
-    <tbody></tbody>
-  </table>
-  <p id="empty" hidden>Nobody uses this server yet. Invite someone, or create a vault in the app with the setup token.</p>
-  <section id="invited" hidden>
-    <h2>Invitations</h2>
-    <ul class="list"></ul>
-  </section>
-</section>
+<main id="login" hidden>
+  <p class="brand"><img src="/icon.svg" alt="" width="48" height="48">AnTaSync</p>
+  <form id="enter" class="fields">
+    <h1>Manage this server</h1>
+    <input type="text" name="username" value="admin" autocomplete="username" hidden>
+    <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+    <p class="error" role="alert"></p>
+    <label id="code" hidden>Code from your authenticator app <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\s*[0-9]{3}\s?[0-9]{3}\s*" title="6 digits" required disabled></label>
+    <div class="buttons start"><button class="primary">Sign in</button><button id="use-passkey" type="button" hidden>Use a passkey</button></div>
+    <select class="language" aria-label="Language"></select>
+  </form>
 </main>
 
-<template id="invitation-row">
-  <li>
-    <div><p class="name"></p><p class="seen"></p></div>
-    <div class="buttons"><button class="again" type="button">Send again</button><button class="danger" type="button">Withdraw</button></div>
-  </li>
-</template>
+<div id="admin" class="app" hidden>
+  <nav id="tabs" aria-label="Pages">
+    <button type="button" value="users"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#group"/></svg><span>Users</span></button>
+    <button type="button" value="log"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#receipt-long"/></svg><span>Log</span></button>
+    <button type="button" value="settings"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#settings"/></svg><span>Settings</span></button>
+  </nav>
 
-<template id="passkey-row">
-  <li><p class="name"></p><p class="seen"></p><button class="danger" type="button">Remove</button></li>
-</template>
+  <main>
+    <p class="error snack" role="alert"></p>
 
-<template id="row">
-  <tr>
-    <td>
-      <p class="name"></p>
-      <p class="email"><a></a> <span></span></p>
-      <p class="note"></p>
-      <p class="id">Vault <code></code></p>
-    </td>
-    <td><progress max="1" aria-label="Storage in use"></progress><p class="storage"></p></td>
-    <td><p class="devices"></p><p class="seen"></p></td>
-    <td class="actions"><button class="approve primary" type="button">Approve</button><button class="edit" type="button">Edit</button></td>
-  </tr>
-</template>
+    <section id="users" class="page" hidden>
+      <div class="bar">
+        <h1>Users</h1>
+        <button id="invite-user" class="primary" type="button"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#person-add"/></svg>Invite someone</button>
+      </div>
+      <dl id="summary">
+        <div><dt>Users</dt><dd id="user-count"></dd><dd id="waiting-count" class="hint"></dd></div>
+        <div><dt>Storage in use</dt><dd id="storage-sum"></dd><dd><progress max="1" aria-label="Storage in use"></progress></dd></div>
+        <div><dt>Devices</dt><dd id="device-sum"></dd></div>
+      </dl>
+      <ul id="user-list"></ul>
+      <p id="empty" class="body" hidden>Nobody uses this server yet. Invite someone, or create a vault in the app with the setup token.</p>
+      <section id="invited" hidden>
+        <h2>Invitations</h2>
+        <ul class="tiles"></ul>
+      </section>
+    </section>
+
+    <section id="log" class="page" hidden>
+      <div class="bar">
+        <h1>Log</h1>
+        <label class="check"><input type="checkbox" id="only-problems">Only warnings and errors</label>
+        <button id="reload-log" class="round" type="button" title="Refresh" aria-label="Refresh"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#refresh"/></svg></button>
+      </div>
+      <p id="log-state" class="body hint"></p>
+      <div id="log-entries"></div>
+      <p id="log-empty" class="body"></p>
+    </section>
+
+    <section id="settings" class="page" hidden>
+      <div class="bar"><h1>Settings</h1></div>
+      <ul class="tiles">
+        <li><button id="open-mail" type="button"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#mail"/></svg><span>Email<span id="mail-hint" class="hint"></span></span></button></li>
+        <li><button id="open-limits" type="button"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#tune"/></svg><span>Limits<span id="limits-hint" class="hint"></span></span></button></li>
+        <li id="legal-tile"><button id="open-legal" type="button"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#gavel"/></svg><span>Legal pages<span id="legal-hint" class="hint"></span></span></button></li>
+        <li><button id="open-security" type="button"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#lock"/></svg><span>Security<span class="hint">Passkeys and one-time codes for this page</span></span></button></li>
+        <li><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#translate"/></svg><label for="language">Language</label><select id="language" class="language"></select></li>
+        <li><button id="sign-out" type="button"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#logout"/></svg><span>Sign out</span></button></li>
+      </ul>
+    </section>
+
+    <section id="mail" class="page" hidden>
+      <div class="bar">
+        <button class="back round" type="button" title="Back" aria-label="Back"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#arrow-back"/></svg></button>
+        <h1>Email</h1>
+      </div>
+      <div class="fields body">
+        <p>The server needs a mailbox to send invitations, and codes to users who sign in at <a class="account-page" target="_blank"></a>.</p>
+        <p id="mail-state"></p>
+        <form id="mail-server" class="fields">
+          <label>Mail server <input type="text" name="host" maxlength="253" placeholder="mail.example.org" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+          <div class="pair">
+            <label>Encryption
+              <select name="security">
+                <option value="tls">TLS</option>
+                <option value="starttls">STARTTLS</option>
+              </select>
+            </label>
+            <label>Port <input type="number" name="port" min="1" max="65535" required></label>
+          </div>
+          <p class="hint">If your provider names SSL/TLS or port 465, choose TLS. Ports 587 and 25 need STARTTLS.</p>
+          <label>User name <input type="text" name="user" maxlength="500" placeholder="mail@example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+          <label>Password <input type="password" name="password" maxlength="1000" autocomplete="new-password"></label>
+          <p id="password-again" class="hint" hidden>Enter the password again. The saved one is only used with the same server, port and user name.</p>
+          <label>Sender <input type="text" name="from" maxlength="500" placeholder="AnTaSync &lt;mail@example.org&gt;" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+          <p class="error" role="alert"></p>
+          <p class="sent" role="status"></p>
+          <div class="buttons start"><button class="primary">Check and save</button><button type="button" name="reset" class="danger">Remove settings</button></div>
+        </form>
+        <form id="mail-test" class="fields">
+          <div class="inline">
+            <label>Send a test to <input type="email" name="email" maxlength="254" autocomplete="email" required></label>
+            <button>Send test</button>
+          </div>
+          <p id="unsaved" class="hint" hidden>The test uses the saved settings, without your changes above.</p>
+          <p class="error" role="alert"></p>
+          <p class="sent" role="status"></p>
+        </form>
+      </div>
+    </section>
+
+    <section id="limits" class="page" hidden>
+      <div class="bar">
+        <button class="back round" type="button" title="Back" aria-label="Back"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#arrow-back"/></svg></button>
+        <h1>Limits for this server</h1>
+      </div>
+      <form class="fields body">
+        <p>For all users together, in addition to the storage of each user. Leave a field empty for no limit.</p>
+        <label>Number of users <input type="number" name="users" min="1" max="1000000" step="1" placeholder="No limit"></label>
+        <p class="hint">Users without approval and open invitations count as well.</p>
+        <label>Storage in GB <input type="number" name="storage" min="0.001" max="1000000000" step="any" placeholder="No limit"></label>
+        <p class="hint">When it is used up, new content stays on the devices until there is room again.</p>
+        <p>A lower limit deletes nothing.</p>
+        <p class="error" role="alert"></p>
+        <p class="sent" role="status"></p>
+        <div class="buttons start"><button class="primary">Save</button></div>
+      </form>
+    </section>
+
+    <section id="legal" class="page" hidden>
+      <div class="bar">
+        <button class="back round" type="button" title="Back" aria-label="Back"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#arrow-back"/></svg></button>
+        <h1>Legal pages</h1>
+      </div>
+      <form class="fields body">
+        <p>If you have to name yourself as the operator or explain what happens with personal data, do it here. The homepage links to the pages that have a text.</p>
+        <label>Page
+          <select name="page">
+            <option value="imprint">Legal notice (imprint.html)</option>
+            <option value="privacy">Privacy (privacy.html)</option>
+          </select>
+        </label>
+        <label>HTML <textarea name="html" rows="18" maxlength="500000" autocomplete="off" autocapitalize="none" spellcheck="false" wrap="off"></textarea></label>
+        <p class="hint">A whole page, starting with &lt;!DOCTYPE html&gt;. Scripts, styles inside the page and content from other servers are blocked. For the look of the homepage, link to /style.css. Without any text, there is no such page.</p>
+        <label>Or take the text from a file <input type="file" name="file" accept=".html,.htm,text/html"></label>
+        <p class="error" role="alert"></p>
+        <p class="sent" role="status"></p>
+        <div class="buttons start"><button class="primary">Save</button><a class="button" target="_blank">Open the page</a></div>
+      </form>
+    </section>
+
+    <section id="security" class="page" hidden>
+      <div class="bar">
+        <button class="back round" type="button" title="Back" aria-label="Back"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#arrow-back"/></svg></button>
+        <h1>Security</h1>
+      </div>
+      <p class="error body" role="alert"></p>
+      <section>
+        <h2>Passkeys</h2>
+        <p class="body">Sign in with fingerprint, face or PIN, without the password.</p>
+        <ul id="passkeys" class="tiles"></ul>
+        <p id="no-passkeys" class="body hint">This browser cannot use passkeys here. They need HTTPS and a server with a name.</p>
+        <form id="add-passkey" class="inline body">
+          <label>Name of the new passkey <input type="text" name="name" maxlength="200" placeholder="My phone" autocomplete="off" required></label>
+          <button>Add a passkey</button>
+        </form>
+      </section>
+      <section>
+        <h2>One-time codes</h2>
+        <p id="otp-state" class="body"></p>
+        <div class="buttons start body"><button id="otp-start" type="button">Set up codes</button><button id="otp-stop" class="danger" type="button">Turn off codes</button></div>
+        <form id="otp-setup" class="fields body" hidden>
+          <p>Scan this with the app, or <a>open it on this device</a>.</p>
+          <svg class="qr" role="img" aria-label="QR code for the authenticator app"></svg>
+          <p>To type it in instead: <code></code></p>
+          <div class="inline">
+            <label>Code the app shows <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\s*[0-9]{3}\s?[0-9]{3}\s*" title="6 digits" required></label>
+            <button class="primary">Turn on</button>
+          </div>
+        </form>
+      </section>
+    </section>
+  </main>
+</div>
 
 <dialog id="edit" aria-labelledby="edit-title">
   <form class="fields">
     <h2 id="edit-title">Edit user</h2>
-    <p class="id">Vault <code></code></p>
+    <p class="hint">Vault <code></code></p>
     <label>Name <input type="text" name="name" maxlength="200" autocomplete="off"></label>
     <label>Email <input type="email" name="email" maxlength="254" autocomplete="off"></label>
-    <p class="hint">Saving sends no email. The user can sign in with this address at <a class="account-page" target="_blank"></a>.</p>
+    <p id="edit-hint" class="hint">Saving sends no email. The user can sign in with this address at <a class="account-page" target="_blank"></a>.</p>
     <label>Notes, only for you <textarea name="note" rows="3" maxlength="1000" autocomplete="off"></textarea></label>
     <div class="pair">
       <label>Storage
@@ -90,15 +211,11 @@
       </label>
       <label class="gigabytes">Limit in GB <input type="number" name="gigabytes" min="0.001" max="1000000" step="any" required></label>
     </div>
-    <label class="check"><input type="checkbox" name="approved"> Approved, may use the server</label>
+    <label class="check"><input type="checkbox" name="approved">Approved, may use the server</label>
     <p class="error" role="alert"></p>
     <p class="sent" role="status"></p>
-    <div class="buttons">
-      <button class="danger" type="button" name="delete">Delete user</button>
-      <button type="button" name="reset">Reset sign-in</button>
-      <button type="button" name="cancel">Cancel</button>
-      <button class="primary">Save</button>
-    </div>
+    <div class="buttons start"><button type="button" name="signin">Reset sign-in</button><button class="danger" type="button" name="delete">Delete user</button></div>
+    <div class="buttons"><button type="button" name="cancel">Cancel</button><button class="primary">Save</button></div>
   </form>
 </dialog>
 
@@ -123,142 +240,11 @@
   </form>
 </dialog>
 
-<dialog id="limits" aria-labelledby="limits-title">
-  <form class="fields">
-    <h2 id="limits-title">Limits for this server</h2>
-    <p>For all users together, in addition to the storage of each user. Leave a field empty for no limit.</p>
-    <label>Number of users <input type="number" name="users" min="1" max="1000000" step="1" placeholder="No limit"></label>
-    <p class="hint">Users without approval and open invitations count as well.</p>
-    <label>Storage in GB <input type="number" name="storage" min="0.001" max="1000000000" step="any" placeholder="No limit"></label>
-    <p class="hint">When it is used up, new content stays on the devices until there is room again.</p>
-    <p>A lower limit deletes nothing.</p>
-    <p class="error" role="alert"></p>
-    <div class="buttons"><button type="button" name="cancel">Cancel</button><button class="primary">Save</button></div>
-  </form>
-</dialog>
-
-<dialog id="delete" aria-labelledby="delete-title">
-  <form class="fields">
-    <h2 id="delete-title">Delete this user?</h2>
-    <p class="what"></p>
-    <p>All encrypted files, older versions and devices of this user are erased from the server. This cannot be undone. Files on the user’s own devices stay there.</p>
-    <p class="error" role="alert"></p>
-    <div class="buttons">
-      <button type="button" name="cancel">Cancel</button>
-      <button class="danger">Delete for good</button>
-    </div>
-  </form>
-</dialog>
-
-<dialog id="mail" aria-labelledby="mail-title">
+<dialog id="question" aria-labelledby="question-title">
   <div class="fields">
-    <h2 id="mail-title">Email</h2>
-    <p>The server needs a mailbox to send invitations, and codes to users who sign in at <a class="account-page" target="_blank"></a>.</p>
-    <p id="mail-state"></p>
-    <form id="mail-server" class="fields">
-      <label>Mail server <input type="text" name="host" maxlength="253" placeholder="mail.example.org" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
-      <div class="pair">
-        <label>Encryption
-          <select name="security">
-            <option value="tls">TLS</option>
-            <option value="starttls">STARTTLS</option>
-          </select>
-        </label>
-        <label>Port <input type="number" name="port" min="1" max="65535" required></label>
-      </div>
-      <p class="hint">If your provider names SSL/TLS or port 465, choose TLS. Ports 587 and 25 need STARTTLS.</p>
-      <label>User <input type="text" name="user" maxlength="500" placeholder="mail@example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-      <label>Password <input type="password" name="password" maxlength="1000" autocomplete="new-password"></label>
-      <p id="password-again" class="hint" hidden>Enter the password again. The saved one is only used with the same server, port and user.</p>
-      <label>Sender <input type="text" name="from" maxlength="500" placeholder="AnTaSync &lt;mail@example.org&gt;" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
-      <p class="error" role="alert"></p>
-      <p class="sent" role="status"></p>
-      <div class="buttons"><button type="button" name="reset" class="danger">Remove settings</button><button class="primary">Check and save</button></div>
-    </form>
-    <form id="mail-test" class="fields">
-      <div class="inline">
-        <label>Send a test to <input type="email" name="email" maxlength="254" autocomplete="email" required></label>
-        <button>Send test</button>
-      </div>
-      <p id="unsaved" class="hint" hidden>The test uses the saved settings, without your changes above.</p>
-      <p class="error" role="alert"></p>
-      <p class="sent" role="status"></p>
-    </form>
-    <div class="buttons"><button id="close-mail" type="button">Close</button></div>
-  </div>
-</dialog>
-
-<dialog id="legal" class="wide" aria-labelledby="legal-title">
-  <form class="fields">
-    <h2 id="legal-title">Legal pages</h2>
-    <p>If you have to name yourself as the operator or explain what happens with personal data, do it here. The homepage links to the pages that have a text.</p>
-    <label>Page
-      <select name="page">
-        <option value="imprint">Legal notice (imprint.html)</option>
-        <option value="privacy">Privacy (privacy.html)</option>
-      </select>
-    </label>
-    <label>HTML <textarea name="html" rows="16" maxlength="500000" autocomplete="off" autocapitalize="none" spellcheck="false" wrap="off"></textarea></label>
-    <p class="hint">A whole page, starting with &lt;!DOCTYPE html&gt;. Scripts, styles inside the page and content from other servers are blocked. For the look of the homepage, link to /style.css. Without any text, there is no such page.</p>
-    <label>Or take the text from a file <input type="file" name="file" accept=".html,.htm,text/html"></label>
-    <p class="error" role="alert"></p>
-    <p class="sent" role="status"></p>
-    <div class="buttons">
-      <a target="_blank">Open the page</a>
-      <button type="button" name="cancel">Close</button>
-      <button class="primary">Save</button>
-    </div>
-  </form>
-</dialog>
-
-<dialog id="log" class="wide" aria-labelledby="log-title">
-  <div class="fields">
-    <h2 id="log-title">Log</h2>
-    <p id="log-state"></p>
-    <label class="check"><input type="checkbox" id="only-problems"> Only warnings and errors</label>
-    <p class="error" role="alert"></p>
-    <ol id="log-entries"></ol>
-    <p id="log-empty" class="hint"></p>
-    <div class="buttons"><button id="close-log" type="button">Close</button><button id="reload-log" type="button" class="primary">Refresh</button></div>
-  </div>
-</dialog>
-
-<template id="log-row">
-  <li><p class="seen"><time></time> <strong></strong></p><pre></pre></li>
-</template>
-
-<dialog id="security" aria-labelledby="security-title">
-  <div class="fields">
-    <h2 id="security-title">Security</h2>
-    <p class="error" role="alert"></p>
-
-    <section class="fields">
-      <h3>Passkeys</h3>
-      <p>Sign in with fingerprint, face or PIN, without the password.</p>
-      <ul id="passkeys"></ul>
-      <p id="no-passkeys">This browser cannot use passkeys here. They need a connection with TLS and a server with a name.</p>
-      <form id="add-passkey" class="inline">
-        <label>Name of the new passkey <input type="text" name="name" maxlength="200" placeholder="My phone" autocomplete="off" required></label>
-        <button>Add passkey</button>
-      </form>
-    </section>
-
-    <section class="fields">
-      <h3>One-time codes</h3>
-      <p id="otp-state"></p>
-      <button id="otp-start" type="button">Set up codes</button>
-      <button id="otp-stop" class="danger" type="button">Turn off codes</button>
-      <form id="otp-setup" class="fields" hidden>
-        <p>Scan this with an authenticator app, or <a>open it on this device</a>.</p>
-        <svg role="img" aria-label="QR code for the authenticator app"></svg>
-        <p>To type it in instead: <code></code></p>
-        <div class="inline">
-          <label>Code the app shows <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\s*[0-9]{3}\s?[0-9]{3}\s*" title="6 digits" required></label>
-          <button class="primary">Turn on codes</button>
-        </div>
-      </form>
-    </section>
-    <div class="buttons"><button id="close-security" type="button">Close</button></div>
+    <h2 id="question-title"></h2>
+    <p></p>
+    <div class="buttons"><button name="cancel" type="button">Cancel</button><button name="yes" type="button" class="primary"></button></div>
   </div>
 </dialog>
 </body>
