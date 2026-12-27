@@ -432,7 +432,7 @@ void main() {
     await a.sync();
     a.delete('a');
     await a.sync();
-    final versions = await a.vault.history('a');
+    final versions = (await a.vault.history('a')).versions;
     expect(versions.map((v) => (v.rev, v.manifest.deleted)), [(3, true), (2, false), (1, false)]);
     await a.vault.restore(versions.last);
     expect(a.contents, {'a': 'one', 'b': 'b'});
@@ -476,7 +476,7 @@ void main() {
     final api = Api(a.vault.config.server, a.vault.config.token);
     addTearDown(api.close);
     final fileId = await a.vault.keys.fileId('a');
-    final old = (await api.history(fileId)).single;
+    final old = (await api.history(fileId)).versions.single;
     await api.commit(fileId, baseRev: 1, meta: old.meta, chunks: const []);
     b.write('a', 'edited meanwhile');
     b.write('b', '2');
@@ -510,40 +510,66 @@ void main() {
 
   test('a file can be exempt from versioning, for all devices', () async {
     final (a, b) = await pair();
-    Future<List<int>> revs() async => [for (final v in await b.vault.history('log')) v.rev];
+    Future<List<int>> revs() async => [for (final v in (await b.vault.history('log')).versions) v.rev];
     a.write('log', '1');
     await expectLater(a.vault.setVersioned('log', false), throwsA(isA<NotOnServerException>()));
     await a.sync();
     a.write('log', '2');
     await a.sync();
     await b.sync();
-
     await a.vault.setVersioned('log', false);
-    expect(await revs(), [3]);
-    // Changed at the same time as the setting, which is no conflict.
+    expect((await b.vault.history('log')).versioned, isFalse);
+    expect(await revs(), [2]);
     b.write('log', 'three');
     expect((await b.sync()).conflicts, isEmpty);
-    expect(await revs(), [4]);
     expect((await a.sync()).downloaded, 1);
     expect(a.contents, {'log': 'three'});
-    expect(b.contents, {'log': 'three'});
+    expect(await revs(), [3]);
 
-    // It stays like that if the file is deleted and created again. Until then, it can be restored.
     a.delete('log');
     await a.sync();
-    await expectLater(a.vault.setVersioned('log', true), throwsA(isA<NotOnServerException>()));
-    expect(await revs(), [5, 4]);
-    await b.sync();
-    b.write('log', 'four');
-    await b.sync();
-    expect(await revs(), [6]);
-    expect(b.vault.knownFiles().single.versioned, isFalse);
+    await a.vault.restore((await a.vault.history('log')).versions.last);
+    expect(a.contents, {'log': 'three'});
+  });
 
-    await b.vault.setVersioned('log', true);
+  test('a file that changes faster than it can be downloaded is reported', () async {
+    final (a, b) = await pair();
+    a.write('log', '0');
     await a.sync();
-    a.write('log', 'five');
-    await a.sync();
-    expect(await revs(), [8, 7, 6]);
+    await a.vault.setVersioned('log', false);
+
+    // Between this device and the server: before each chunk is served, the other device replaces it.
+    var changes = 0;
+    final client = HttpClient();
+    final proxy = await HttpServer.bind('127.0.0.1', 0);
+    addTearDown(() async {
+      client.close(force: true);
+      await proxy.close(force: true);
+    });
+    proxy.listen((request) async {
+      if (request.method == 'GET' && request.uri.path.startsWith('/v1/chunks/')) {
+        a.write('log', 'change ${++changes}');
+        await a.sync();
+      }
+      final forward = await client.openUrl(request.method, server.url.resolve('${request.uri}'));
+      forward.headers.set('authorization', request.headers.value('authorization')!);
+      await forward.addStream(request);
+      final answer = await forward.close();
+      request.response.statusCode = answer.statusCode;
+      await answer.pipe(request.response);
+    });
+    final direct = b.vault.config;
+    b.store.save(DeviceConfig.fromJson({...direct.toJson(), 'server': 'http://127.0.0.1:${proxy.port}'}));
+    final slow = (await Vault.open(b.store))!;
+    final engine = slow.engine();
+    final report = await engine.sync();
+    engine.close();
+    slow.close();
+    expect(changes, greaterThan(1));
+    expect([for (final i in report.issues) (i.kind, i.path)], [(IssueKind.changing, 'log')]);
+
+    expect((await b.sync()).issues, isEmpty);
+    expect(b.contents, a.contents);
   });
 
   test('fields of a newer version survive a change of the file', () async {
@@ -557,7 +583,7 @@ void main() {
     await b.sync();
     b.write('a', 'changed');
     await b.sync();
-    expect((await a.vault.history('a')).first.manifest.extra, {'mode': 493});
+    expect((await a.vault.history('a')).versions.first.manifest.extra, {'mode': 493});
   });
 
   test('a path out of the folder is refused even from a paired device', () async {
@@ -623,7 +649,7 @@ void main() {
     await a.sync();
     expect(a.contents, {'secret': 'changed', 'run.sh': 'changed'});
     expect({for (final name in modes.keys) name: a.file(name).statSync().mode & 0x1ff}, modes);
-    await a.vault.restore((await a.vault.history('secret')).last);
+    await a.vault.restore((await a.vault.history('secret')).versions.last);
     expect(a.file('secret').statSync().mode & 0x1ff, modes['secret']);
   }, testOn: '!windows');
 

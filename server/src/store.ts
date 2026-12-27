@@ -862,66 +862,88 @@ export class Store {
     return { changes, cursor: more ? last : Math.max(head, last), more, head: Math.max(head, last) };
   }
 
-  /**
-   * Stores a new version if the caller built on the current one (compare and swap on `baseRev`). `versioned` tells
-   * whether the older versions of the file are kept. Without it, that stays as it is.
-   */
+  /** Stores a new version if the caller built on the current one (compare and swap on `baseRev`). */
   async commit(
     vaultId: string,
     fileId: string,
     baseRev: number,
     meta: string,
     chunkIds: string[],
-    versioned?: boolean,
   ): Promise<CommitResult> {
-    let unused: string[] | undefined;
     const bytes = VERSION_BYTES + meta.length + new Set(chunkIds).size * REFERENCE_BYTES;
+    // From before the commit: whoever refers to one of the chunks afterwards marks it later than that.
+    const before = Date.now() - 1;
+    let unused: string[] | undefined;
     const result = await this.#within(vaultId, 'versions', bytes, async () => {
       const committed = await this.#db.transaction(async (tx) => {
-        const done = await this.#commit(tx, vaultId, fileId, baseRev, meta, chunkIds, versioned);
-        unused = done.status === 'ok' ? await this.#dropUnversioned(tx, vaultId, fileId, done.rev, chunkIds) : undefined;
+        const done = await this.#commit(tx, vaultId, fileId, baseRev, meta, chunkIds);
+        unused = done.status === 'ok' && !(await this.#isVersioned(tx, vaultId, fileId))
+          ? await this.#dropOlder(tx, vaultId, fileId, done.rev)
+          : undefined;
         return done;
       });
       return [committed, committed.status === 'ok'];
     });
-    if (unused) {
-      try {
-        const now = Date.now();
-        for (const chunkId of unused) await this.#removeUnused(vaultId, chunkId, now);
-      } catch (error) {
-        // The version is stored. The cleanup takes care of what is left.
-        console.error('Could not remove the chunks of older versions:', error);
-      }
-      this.#used.delete(vaultId);
-    }
+    await this.#removeDropped(vaultId, unused, before);
     return result;
   }
 
   /**
-   * Drops the versions before `rev` if the file is exempt from versioning, and returns the chunks that only they referred
-   * to within the file, or undefined if there was nothing to drop. When the file was deleted or emptied, its last content
-   * stays for the retention time, so that an accident can be undone.
+   * Decides whether older versions of a file are kept. If not, those there are go at once, and with every commit the one
+   * before. This stays when the file is deleted and created again. Returns false if the vault does not have the file.
    */
-  async #dropUnversioned(
-    tx: Queries,
-    vaultId: string,
-    fileId: string,
-    rev: number,
-    chunkIds: string[],
-  ): Promise<string[] | undefined> {
+  async setVersioned(vaultId: string, fileId: string, versioned: boolean): Promise<boolean> {
+    const before = Date.now() - 1;
+    let unused: string[] | undefined;
+    const found = await this.#db.transaction(async (tx) => {
+      // No commit may come in between.
+      await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
+      const [file] = await tx.all('SELECT rev FROM files WHERE vault_id = ? AND file_id = ?', vaultId, fileId);
+      if (!file) return false;
+      const sql = 'UPDATE files SET versioned = ? WHERE vault_id = ? AND file_id = ?';
+      await tx.run(sql, versioned ? 1 : 0, vaultId, fileId);
+      unused = versioned ? undefined : await this.#dropOlder(tx, vaultId, fileId, Number(file['rev']));
+      return true;
+    });
+    await this.#removeDropped(vaultId, unused, before);
+    return found;
+  }
+
+  /** Whether older versions of the file are kept. */
+  isVersioned(vaultId: string, fileId: string): Promise<boolean> {
+    return this.#isVersioned(this.#db, vaultId, fileId);
+  }
+
+  async #isVersioned(db: Queries, vaultId: string, fileId: string): Promise<boolean> {
+    const [file] = await db.all('SELECT versioned FROM files WHERE vault_id = ? AND file_id = ?', vaultId, fileId);
+    return Number(file?.['versioned'] ?? 1) !== 0;
+  }
+
+  /**
+   * Drops the versions before `rev`, the current one, and returns the chunks they referred to, or undefined if there was
+   * nothing to drop. When the file was deleted or emptied, its last content stays for the retention time, so that an
+   * accident can be undone.
+   */
+  async #dropOlder(tx: Queries, vaultId: string, fileId: string, rev: number): Promise<string[] | undefined> {
     const file = [vaultId, fileId];
-    const [row] = await tx.all('SELECT versioned FROM files WHERE vault_id = ? AND file_id = ?', ...file);
-    if (Number(row?.['versioned']) !== 0) return undefined;
-    let kept = 0;
-    if (chunkIds.length === 0) {
-      const [last] = await tx.all('SELECT MAX(rev) AS rev FROM version_chunks WHERE vault_id = ? AND file_id = ?', ...file);
-      kept = Number(last?.['rev'] ?? 0);
+    const [last] = await tx.all('SELECT MAX(rev) AS rev FROM version_chunks WHERE vault_id = ? AND file_id = ?', ...file);
+    const older = 'vault_id = ? AND file_id = ? AND rev < ? AND rev <> ?';
+    const values = [...file, rev, Number(last?.['rev'] ?? 0)];
+    const chunks = await tx.all(`SELECT DISTINCT chunk_id FROM version_chunks WHERE ${older}`, ...values);
+    if ((await tx.run(`DELETE FROM versions WHERE ${older}`, ...values)) === 0) return undefined;
+    return chunks.map((chunk) => String(chunk['chunk_id']));
+  }
+
+  /** Removes those chunks of dropped versions that nothing needs any more, and were not marked after `before`. */
+  async #removeDropped(vaultId: string, chunkIds: string[] | undefined, before: number): Promise<void> {
+    if (!chunkIds) return;
+    try {
+      for (const chunkId of chunkIds) await this.#removeUnused(vaultId, chunkId, before);
+    } catch (error) {
+      // What was asked for is done. The cleanup takes care of what is left.
+      console.error('Could not remove the chunks of older versions:', error);
     }
-    const dropped = 'vault_id = ? AND file_id = ? AND rev < ? AND rev <> ?';
-    const chunks = await tx.all(`SELECT DISTINCT chunk_id FROM version_chunks WHERE ${dropped}`, ...file, rev, kept);
-    if ((await tx.run(`DELETE FROM versions WHERE ${dropped}`, ...file, rev, kept)) === 0) return undefined;
-    const current = new Set(chunkIds);
-    return chunks.map((chunk) => String(chunk['chunk_id'])).filter((id) => !current.has(id));
+    this.#used.delete(vaultId);
   }
 
   async #commit(
@@ -931,7 +953,6 @@ export class Store {
     baseRev: number,
     meta: string,
     chunkIds: string[],
-    versioned: boolean | undefined,
   ): Promise<CommitResult> {
     // Holding the row of the vault makes commits take turns, so that `seq` becomes visible in order.
     const [vault] = await tx.all(`SELECT seq FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
@@ -975,10 +996,6 @@ export class Store {
       vaultId,
       fileId,
     );
-    if (versioned !== undefined) {
-      const sql = 'UPDATE files SET versioned = ? WHERE vault_id = ? AND file_id = ?';
-      await tx.run(sql, versioned ? 1 : 0, vaultId, fileId);
-    }
     for (const batch of batches(unique)) {
       await tx.run(
         `INSERT INTO version_chunks (vault_id, file_id, rev, chunk_id) VALUES ${placeholders(batch.length, '(?, ?, ?, ?)')}`,

@@ -218,7 +218,7 @@ All packages are on the page of the [latest release](https://github.com/lotterfr
 - “Storage on the server”, also under **Sync**, shows how much room is left. “Make room” deletes older versions and deleted
   files on the server for good. The commands are `antasync storage` and `antasync delete-old-versions`.
 - **Files that change very often**, such as databases or logs, can fill up the storage with older versions. Open “Versions”
-  of the file and turn off “Keep older versions”. The server then only has the current version, and deletes the older ones
+  of the file and turn off “Keep older versions of this file on the server”. The server then only has the current version, and deletes the older ones
   for good. After a deletion, the last content can still be restored for 30 days. This applies to all devices, and to the
   name of the file: after renaming it, turn it off again. The command is `antasync versioning PATH off`, or `on`. The
   server has to be up to date for this.

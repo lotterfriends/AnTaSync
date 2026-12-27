@@ -240,21 +240,18 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
       if (!ID.test(id)) throw bad('fileId');
       if (parts.length === 3 && req.method === 'PUT') {
         const body = await readJson(req, MAX_META_BYTES);
-        const { versioned } = body;
-        if (versioned !== undefined && typeof versioned !== 'boolean') throw bad('versioned');
         const result = await store.commit(
           vaultId,
           id,
           counter(body['baseRev'], 'baseRev'),
           text(body, 'meta', BASE64URL, MAX_META_BYTES),
           idList(body, 'chunks'),
-          versioned,
         );
         if (result.status === 'no-vault') throw new HttpError(401, 'unauthorized');
         if (result.status === 'conflict') throw new HttpError(409, 'conflict', { rev: result.rev });
         if (result.status === 'missing-chunks') throw new HttpError(422, 'missing-chunks', { missing: result.missing });
         notify(vaultId);
-        return sendJson(res, 200, { rev: result.rev, seq: result.seq, ...(versioned !== undefined && { versioned }) });
+        return sendJson(res, 200, { rev: result.rev, seq: result.seq });
       }
       if (parts.length === 3 && req.method === 'GET') {
         const current = await store.current(vaultId, id);
@@ -262,7 +259,17 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
         return sendJson(res, 200, current);
       }
       if (parts.length === 4 && sub === 'history' && req.method === 'GET') {
-        return sendJson(res, 200, { versions: await store.history(vaultId, id) });
+        return sendJson(res, 200, {
+          versions: await store.history(vaultId, id),
+          versioned: await store.isVersioned(vaultId, id),
+        });
+      }
+      if (parts.length === 4 && sub === 'versioned' && req.method === 'PUT') {
+        const { versioned } = await readJson(req);
+        if (typeof versioned !== 'boolean') throw bad('versioned');
+        if (!(await store.setVersioned(vaultId, id, versioned))) throw new HttpError(404, 'unknown-file');
+        res.writeHead(204).end();
+        return;
       }
     }
 

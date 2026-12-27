@@ -13,7 +13,7 @@ import 'manifest.dart';
 import 'state.dart';
 
 /// Why a file, or the whole sync, needs attention.
-enum IssueKind { unreadable, badName, caseCollision, link, fileError, damaged, quota }
+enum IssueKind { unreadable, badName, caseCollision, link, fileError, damaged, quota, changing }
 
 typedef SyncIssue = ({IssueKind kind, String path, String detail});
 
@@ -532,9 +532,10 @@ class SyncEngine {
             report.issues.add((kind: IssueKind.quota, path: task.path, detail: ''));
           } else if (e.status == 409 || e.status == 422 || e.status == 404) {
             settled = false;
-            // Still missing after several looks: the server has lost it.
-            if (_lastPass && e.status == 404 && await _isCurrent(task.path)) {
-              report.issues.add((kind: IssueKind.damaged, path: task.path, detail: ''));
+            // Still missing after several looks: the server has lost it, or there is a newer version each time.
+            if (_lastPass && e.status == 404) {
+              final kind = await _isCurrent(task.path) ? IssueKind.damaged : IssueKind.changing;
+              report.issues.add((kind: kind, path: task.path, detail: ''));
             }
           } else {
             fatal = e;
@@ -558,8 +559,8 @@ class SyncEngine {
     return settled;
   }
 
-  /// Whether the version this device knows is still the newest. Without older versions, the chunks of one disappear as
-  /// soon as there is a newer one.
+  /// Whether the version this device knows is still the newest. If the server keeps no older ones, the chunks of a version
+  /// disappear as soon as there is a newer one.
   Future<bool> _isCurrent(String path) async {
     final known = _state.remote(path);
     if (known == null) return true;
@@ -583,12 +584,7 @@ class SyncEngine {
     if (_folder.stat(path) != renamed) throw FileChangedException();
     if (_folder.isInaccessible(path)) throw FileSystemException('Cannot be read', path);
     await _commit(
-      Manifest.deletion(
-        path: path,
-        modifiedMs: DateTime.now().millisecondsSinceEpoch,
-        device: _device,
-        versioned: _state.remote(path)?.manifest.versioned ?? true,
-      ),
+      Manifest.deletion(path: path, modifiedMs: DateTime.now().millisecondsSinceEpoch, device: _device),
       base.rev,
       () => _state.removeBase(path),
     );
@@ -599,7 +595,7 @@ class SyncEngine {
     final fileId = await keys.fileId(manifest.path);
     final rev = baseRev + 1;
     final meta = await keys.sealMeta(fileId, rev, manifest.toJson());
-    await _api.commit(fileId, baseRev: baseRev, meta: meta, chunks: manifest.chunks, versioned: manifest.versioned);
+    await _api.commit(fileId, baseRev: baseRev, meta: meta, chunks: manifest.chunks);
     _state.transaction(() {
       _state.setRemote((fileId: fileId, rev: rev, manifest: manifest));
       updateBase();
@@ -635,8 +631,7 @@ class SyncEngine {
       }
       return;
     }
-    // With the content of the last sync, only something about the file was changed elsewhere, not the file.
-    if (news != null && !news.manifest.deleted && news.manifest.content != base?.content) {
+    if (news != null && !news.manifest.deleted) {
       // Both sides changed: keep both. The copy goes up as a new file in the next pass.
       final copy = _conflictName(path);
       _folder.move(path, local, copy, null, caseOnly: false);
@@ -737,7 +732,6 @@ class SyncEngine {
         modifiedMs: local.modifiedUs ~/ 1000,
         chunks: chunks,
         device: _device,
-        versioned: remote?.manifest.versioned ?? true,
         extra: remote?.manifest.extra ?? const {},
       ),
       baseRev,

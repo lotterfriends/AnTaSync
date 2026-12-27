@@ -205,33 +205,60 @@ test('a file without versioning only keeps the current version, and its last con
   const { vaultId, token } = await newVault();
   const [file, shared, ...chunks] = Array.from({ length: 6 }, id) as [string, string, ...string[]];
   for (const chunk of [shared, ...chunks]) await store.putChunk(vaultId, chunk, randomBytes(1000));
-  const commit = (baseRev: number, chunks: string[], versioned?: unknown) =>
-    call('PUT', `/files/${file}`, token, { baseRev, meta: 'eA', chunks, versioned });
-  const revs = async () => (await store.history(vaultId, file)).map((v) => v.rev);
+  const commit = (baseRev: number, chunks: string[]) => call('PUT', `/files/${file}`, token, { baseRev, meta: 'eA', chunks });
+  const set = async (versioned: unknown) => (await call('PUT', `/files/${file}/versioned`, token, { versioned })).status;
+  const history = async () => {
+    const { versions, versioned } = (await call('GET', `/files/${file}/history`, token)).json;
+    return [versioned, ...versions.map((v: any) => v.rev)];
+  };
   const held = () => Promise.all([shared, ...chunks].map((chunk) => store.hasChunk(vaultId, chunk)));
+  // Chunks marked in this very moment stay for the cleanup.
+  const tick = () => new Promise((done) => setTimeout(done, 5));
 
+  assert.equal(await set(false), 404);
   await commit(0, [shared, chunks[0]!]);
   await commit(1, [shared, chunks[1]!]);
-  assert.deepEqual(await revs(), [2, 1]);
-  assert.equal((await commit(2, [], 'no')).status, 400);
+  assert.deepEqual(await history(), [true, 2, 1]);
+  assert.equal(await set('no'), 400);
 
-  assert.deepEqual((await commit(2, [shared, chunks[1]!], false)).json, { rev: 3, seq: 3, versioned: false });
-  assert.deepEqual(await revs(), [3]);
+  await tick();
+  assert.equal(await set(false), 204);
+  assert.deepEqual(await history(), [false, 2]);
   assert.deepEqual(await held(), [true, false, true, true, true]);
   const { used } = await store.usage(vaultId);
-  await commit(3, [shared, chunks[2]!]);
-  assert.deepEqual(await revs(), [4], 'a client that does not know about it changes nothing');
+  await tick();
+  await commit(2, [shared, chunks[2]!]);
+  assert.deepEqual(await history(), [false, 3]);
   assert.deepEqual(await held(), [true, false, false, true, true]);
   assert.equal((await store.usage(vaultId)).used, used - 1000, 'the room is free at once');
 
+  await commit(3, []);
   await commit(4, []);
-  await commit(5, []);
-  assert.deepEqual(await revs(), [6, 4], 'the last content can be restored');
+  assert.deepEqual(await history(), [false, 5, 3], 'the last content can be restored');
+  assert.equal(await set(false), 204);
+  assert.deepEqual(await history(), [false, 5, 3]);
   assert.ok(await store.hasChunk(vaultId, chunks[2]!));
 
-  await commit(6, [chunks[3]!], true);
-  await commit(7, [shared]);
-  assert.deepEqual(await revs(), [8, 7, 6, 4], 'versions are kept again');
+  await commit(5, [chunks[3]!]);
+  assert.deepEqual(await history(), [false, 6], 'also after a deletion');
+  assert.equal(await set(true), 204);
+  await commit(6, [chunks[3]!]);
+  assert.deepEqual(await history(), [true, 7, 6]);
+});
+
+test('a chunk moves from a file without versioning to another one', async () => {
+  const { vaultId } = await newVault();
+  for (let i = 0; i < 20; i++) {
+    const [log, rotated, old, next] = [id(), id(), id(), id()];
+    for (const chunk of [old, next]) await store.putChunk(vaultId, chunk, randomBytes(50));
+    await store.commit(vaultId, log, 0, 'eA', [old]);
+    await store.setVersioned(vaultId, log, false);
+    const [, moved] = await Promise.all([
+      store.commit(vaultId, log, 1, 'eA', [next]),
+      store.commit(vaultId, rotated, 0, 'eA', [old]),
+    ]);
+    assert.equal(moved.status === 'ok', await store.hasChunk(vaultId, old), 'what a version refers to is there');
+  }
 });
 
 test('of concurrent commits on the same version exactly one wins, and the others take turns', async () => {
