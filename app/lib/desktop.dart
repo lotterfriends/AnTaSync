@@ -47,6 +47,27 @@ Future<void> pickFiles(Future<void> Function(String path) use) async {
   }
 }
 
+/// What the icon in the tray or menu bar looks like. It is a setting of this device, because the bars of the systems
+/// differ. The images are in assets/tray.
+enum TrayIconStyle {
+  /// A white symbol on a colored background.
+  color('In color', ''),
+
+  /// For dark bars.
+  white('White', '-white'),
+
+  /// For light bars.
+  black('Black', '-black');
+
+  const TrayIconStyle(this.label, this._suffix);
+
+  final String label;
+  final String _suffix;
+
+  /// The name of the image for [state], such as "ok".
+  String image(String state) => 'antasync-$state$_suffix';
+}
+
 /// Keeps the icon in the tray or menu bar up to date and carries out its menu. The other side of the channel is
 /// tray.cc for Linux, tray.cpp for Windows and Desktop.swift for macOS.
 class TrayIcon {
@@ -80,18 +101,19 @@ class TrayIcon {
 
   void _update() {
     final status = _controller.status;
-    final next = _controller.vault == null
-        ? ('antasync-attention', 'Not set up yet')
-        : (_icon(status), statusTitle(status));
+    final (state, text) = _controller.vault == null
+        ? ('attention', 'Not set up yet')
+        : (_state(status), statusTitle(status));
+    final next = (_controller.trayIconStyle.image(state), text);
     if (next == _shown) return;
     _shown = next;
     unawaited(_channel.invokeMethod<bool>('setTray', {'icon': next.$1, 'text': next.$2}));
   }
 
-  String _icon(SyncStatus status) => switch (status.phase) {
-    SyncPhase.starting || SyncPhase.syncing || SyncPhase.busy => 'antasync-syncing',
-    SyncPhase.idle => status.issues.isEmpty ? 'antasync-ok' : 'antasync-attention',
-    SyncPhase.offline => 'antasync-offline',
-    SyncPhase.needsAttention => 'antasync-attention',
+  String _state(SyncStatus status) => switch (status.phase) {
+    SyncPhase.starting || SyncPhase.syncing || SyncPhase.busy => 'syncing',
+    SyncPhase.idle => status.issues.isEmpty ? 'ok' : 'attention',
+    SyncPhase.offline => 'offline',
+    SyncPhase.needsAttention => 'attention',
   };
 }
