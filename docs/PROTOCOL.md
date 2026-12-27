@@ -137,7 +137,8 @@ Errors have the form `{error: "<code>"}`:
 | 409    | `rolled-back`    | The cursor comes from a history that the server no longer has    |
 | 413    | `too-large`      |                                                                  |
 | 422    | `missing-chunks` | `missing` names chunks that still have to be uploaded            |
-| 507    | `quota-exceeded` | The vault has reached its storage limit                          |
+| 507    | `quota-exceeded` | The vault or the whole server has reached its storage limit      |
+| 507    | `user-limit`     | The server takes no more vaults. A code of an invitation stays valid |
 | 507    | `storage-full`   | The disk of the server is full                                   |
 
 ### Deleting a vault
@@ -151,7 +152,7 @@ token of the vault answers with 401. Clients should ask the user for an explicit
 The operator can limit what a vault takes up. All its encrypted chunks and the metadata of all versions count, also older
 versions and chunks that no version uses yet, and in addition 200 bytes for each version and 150 for each chunk it lists. `GET /usage` returns `used`, `limit` (null if there is none) and `old`, the
 part of `used` that `DELETE /history` removes. `free` in the answer to `POST /chunks/missing` is what still fits, or
-null.
+null. The operator can also limit all vaults together. `free` takes that into account, `limit` does not.
 
 When there is no room, uploads of chunks get `quota-exceeded`. Commits still get through, so that files can be deleted and
 renamed, until the versions alone take up a tenth of the limit (at least 16 MB). A client should compare the size of the missing chunks with

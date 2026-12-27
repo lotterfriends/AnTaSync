@@ -5,7 +5,7 @@ import { bad, bearer, HttpError, ID, readBody, readJson, sameSecret, sendChunk, 
 import { cleanCode } from './invitation.ts';
 import { Mail } from './mail.ts';
 import type { Site } from './site.ts';
-import { DeviceExistsError, QuotaError, type ChangePage, type Device, type Store } from './store.ts';
+import { DeviceExistsError, QuotaError, UserLimitError, type ChangePage, type Device, type Store } from './store.ts';
 
 export const PROTOCOL_VERSION = 1;
 /** 4 MiB plaintext + 12 byte nonce + 16 byte tag. */
@@ -291,6 +291,8 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
           sendJson(res, 409, { error: 'device-exists' });
         } else if (error instanceof QuotaError) {
           sendJson(res, 507, { error: 'quota-exceeded' });
+        } else if (error instanceof UserLimitError) {
+          sendJson(res, 507, { error: 'user-limit' });
         } else if ((error as NodeJS.ErrnoException).code === 'ENOSPC') {
           sendJson(res, 507, { error: 'storage-full' });
         } else {

@@ -80,7 +80,8 @@ may be running meanwhile, and follows at once:
 **If you update a server from before there was a limit,** it applies to the vaults that are already there as well. At the
 start, the server names those that are over it. They keep everything, but get no new content until you raise their limit.
 
-Whoever has the setup token can create more than one vault, so keep it to yourself if the limit matters.
+Whoever has the setup token can create more than one vault, so keep it to yourself if the limit matters. On the admin page,
+you can also limit the number of users and the storage of all together.
 
 **Managing users:** set `ANTASYNC_ADMIN_PASSWORD` to a password of at least 16 characters (letters without accents, digits and
 punctuation, no spaces), restart the server, and open `/admin` on it, for example `https://sync.example.org/admin`. There you
@@ -94,9 +95,12 @@ punctuation, no spaces), restart the server, and open `/admin` on it, for exampl
   beginning of the vault id, so that you can tell who is who. Vaults that already exist stay approved.
 - lock a user, by taking the approval back. The data stays on the server.
 - note down name, email and anything else, and change the storage limit.
+- limit the whole server, under “Limits”: the number of users, and the storage of all users together, in addition to the limit
+  of each user. Users without approval and open invitations count as users. When the storage is used up, new content stays on
+  the devices, as with a full vault. A lower limit deletes nothing and locks nobody out.
 - delete a user with everything on the server.
 
-Under “Sign-in options” you can protect the page further:
+Under “Security” you can protect the page further:
 
 - **Passkeys** sign you in with fingerprint, face or PIN instead of the password. They need HTTPS and a server with a name, and
   belong to the name they were made under.

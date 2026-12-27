@@ -6,10 +6,12 @@ const editor = $('#edit');
 const remover = $('#delete');
 const security = $('#security');
 const mail = $('#mail');
+const limitsDialog = $('#limits');
 const inviter = $('#invite');
 const canUsePasskeys = 'PublicKeyCredential' in window && !/^[\d.]+$|:/.test(location.hostname);
 
 let defaultQuota = 0;
+let limits = {};
 let hasMail = false;
 /** The user that a dialog is open for. */
 let current;
@@ -28,6 +30,7 @@ const MESSAGES = {
   'wrong-passkey': 'This passkey does not work here.',
   'passkey-exists': 'This passkey was already added.',
   'already-invited': 'This address already has an invitation. You can send it again.',
+  'user-limit': 'The server has reached its number of users, open invitations included. You can change it under “Limits”.',
   'mail-off': 'Enter a mail server under “Email” first.',
 };
 
@@ -95,6 +98,7 @@ function showLogin() {
   security.close();
   mail.close();
   inviter.close();
+  limitsDialog.close();
   $('tbody').replaceChildren();
   users.hidden = $('#menu').hidden = true;
   login.hidden = false;
@@ -148,6 +152,7 @@ function row(user) {
 async function load() {
   const result = await request('GET', '/vaults');
   defaultQuota = result.defaultQuota;
+  limits = result.limits;
   hasMail = result.mail;
   // Whoever waits comes first.
   const list = result.vaults.sort((a, b) => a.approved - b.approved);
@@ -157,7 +162,13 @@ async function load() {
   $('#invited').hidden = result.invitations.length === 0;
   $('#invited ul').replaceChildren(...result.invitations.map(invitationRow));
   $('#empty').hidden = list.length > 0;
-  $('#summary').textContent = waiting ? `${waiting} of ${list.length} without approval` : '';
+  const used = list.reduce((sum, user) => sum + user.used, 0);
+  $('#summary').textContent = [
+    limits.users ? `${list.length} of ${limits.users} users` : list.length === 1 ? '1 user' : `${list.length} users`,
+    limits.storage ? `${formatSize(used)} of ${formatSize(limits.storage)}` : formatSize(used),
+    ...(waiting ? [`${waiting} without approval`] : []),
+  ].join(', ');
+  $('#summary').classList.toggle('full', limits.storage !== null && used >= limits.storage * 0.95);
   login.hidden = true;
   users.hidden = $('#menu').hidden = false;
 }
@@ -231,7 +242,28 @@ $('form', remover).addEventListener('submit', (event) => {
   });
 });
 
-for (const dialog of [editor, remover, inviter]) {
+$('#open-limits').addEventListener('click', () => {
+  const { users: count, storage } = $('form', limitsDialog).elements;
+  $('.error', limitsDialog).textContent = '';
+  count.value = limits.users ?? '';
+  storage.value = limits.storage === null ? '' : limits.storage / GB;
+  limitsDialog.showModal();
+});
+
+$('form', limitsDialog).addEventListener('submit', (event) => {
+  event.preventDefault();
+  const { users: count, storage } = event.target.elements;
+  attempt(limitsDialog, async () => {
+    await request('PUT', '/limits', {
+      users: count.value ? count.valueAsNumber : null,
+      storage: storage.value ? Math.round(storage.valueAsNumber * GB) : null,
+    });
+    await load();
+    limitsDialog.close();
+  });
+});
+
+for (const dialog of [editor, remover, inviter, limitsDialog]) {
   $('form', dialog).elements.cancel.addEventListener('click', () => dialog.close());
 }
 
