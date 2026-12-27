@@ -614,7 +614,7 @@ test('settings and passkeys of the operator', async () => {
   assert.equal(await store.removePasskey(added.id), false);
 });
 
-test('how a user signs in', async () => {
+test('how a user signs in', async (t) => {
   const vaultId = vault();
   assert.equal(await store.startLogin(vaultId, 'a'.repeat(64)), false, 'no such vault');
   await store.createVault(vaultId, vault(), 'eA');
@@ -647,18 +647,31 @@ test('how a user signs in', async () => {
     await store.addBrowser(vaultId, false, 60_000),
     await store.addBrowser(vaultId, true, -1),
   ];
-  assert.equal(await store.findBrowser(expired), undefined);
-  assert.equal((await store.findBrowser(short))!.unlockKey, null);
-  const { id: browserId, unlockKey } = (await store.findBrowser(kept))!;
+  const find = (token: string) => store.findBrowser(token, 120_000);
+  assert.equal(await find(expired), undefined);
+  assert.equal((await find(short))!.unlockKey, null);
+  const { id: browserId, unlockKey } = (await find(kept))!;
   assert.match(unlockKey!, /^[A-Za-z0-9_-]{43}$/);
   await store.nameBrowser(browserId, 'eQ');
   const devices = await store.listDevices(vaultId);
   assert.deepEqual(devices.map(({ encName, browser }) => [encName, browser]).sort(), [['', true], ['eA', false], ['eQ', true]]);
-  // Only one that is remembered stays signed in for longer.
-  for (const token of [kept, short]) await store.touchBrowser((await store.findBrowser(token))!.id, -1);
-  assert.deepEqual([await store.findBrowser(kept), Boolean(await store.findBrowser(short))], [undefined, true]);
+  // Only one that is remembered stays signed in for longer than the minute.
+  const later = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: later });
+  const long = await store.addBrowser(vaultId, true, 90_000);
+  const once = await store.addBrowser(vaultId, false, 90_000);
+  t.mock.timers.setTime(later + 80_000);
+  assert.deepEqual([Boolean(await find(long)), Boolean(await find(once))], [true, true]);
+  t.mock.timers.setTime(later + 100_000);
+  assert.deepEqual([Boolean(await find(long)), await find(once)], [true, undefined]);
   await store.cleanup(1e12, 1e12);
   assert.equal((await store.listDevices(vaultId)).length, 2);
+  t.mock.timers.reset();
+
+  assert.equal(await store.resetLogin(vaultId), true);
+  assert.equal(await store.resetLogin(vaultId), false);
+  assert.equal(await find(long), undefined);
+  assert.equal(await store.startLogin(vaultId, 'd'.repeat(64)), true);
   assert.equal(await store.deleteVault(vaultId), true);
   assert.equal(await store.findLogin(vaultId), undefined);
 });

@@ -233,6 +233,17 @@ $('form', editor).elements.delete.addEventListener('click', () => {
   remover.showModal();
 });
 
+$('form', editor).elements.reset.addEventListener('click', () => {
+  const text =
+    'Reset how this user signs in on the page for users? All browsers are signed out, and the authenticator app and passkeys are removed. ' +
+    'Do this if the right recovery key is refused. Whoever then signs in first with a code from the email address decides which recovery key counts.';
+  if (!confirm(text)) return;
+  attempt(editor, async () => {
+    await request('DELETE', `/vaults/${current.vaultId}/login`);
+    editor.close();
+  });
+});
+
 $('form', remover).addEventListener('submit', (event) => {
   event.preventDefault();
   attempt(remover, async () => {

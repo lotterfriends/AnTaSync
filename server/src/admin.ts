@@ -333,6 +333,11 @@ export function createAdmin(
         return done(res);
       }
     }
+    if (collection === 'vaults' && parts.length === 3 && parts[2] === 'login' && req.method === 'DELETE') {
+      if (!VAULT_ID.test(id)) throw bad('vaultId');
+      await store.resetLogin(id);
+      return done(res);
+    }
     if (collection === 'vaults' && parts.length === 2) {
       if (!VAULT_ID.test(id)) throw bad('vaultId');
       if (req.method === 'PATCH') {

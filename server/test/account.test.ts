@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash, createSign, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { clientOf } from '../src/account.ts';
 import { createApp } from '../src/app.ts';
 import { normalizeEmail } from '../src/email.ts';
 import { Mail, parseMailUrl } from '../src/mail.ts';
@@ -42,8 +43,9 @@ after(async () => {
   rmSync(dir, { recursive: true });
 });
 
+/** Every request comes from another client, unless it says so. */
 const call = (method: string, path: string, body?: object, cookie = '', headers: object = {}): Promise<Response> =>
-  fetch(`${base}/v1/account${path}`, { method, headers: { cookie, ...headers }, ...(body && { body: JSON.stringify(body) }) });
+  fetch(`${base}/v1/account${path}`, { method, headers: { cookie, 'x-forwarded-for': hex(), ...headers }, ...(body && { body: JSON.stringify(body) }) });
 
 const errorOf = async (res: Response): Promise<string> => ((await res.json()) as { error: string }).error;
 const cookieOf = (res: Response): string => res.headers.get('set-cookie')!.split(';')[0]!;
@@ -112,11 +114,11 @@ test('a user signs in with the login key and a code from an email', async () => 
   const res = await call('POST', '/session', proof);
   assert.match(res.headers.get('set-cookie')!, /^antasync-account=.*; Path=\/v1\/account; Max-Age=86400; HttpOnly; SameSite=Strict$/);
   const cookie = cookieOf(res);
-  const session = (await (await call('GET', '/session', undefined, cookie)).json()) as any;
+  const session = (await (await call('POST', '/visit', undefined, cookie)).json()) as any;
   assert.deepEqual([session.email, session.unlockKey, session.isNamed], [user.email, null, false]);
   assert.ok((await store.vaultsOf(user.email))[0]!.emailConfirmed);
 
-  const vault = (await (await call('GET', '/vault', undefined, cookie)).json()) as any;
+  const vault = (await (await call('GET', `/vaults/${user.vaultId}`, undefined, cookie)).json()) as any;
   assert.deepEqual([vault.vaultId, vault.name, vault.devices.length], [user.vaultId, 'Test', 2]);
   assert.deepEqual(vault.security, { otp: false, passkeys: [] });
 
@@ -149,7 +151,7 @@ test('without the right login key there is no second step', async () => {
     assert.equal(await errorOf(await call('POST', '/session', { ticket: wrong, code: '12345678' })), 'login-expired');
   }
   assert.equal((await call('POST', '/code', { email: user.email })).status, 400);
-  assert.equal((await call('GET', '/vault', undefined, `antasync-account=${ticket}`)).status, 401);
+  assert.equal((await call('GET', `/vaults/${user.vaultId}`, undefined, `antasync-account=${ticket}`)).status, 401);
   assert.equal(sink.messages.length, 0);
 });
 
@@ -167,13 +169,13 @@ test('the first sign-in decides about the login key', async () => {
 test('a code from an authenticator app is a second step', async () => {
   const user = await newUser();
   const cookie = await signIn(user);
-  assert.equal((await call('POST', '/otp')).status, 401);
-  const setup = (await (await call('POST', '/otp', undefined, cookie)).json()) as { secret: string; link: string; qr: string[] };
+  assert.equal((await call('POST', `/vaults/${user.vaultId}/otp`)).status, 401);
+  const setup = (await (await call('POST', `/vaults/${user.vaultId}/otp`, undefined, cookie)).json()) as { secret: string; link: string; qr: string[] };
   assert.match(setup.link, /^otpauth:\/\/totp\/AnTaSync:.*%40example\.org\?secret=/);
   assert.equal((await ticketFor(user)).otp, false, 'nothing is stored yet');
   const now = otpStep();
-  assert.equal((await call('PUT', '/otp', { secret: setup.secret, code: 'x' }, cookie)).status, 422);
-  const enabled = await call('PUT', '/otp', { secret: setup.secret, code: otpCode(setup.secret, now) }, cookie);
+  assert.equal((await call('PUT', `/vaults/${user.vaultId}/otp`, { secret: setup.secret, code: 'x' }, cookie)).status, 422);
+  const enabled = await call('PUT', `/vaults/${user.vaultId}/otp`, { secret: setup.secret, code: otpCode(setup.secret, now) }, cookie);
   assert.equal(enabled.status, 204);
 
   const { ticket, otp, email } = await ticketFor(user);
@@ -191,7 +193,7 @@ test('a code from an authenticator app is a second step', async () => {
   const { ticket: theirs } = await ticketFor(await newUser());
   assert.equal(await errorOf(await call('POST', '/session', { ticket: theirs, otp: '000000' })), 'wrong-code');
 
-  assert.equal((await call('DELETE', '/otp', undefined, cookie)).status, 204);
+  assert.equal((await call('DELETE', `/vaults/${user.vaultId}/otp`, undefined, cookie)).status, 204);
   assert.equal((await ticketFor(user)).otp, false);
   assert.equal(await errorOf(await enter(otpCode(setup.secret, now + 1))), 'wrong-code', 'also with a ticket from before');
 });
@@ -226,11 +228,11 @@ test('a passkey is a second step, for its own vault', async () => {
 
   const [user, other] = [await newUser(), await newUser()];
   const cookie = await signIn(user);
-  assert.equal((await call('POST', '/passkeys', await registration(), '', { origin })).status, 401);
-  assert.equal((await call('POST', '/passkeys', await registration(), cookie, { origin: 'https://example.org' })).status, 400);
-  const added = await call('POST', '/passkeys', await registration(), cookie, { origin });
+  assert.equal((await call('POST', `/vaults/${user.vaultId}/passkeys`, await registration(), '', { origin })).status, 401);
+  assert.equal((await call('POST', `/vaults/${user.vaultId}/passkeys`, await registration(), cookie, { origin: 'https://example.org' })).status, 400);
+  const added = await call('POST', `/vaults/${user.vaultId}/passkeys`, await registration(), cookie, { origin });
   assert.equal(added.status, 204);
-  assert.equal((await call('POST', '/passkeys', await registration(), cookie, { origin })).status, 409);
+  assert.equal((await call('POST', `/vaults/${user.vaultId}/passkeys`, await registration(), cookie, { origin })).status, 409);
 
   const { ticket, passkeys } = await ticketFor(user);
   assert.deepEqual(passkeys, [credential.toString('base64url')]);
@@ -241,9 +243,9 @@ test('a passkey is a second step, for its own vault', async () => {
   assert.equal((await call('POST', '/session', { ticket, ...good })).status, 204);
   assert.equal(await errorOf(await call('POST', '/session', { ticket, ...good })), 'wrong-passkey', 'works only once');
 
-  const { security } = (await (await call('GET', '/vault', undefined, cookie)).json()) as any;
+  const { security } = (await (await call('GET', `/vaults/${user.vaultId}`, undefined, cookie)).json()) as any;
   assert.ok(security.passkeys[0].name === 'Phone' && security.passkeys[0].lastUsed > 0);
-  const path = `/passkeys/${security.passkeys[0].id}`;
+  const path = `/vaults/${user.vaultId}/passkeys/${security.passkeys[0].id}`;
   assert.equal((await call('DELETE', path, undefined, await signIn(other))).status, 404);
   assert.equal((await call('DELETE', path, undefined, cookie)).status, 204);
   assert.deepEqual((await ticketFor(user)).passkeys, []);
@@ -254,11 +256,11 @@ test('without a valid session, nothing is shown', async () => {
   const user = await newUser();
   const cookie = await signIn(user);
   for (const forged of ['', 'x', user.token]) {
-    assert.equal((await call('GET', '/vault', undefined, `antasync-account=${forged}`)).status, 401, forged);
+    assert.equal((await call('GET', `/vaults/${user.vaultId}`, undefined, `antasync-account=${forged}`)).status, 401, forged);
   }
   // The operator noted down another address: the old one has no access any more.
   await store.updateVault(user.vaultId, { email: 'new@example.org' });
-  assert.equal((await call('GET', '/vault', undefined, cookie)).status, 401);
+  assert.equal((await call('GET', `/vaults/${user.vaultId}`, undefined, cookie)).status, 401);
   assert.equal((await call('DELETE', `/vaults/${user.vaultId}`, undefined, cookie)).status, 401);
 });
 
@@ -268,15 +270,17 @@ test('a browser is remembered like a device, until it is signed out from elsewhe
   const signedIn = await call('POST', '/session', { ...(await askForCode(user)), remember: true });
   assert.match(signedIn.headers.get('set-cookie')!, /Max-Age=7776000;/);
   const cookie = cookieOf(signedIn);
-  const visit = await call('GET', '/session', undefined, cookie);
+  const visit = await call('POST', '/visit', undefined, cookie);
   assert.match(visit.headers.get('set-cookie')!, /Max-Age=7776000;/, 'every visit renews it');
   assert.equal(cookieOf(visit), cookie);
+  const encrypted = await call('POST', '/visit', undefined, cookie, { origin: 'https://sync.example.org' });
+  assert.match(encrypted.headers.get('set-cookie')!, /; Secure$/);
   const { browserId, unlockKey } = (await visit.json()) as { browserId: string; unlockKey: string };
-  assert.equal((await call('PUT', '/browser', { encName: 'QnJvd3Nlcg' }, cookie)).status, 204);
-  assert.equal((await call('PUT', '/browser', { encName: 'ü' }, cookie)).status, 400);
-  const again = (await (await call('GET', '/session', undefined, cookie)).json()) as object;
-  assert.deepEqual(again, { email: user.email, browserId, unlockKey, isNamed: true });
-  assert.equal((await call('GET', '/session', undefined, other)).headers.get('set-cookie'), null);
+  assert.equal((await call('PUT', `/vaults/${user.vaultId}/devices/${browserId}`, { encName: 'QnJvd3Nlcg' }, cookie)).status, 204);
+  assert.equal((await call('PUT', `/vaults/${user.vaultId}/devices/${browserId}`, { encName: 'ü' }, cookie)).status, 400);
+  const again = (await (await call('POST', '/visit', undefined, cookie)).json()) as object;
+  assert.deepEqual(again, { email: user.email, vaultId: user.vaultId, browserId, unlockKey, isNamed: true });
+  assert.equal((await call('POST', '/visit', undefined, other)).headers.get('set-cookie'), null);
 
   // The apps see it among the devices, and can sign it out.
   const headers = { authorization: `Bearer ${user.token}` };
@@ -286,12 +290,12 @@ test('a browser is remembered like a device, until it is signed out from elsewhe
   const stranger = await newUser();
   assert.equal((await fetch(`${base}/v1/devices/${browserId}`, { method: 'DELETE', headers: { authorization: `Bearer ${stranger.token}` } })).status, 404);
   assert.equal((await fetch(`${base}/v1/devices/${browserId}`, { method: 'DELETE', headers })).status, 204);
-  assert.equal((await call('GET', '/vault', undefined, cookie)).status, 401);
-  assert.deepEqual(await (await call('GET', '/session', undefined, cookie)).json(), { email: null });
+  assert.equal((await call('GET', `/vaults/${user.vaultId}`, undefined, cookie)).status, 401);
+  assert.deepEqual(await (await call('POST', '/visit', undefined, cookie)).json(), { email: null });
 
-  assert.equal((await call('GET', '/vault', undefined, other)).status, 200);
+  assert.equal((await call('GET', `/vaults/${user.vaultId}`, undefined, other)).status, 200);
   await call('DELETE', '/session', undefined, other);
-  assert.equal((await call('GET', '/vault', undefined, other)).status, 401);
+  assert.equal((await call('GET', `/vaults/${user.vaultId}`, undefined, other)).status, 401);
 });
 
 test('a user gets at the own vault, and at no other', async () => {
@@ -314,6 +318,8 @@ test('a user gets at the own vault, and at no other', async () => {
   for (const path of [`/changes`, `/chunks/${chunk}`]) assert.equal(await status('GET', `/vaults/${b.vaultId}${path}`), 404);
   assert.equal(await status('DELETE', `/vaults/${b.vaultId}/devices/${b.deviceId}`), 404);
   assert.equal(await status('DELETE', `/vaults/${a.vaultId}/devices/${b.deviceId}`), 404);
+  assert.equal(await status('GET', `/vaults/${b.vaultId}`), 404);
+  assert.equal(await status('DELETE', `/vaults/${b.vaultId}/otp`), 404);
   assert.equal(await status('DELETE', `/vaults/${b.vaultId}`), 404);
   assert.ok(await store.authenticate(b.token));
 
@@ -409,8 +415,17 @@ test('a code that could not be sent does not count', async () => {
   const user = await newUser();
   const { ticket } = await ticketFor(user);
   sink.refusal = 'Refused, as this test wants it';
-  for (let i = 0; i < 16; i++) assert.equal(await errorOf(await call('POST', '/code', { ticket })), 'mail-failed');
+  for (let i = 0; i < 101; i++) assert.equal(await errorOf(await call('POST', '/code', { ticket })), 'mail-failed');
   sink.refusal = undefined;
+  await signIn(user);
+});
+
+test('a client gets only some codes, so nobody else can use up those of a user', async () => {
+  const user = await newUser();
+  const attacker = { 'x-forwarded-for': hex() };
+  const { ticket } = await ticketFor({ ...user, loginKey: id() });
+  for (let i = 0; i < 5; i++) assert.equal((await call('POST', '/code', { ticket }, '', attacker)).status, 200);
+  assert.equal(await errorOf(await call('POST', '/code', { ticket }, '', attacker)), 'too-many-requests');
   await signIn(user);
 });
 
@@ -432,7 +447,7 @@ test('a user makes and withdraws links of the own vault only', async () => {
   assert.equal(await status('POST', `/vaults/${a.vaultId}/shares`, body, ''), 401);
   assert.equal(await status('POST', `/vaults/${a.vaultId}/shares`, body), 201);
   assert.equal(await status('POST', `/vaults/${a.vaultId}/shares`, body), 409);
-  const { shares } = (await (await call('GET', '/vault', undefined, cookie)).json()) as { shares: any[] };
+  const { shares } = (await (await call('GET', `/vaults/${a.vaultId}`, undefined, cookie)).json()) as { shares: any[] };
   assert.deepEqual(shares.map((share: any) => [share.shareId, share.info, share.expiresAt]), [[body.shareId, body.info, null]]);
 
   const other = { ...body, shareId: id() };
@@ -442,4 +457,17 @@ test('a user makes and withdraws links of the own vault only', async () => {
   assert.equal((await store.listShares(b.vaultId)).length, 1);
   assert.equal(await status('DELETE', `/vaults/${a.vaultId}/shares/${body.shareId}`), 204);
   assert.deepEqual(await store.listShares(a.vaultId), []);
+});
+
+test('the client is only taken from a proxy nearby', () => {
+  const from = (remoteAddress: string | undefined, forwarded?: string) =>
+    clientOf({ socket: { remoteAddress }, headers: { 'x-forwarded-for': forwarded } } as unknown as IncomingMessage);
+  assert.equal(from('203.0.113.5', '198.51.100.1'), '203.0.113.5');
+  assert.equal(from('::ffff:127.0.0.1', '198.51.100.1, 203.0.113.5'), '203.0.113.5');
+  assert.equal(from('172.18.0.2', '203.0.113.5'), '203.0.113.5');
+  assert.equal(from('172.32.0.2', '203.0.113.5'), '172.32.0.2');
+  assert.equal(from(undefined, '203.0.113.5'), '203.0.113.5');
+  assert.equal(from('127.0.0.1'), '127.0.0.1');
+  assert.equal(from('2001:db8:1:2:3:4:5:6'), '2001:db8:1:2');
+  assert.equal(from('2001:db8::1'), '2001:db8:0:0');
 });

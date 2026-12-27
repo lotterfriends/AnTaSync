@@ -314,6 +314,12 @@ test('the mail server is set up on the page', async () => {
   assert.equal(email, false);
   const asked = await ask('/code', { ticket });
   assert.deepEqual([asked.status, await errorOf(asked)], [503, 'mail-off']);
+  // A user whose recovery key is refused can start over.
+  await store.startLogin(user.vaultId, 'a'.repeat(64));
+  assert.equal(await errorOf(await ask('/login', user)), 'wrong-login');
+  assert.equal((await fetch(`${base}/v1/admin/vaults/${user.vaultId}/login`, { method: 'DELETE' })).status, 401);
+  assert.equal((await admin('DELETE', `/vaults/${user.vaultId}/login`)).status, 204);
+  assert.equal((await ask('/login', user)).status, 200);
   await store.deleteVault(user.vaultId);
 
   for (const wrong of [{ host: 'smtps://x' }, { port: 0 }, { port: '465' }, { security: 'none' }, { from: 'nobody' }, { from: 'A <a@b.c> x' }, { user: 'a\nb' }]) {

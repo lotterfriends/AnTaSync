@@ -835,6 +835,14 @@ export class Store {
     });
   }
 
+  /** Forgets how a user signs in, with all browsers. The next sign-in counts as the first one again. False if there was none. */
+  resetLogin(vaultId: string): Promise<boolean> {
+    return this.#db.transaction(async (tx) => {
+      for (const table of ['browsers', 'user_passkeys']) await tx.run(`DELETE FROM ${table} WHERE vault_id = ?`, vaultId);
+      return (await tx.run('DELETE FROM logins WHERE vault_id = ?', vaultId)) > 0;
+    });
+  }
+
   /** Signs a browser in for `ttlMs`, and returns the token for its cookie. */
   async addBrowser(vaultId: string, isRemembered: boolean, ttlMs: number): Promise<string> {
     const token = newToken();
@@ -853,23 +861,18 @@ export class Store {
     return token;
   }
 
-  async findBrowser(token: string): Promise<Browser | undefined> {
-    const [row] = await this.#db.all('SELECT * FROM browsers WHERE token_hash = ? AND expires_at > ?', digest(token), Date.now());
-    return (
-      row && {
-        id: String(row['id']),
-        vaultId: String(row['vault_id']),
-        unlockKey: row['unlock_key'] === null ? null : String(row['unlock_key']),
-        encName: String(row['enc_name']),
-      }
-    );
-  }
-
-  /** Notes down that the browser was here. One that is remembered then stays signed in for another `ttlMs`. */
-  async touchBrowser(id: string, ttlMs: number): Promise<void> {
+  /** One that is remembered stays signed in for another `ttlMs`. */
+  async findBrowser(token: string, ttlMs: number): Promise<Browser | undefined> {
     const now = Date.now();
-    await this.#db.run('UPDATE browsers SET last_seen = ? WHERE id = ?', now, id);
-    await this.#db.run('UPDATE browsers SET expires_at = ? WHERE id = ? AND unlock_key IS NOT NULL', now + ttlMs, id);
+    const [row] = await this.#db.all('SELECT * FROM browsers WHERE token_hash = ? AND expires_at > ?', digest(token), now);
+    if (!row) return undefined;
+    const id = String(row['id']);
+    const unlockKey = row['unlock_key'] === null ? null : String(row['unlock_key']);
+    if (now - Number(row['last_seen']) > 60_000) {
+      const expiresAt = unlockKey === null ? Number(row['expires_at']) : now + ttlMs;
+      await this.#db.run('UPDATE browsers SET last_seen = ?, expires_at = ? WHERE id = ?', now, expiresAt, id);
+    }
+    return { id, vaultId: String(row['vault_id']), unlockKey, encName: String(row['enc_name']) };
   }
 
   async nameBrowser(id: string, encName: string): Promise<void> {
