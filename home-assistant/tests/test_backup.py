@@ -173,12 +173,65 @@ async def test_same_name_twice(agent: BackupAgent) -> None:
     assert await download(agent, "two") == b"two"
 
 
+async def test_same_backup_twice(agent: BackupAgent, entry: MockConfigEntry) -> None:
+    """Uploading a backup again replaces it, wherever it is."""
+    vault: Vault = entry.runtime_data
+    before = await vault.free()
+    await upload(agent, b"other", backup_of(b"other", "other"))
+    for content in (b"first", b"second", b"third"):
+        await upload(agent, content, backup_of(content))
+        assert await download(agent) == content
+        assert len(await vault.files()) == 2
+    await agent.async_delete_backup("other")
+    await upload(agent, b"fourth", backup_of(b"fourth"))
+    assert [file.path for file in await vault.files()] == ["Home Assistant/Test_2026-12-27_05.00_00000000.tar"]
+    await agent.async_delete_backup("abc123")
+    assert await agent.async_list_backups() == []
+    assert before - await vault.free() < 5_000
+
+
+async def test_repeated_content(agent: BackupAgent) -> None:
+    """Equal chunks are stored once, and still come back in their places."""
+    content = bytes(CHUNK_SIZE) * 2 + b"end"
+    await upload(agent, content)
+    assert await download(agent) == content
+
+
+async def test_server_removes_chunks(agent: BackupAgent) -> None:
+    """Chunks that the server removed during a long upload are sent again."""
+    real, put = Api.request, []
+
+    async def forgetful(self: Api, method: str, path: str, **kwargs: Any) -> bytes:
+        if path.startswith("/chunks/") and method == "PUT":
+            put.append(path)
+            if len(put) == 1:
+                return b""
+        return await real(self, method, path, **kwargs)
+
+    content = os.urandom(2 * CHUNK_SIZE)
+    with patch.object(Api, "request", forgetful):
+        await upload(agent, content)
+    assert len(put) == 3
+    assert await download(agent) == content
+
+
+@pytest.mark.parametrize("server_environment", [{"ANTASYNC_QUOTA_GB": "0.015"}])
+async def test_second_attempt_fits(agent: BackupAgent) -> None:
+    """What an interrupted upload left on the server does not stand in the way of the next one."""
+    content = os.urandom(3 * CHUNK_SIZE)
+    commit = patch.object(Vault, "_commit", side_effect=antasync_client.CannotConnect("x"))
+    with commit, pytest.raises(BackupAgentError):
+        await upload(agent, content)
+    await upload(agent, content)
+    assert await download(agent) == content
+
+
 @pytest.mark.parametrize("server_environment", [{"ANTASYNC_QUOTA_GB": "0.01"}])
 async def test_no_room(agent: BackupAgent, entry: MockConfigEntry) -> None:
     """A backup that does not fit is refused before anything is uploaded."""
     free = await entry.runtime_data.free()
     with pytest.raises(BackupAgentError) as error:
-        await upload(agent, bytes(11_000_000))
+        await upload(agent, os.urandom(11_000_000))
     assert error.value.translation_key == "no_room"
     assert await entry.runtime_data.free() == free
 
@@ -241,7 +294,7 @@ async def test_other_files_are_left_alone(
     await put("Elsewhere/copy.tar", 0, file.meta)
     assert len(await agent.async_list_backups()) == 1
 
-    # Renamed in the app: the metadata goes along.
+    # Moved by a client that takes the metadata along. The apps do not.
     await put("Home Assistant/renamed.tar", 0, file.meta)
     await put(file.path, file.rev, {**plain, "deleted": True, "chunks": [], "size": 0})
     assert await agent.async_list_backups() == [backup_of(b"backup")]
@@ -378,6 +431,24 @@ async def test_setup_errors(hass: HomeAssistant, server: Server) -> None:
     form = await configure(flow_id, {"saved": True})
     assert form["step_id"] == "create"
     assert form["errors"] == {"base": "invalid_token"}
+
+
+async def test_answer_is_lost(hass: HomeAssistant, server: Server) -> None:
+    """When the vault was created without Home Assistant noticing, the user learns how to go on."""
+    configure = hass.config_entries.flow.async_configure
+    flow_id = await start(hass, "create")
+    await configure(flow_id, {"server": server.url, "setup_token": SETUP_TOKEN})
+    real = Api.create_vault
+
+    async def lossy(self: Api, *arguments: Any) -> str:
+        await real(self, *arguments)
+        raise antasync_client.CannotConnect("test")
+
+    with patch.object(Api, "create_vault", lossy):
+        form = await configure(flow_id, {"saved": True})
+    assert form["errors"] == {"base": "cannot_connect"}
+    form = await configure(flow_id, {"saved": True})
+    assert form["errors"] == {"base": "vault_exists"}
 
 
 @pytest.mark.parametrize("server_environment", [{"ANTASYNC_ADMIN_PASSWORD": "x" * 20}])

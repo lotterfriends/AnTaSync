@@ -17,7 +17,8 @@
       "other_vault": "Dieser Code gehört zu einem anderen Vault.",
       "plain_http": "Die Verbindung zu diesem Server ist nicht mit TLS geschützt. Deine Backups bleiben verschlüsselt, aber wer im Netzwerk mitliest, kann den Zugang stehlen und sie löschen. Setze den Haken, wenn du dich trotzdem verbinden willst.",
       "server_full": "Der Server nimmt keine weiteren Benutzer auf.",
-      "unknown": "Der Server hat die Anfrage abgelehnt."
+      "unknown": "Der Server hat die Anfrage abgelehnt.",
+      "vault_exists": "Der Speicher wurde angelegt, aber die Antwort des Servers ging verloren. Bewahre den Wiederherstellungsschlüssel auf, fang noch einmal an und wähle „Frühere Backups wiederherstellen“. Den Einladungscode dafür bekommst du vom Betreiber des Servers."
     },
     "step": {
       "create": {
