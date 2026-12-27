@@ -46,11 +46,17 @@ class ReleasePackage {
   final String sha256;
   final Uri url;
 
+  /// The version of a release, or null if it is none that the app knows how to handle.
+  static String? versionOf(Object? release) => switch (release) {
+    {'tag_name': final String tag} => _tag.firstMatch(tag)?[1],
+    _ => null,
+  };
+
   /// Finds the package of one kind in what GitHub answers at [latest]. Null if there is none that can be checked, for
   /// example because the release was just created and its packages are still being built.
   static ReleasePackage? find(Object? release, PackageKind kind) {
-    if (release case {'tag_name': final String tag, 'assets': final List<Object?> assets}) {
-      final version = _tag.firstMatch(tag)?[1];
+    if (release case {'assets': final List<Object?> assets}) {
+      final version = versionOf(release);
       if (version == null) return null;
       for (final asset in assets) {
         if (asset case {'name': final String name, 'size': final int size, 'digest': final String digest}

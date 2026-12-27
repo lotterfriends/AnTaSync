@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import 'controller.dart';
@@ -25,6 +25,7 @@ class Updates extends ChangeNotifier {
   final Installer _installer;
   final Future<String> Function() _installedVersion;
   Timer? _timer;
+  Future<bool>? _checking;
 
   UpdateStep step = UpdateStep.none;
 
@@ -90,10 +91,20 @@ class Updates extends ChangeNotifier {
   /// Looks for a newer version. Returns whether that worked. With [silent], the user does not hear about it if not.
   Future<bool> check({bool silent = false}) async {
     if (busy || !supported) return false;
+    return _checking = _check(silent);
+  }
+
+  Future<bool> _check(bool silent) async {
     _show(UpdateStep.checking);
     try {
       final version = current ??= await _installedVersion();
-      final found = ReleasePackage.find(await _installer.fetchLatest(), _installer.kind!);
+      final release = await _installer.fetchLatest();
+      final latest = ReleasePackage.versionOf(release);
+      final found = ReleasePackage.find(release, _installer.kind!);
+      if (found == null && latest != null && compareVersions(latest, version) > 0) {
+        // It takes a while until the packages of a new release are built. The next automatic check is in an hour.
+        throw UpdateException('The download of AnTaSync $latest is not ready yet. Please try again later.');
+      }
       available = found != null && found.isNewerThan(version) ? found : null;
       _controller
         ..saveSetting('lastUpdateCheck', DateTime.now().millisecondsSinceEpoch)
@@ -109,16 +120,20 @@ class Updates extends ChangeNotifier {
 
   /// Downloads the newer version and installs it. On a PC, the app then restarts.
   Future<void> install() async {
-    final package = available;
-    if (package == null || busy) return;
+    if (available == null || step == UpdateStep.downloading || step == UpdateStep.installing) return;
     if (byHand) {
       try {
-        await _installer.openInBrowser(package);
+        await _installer.openInBrowser(available!);
       } on UpdateException catch (e) {
         _show(UpdateStep.none, error: e.message);
       }
       return;
     }
+    // What was found earlier may have been replaced by now. If GitHub cannot say, the download will show it.
+    await (step == UpdateStep.checking ? _checking : check(silent: true));
+    final package = available;
+    if (busy) return;
+    if (package == null) return _show(UpdateStep.none, error: 'This version is not offered any more.');
     progress = 0;
     _show(UpdateStep.downloading);
     try {
@@ -126,13 +141,14 @@ class Updates extends ChangeNotifier {
         progress = value;
         notifyListeners();
       });
-      // A text that is not saved would be lost. There may also be one only since the download began.
-      final asked = _controller.confirmQuit != null;
-      if (!await _controller.mayQuit()) return;
+      // Elsewhere, the app only ends after the installation, and until then the user can begin another text.
+      final endsNow = kind == PackageKind.apk || kind == PackageKind.windowsSetup;
+      if (kind == PackageKind.apk) await _untilVisible();
+      if (endsNow && !await _controller.mayQuit()) return;
       _show(UpdateStep.installing);
       await _installer.install(path);
       if (kind == PackageKind.apk) return;
-      if (!asked && !await _controller.mayQuit()) {
+      if (!endsNow && !await _controller.mayQuit()) {
         throw UpdateException('Please quit AnTaSync and start it again to finish the update.');
       }
       await _installer.restart(path);
@@ -142,6 +158,16 @@ class Updates extends ChangeNotifier {
     } finally {
       _show(UpdateStep.none, error: error);
     }
+  }
+
+  /// Android silently ignores an app that wants to open the installer while the user is in another one.
+  static Future<void> _untilVisible() async {
+    bool hidden(AppLifecycleState? state) => state != null && state != AppLifecycleState.resumed;
+    if (!hidden(WidgetsBinding.instance.lifecycleState)) return;
+    final visible = Completer<void>();
+    final listener = AppLifecycleListener(onResume: visible.complete);
+    await visible.future;
+    listener.dispose();
   }
 
   void _show(UpdateStep next, {String? error}) {
