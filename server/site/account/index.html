@@ -18,17 +18,22 @@
   <p class="brand"><img src="/icon.svg" alt="" width="48" height="48">AnTaSync</p>
   <form id="ask" class="fields">
     <h1>Sign in</h1>
-    <p>Enter the email address that the operator of this server has for you. You get a code there.</p>
-    <label>Email <input type="email" name="email" maxlength="254" autocomplete="email" required></label>
+    <p id="deleted" role="status" hidden>Your data on this server was deleted.</p>
+    <label>Email <input type="email" name="email" maxlength="254" autocomplete="username" required></label>
+    <label>Recovery key <input type="password" name="key" autocomplete="current-password" spellcheck="false" required></label>
+    <p class="hint">Use the address that the operator of this server has for you. The app shows your recovery key under “Sync”. The key stays in this browser: the server only gets a value to check it, and cannot open your files.</p>
     <p class="error" role="alert"></p>
-    <div class="buttons start"><button class="primary">Send code</button></div>
+    <div class="buttons start"><button class="primary">Continue</button></div>
+    <p class="hint">Only do this if you trust whoever runs this server: they decide what this page does. The app does not have this risk.</p>
   </form>
   <form id="enter" class="fields" hidden>
-    <h1>Enter the code</h1>
-    <p>If <strong></strong> is known here, a message with a code is on its way. It can take a minute. Look in the spam folder too.</p>
-    <label>Code <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\s*[0-9]{4}\s?[0-9]{4}\s*" title="8 digits" required></label>
+    <h1>Confirm that it is you</h1>
+    <p id="how"></p>
+    <label id="code">Code <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+    <label class="check"><input type="checkbox" name="remember" checked><span>Remember this browser<span class="hint">You stay signed in here, and your files open without the recovery key. Do not choose this on a computer that others use too: you are then signed out when the browser is closed, or after 24 hours. You can sign the browser out from everywhere under “Devices”.</span></span></label>
     <p class="error" role="alert"></p>
-    <div class="buttons start"><button class="primary">Sign in</button><button name="back" type="button">Back</button></div>
+    <div class="buttons start"><button class="primary"></button><button name="back" type="button">Back</button></div>
+    <div id="other-ways" class="buttons start"></div>
   </form>
 </main>
 
@@ -41,7 +46,6 @@
 
   <main>
     <p class="error snack" role="alert"></p>
-    <label id="choice" class="fields" hidden>Vault <select></select></label>
 
     <section id="files" class="page" hidden>
       <div class="bar">
@@ -50,7 +54,7 @@
       </div>
       <p id="waiting" class="body">The operator of this server has to approve you before you can use it.</p>
       <form id="unlock" class="fields body">
-        <p>Your files are encrypted. Enter your recovery key to open them in this browser. It is not sent to the server, and is forgotten when you close or reload the page.</p>
+        <p>Your files are encrypted. Enter your recovery key to open them in this browser. It is not sent to the server.</p>
         <label>Recovery key <input type="password" name="key" autocomplete="off" spellcheck="false" required></label>
         <p class="error" role="alert"></p>
         <div class="buttons start"><button class="primary">Open files</button></div>
@@ -95,16 +99,32 @@
       <p id="no-devices" class="body">No device is connected.</p>
     </section>
 
+    <section id="security" class="page" hidden>
+      <div class="bar">
+        <button id="leave-security" class="round" type="button" title="Back" aria-label="Back"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#arrow-back"/></svg></button>
+        <h1>Second step</h1>
+      </div>
+      <p class="error body" role="alert"></p>
+      <p class="body">After your recovery key, you confirm with one of these that it is you.</p>
+      <ul class="tiles">
+        <li><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#mail"/></svg><div><p>Code by email</p><p class="hint">Always possible, also if you lose the others</p></div></li>
+        <li><button id="otp" type="button"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#smartphone"/></svg><span>Authenticator app<span id="otp-state" class="hint"></span></span></button></li>
+      </ul>
+      <ul class="tiles" id="passkeys"></ul>
+      <ul class="tiles" id="add-passkey"><li><button type="button"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#add"/></svg><span>Add a passkey<span class="hint">Fingerprint, face, PIN or security key</span></span></button></li></ul>
+      <p id="no-passkeys" class="body hint">This browser cannot use passkeys here. They need HTTPS and a server with a name.</p>
+    </section>
+
     <section id="settings" class="page" hidden>
       <div class="bar"><h1>Account</h1></div>
-      <p id="none" class="body" hidden>Nothing on this server belongs to this address any more.</p>
       <ul class="tiles">
         <li><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#person"/></svg><div><p>Signed in as</p><p id="email" class="hint"></p></div></li>
-        <li class="of-vault"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#cloud"/></svg><div><p>Storage on the server</p><p id="usage" class="hint"></p><progress max="1" aria-label="Storage in use"></progress></div></li>
-        <li class="of-vault"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#badge"/></svg><div><p>What the operator noted down about you</p><p class="hint">Name: <span id="name"></span></p><p class="hint">Vault: <code id="vault-id"></code></p></div></li>
-        <li class="of-vault" id="links-tile"><button type="button"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#link"/></svg><span>Download links<span class="hint">Copy or withdraw them</span></span></button></li>
+        <li><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#cloud"/></svg><div><p>Storage on the server</p><p id="usage" class="hint"></p><progress max="1" aria-label="Storage in use"></progress></div></li>
+        <li><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#badge"/></svg><div><p>What the operator noted down about you</p><p class="hint">Name: <span id="name"></span></p><p class="hint">Vault: <code id="vault-id"></code></p></div></li>
+        <li id="security-tile"><button type="button"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#lock"/></svg><span>Second step when signing in<span id="security-state" class="hint"></span></span></button></li>
+        <li id="links-tile"><button type="button"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#link"/></svg><span>Download links<span class="hint">Copy or withdraw them</span></span></button></li>
         <li><button id="sign-out" type="button"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#logout"/></svg><span>Sign out</span></button></li>
-        <li class="of-vault"><button id="delete" type="button"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#delete-forever"/></svg><span>Delete all data on the server<span class="hint">For all devices. The files in your folders stay.</span></span></button></li>
+        <li><button id="delete" type="button"><svg class="icon" aria-hidden="true"><use href="/account/icons.svg#delete-forever"/></svg><span>Delete all data on the server<span class="hint">For all devices. The files in your folders stay.</span></span></button></li>
       </ul>
     </section>
   </main>
@@ -135,6 +155,27 @@
       <button name="save" type="button" class="primary">Save</button>
     </div>
   </div>
+</dialog>
+
+<dialog id="new-otp" aria-labelledby="new-otp-title">
+  <form class="fields">
+    <h2 id="new-otp-title">Set up an authenticator app</h2>
+    <p>Scan this with the app, or <a>open it on this device</a>.</p>
+    <svg role="img" aria-label="QR code for the authenticator app"></svg>
+    <p>To type it in instead: <code></code></p>
+    <label>Code the app shows <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\s*[0-9]{3}\s?[0-9]{3}\s*" title="6 digits" required></label>
+    <p class="error" role="alert"></p>
+    <div class="buttons"><button name="cancel" type="button">Cancel</button><button class="primary">Turn on</button></div>
+  </form>
+</dialog>
+
+<dialog id="new-passkey" aria-labelledby="new-passkey-title">
+  <form class="fields">
+    <h2 id="new-passkey-title">Add a passkey</h2>
+    <label>Name <input type="text" name="name" maxlength="200" placeholder="My phone" autocomplete="off" required></label>
+    <p class="error" role="alert"></p>
+    <div class="buttons"><button name="cancel" type="button">Cancel</button><button class="primary">Continue</button></div>
+  </form>
 </dialog>
 
 <dialog id="share" aria-labelledby="share-title">

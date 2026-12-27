@@ -1,7 +1,7 @@
 import type { Database } from './database.ts';
 
 /** Raise it with every change of the tables, and add the step from the version before to `createSchema`. */
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 const DIALECTS = {
   sqlite: { id: 'TEXT', hash: 'BLOB', int: 'INTEGER', text: 'TEXT', words: 'TEXT', table: 'STRICT', keyed: 'STRICT, WITHOUT ROWID' },
@@ -108,6 +108,25 @@ export async function createSchema(db: Database): Promise<void> {
   await db.run(`CREATE TABLE IF NOT EXISTS passkeys (
     id ${id} PRIMARY KEY, credential_id ${text} NOT NULL, public_key ${text} NOT NULL, origin ${text} NOT NULL,
     mac ${id} NOT NULL, name ${words}, created_at ${int} NOT NULL, last_used ${int}
+  ) ${table}`);
+  // Version 10: how users sign in on their page. `key_hash` is that of the login key, which belongs to the recovery key.
+  // `otp_used` is the time step of the last code. The operator can reset all that, which starts another `round`.
+  await db.run(`CREATE TABLE IF NOT EXISTS logins (
+    vault_id ${id} PRIMARY KEY, key_hash ${id}, otp_secret ${id}, otp_used ${int} NOT NULL DEFAULT 0,
+    round ${int} NOT NULL DEFAULT 0,
+    FOREIGN KEY (vault_id) REFERENCES vaults (id)
+  ) ${table}`);
+  await db.run(`CREATE TABLE IF NOT EXISTS user_passkeys (
+    id ${id} PRIMARY KEY, vault_id ${id} NOT NULL, credential_id ${text} NOT NULL, public_key ${text} NOT NULL,
+    origin ${text} NOT NULL, name ${words}, created_at ${int} NOT NULL, last_used ${int},
+    FOREIGN KEY (vault_id) REFERENCES logins (vault_id)
+  ) ${table}`);
+  // Browsers in which a user is signed in. `unlock_key` opens the recovery key that the browser keeps, and is NULL if the
+  // browser is not to be remembered. `enc_name` is empty until the browser has the recovery key.
+  await db.run(`CREATE TABLE IF NOT EXISTS browsers (
+    id ${id} PRIMARY KEY, vault_id ${id} NOT NULL, token_hash ${hash} NOT NULL UNIQUE, unlock_key ${id}, enc_name ${text} NOT NULL,
+    created_at ${int} NOT NULL, last_seen ${int} NOT NULL, expires_at ${int} NOT NULL,
+    FOREIGN KEY (vault_id) REFERENCES logins (vault_id)
   ) ${table}`);
   // Codes that were sent by email. `id` is the hash of the request, which only the browser that asked knows.
   await db.run(`CREATE TABLE IF NOT EXISTS email_codes (

@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-export type Value = string | number | Buffer;
+export type Value = string | number | Buffer | null;
 export type Row = Record<string, unknown>;
 
 /** Runs SQL with `?` as placeholder, in the part of the language that all three databases share. */

@@ -2,11 +2,24 @@ import { createHmac, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { EMAIL, MAX_EMAIL, normalizeEmail } from './email.ts';
-import { bad, bearer, checkSameOrigin, HttpError, readJson, sameSecret, sendJson, SessionCookie, VAULT_ID } from './http.ts';
+import {
+  bad,
+  bearer,
+  checkSameOrigin,
+  HttpError,
+  line,
+  readJson,
+  sameSecret,
+  sendJson,
+  SessionCookie,
+  VAULT_ID,
+  words,
+} from './http.ts';
 import { cleanCode, newCode } from './invitation.ts';
 import { Mail, MailOffError, MailPasswordError, type MailServer } from './mail.ts';
-import { matchOtp, newOtpSecret, OTP_SECRET } from './otp.ts';
-import { isNewPasskey, isSignedBy, readClientData, type Passkey } from './passkey.ts';
+import { checkOtpSetup, newOtpSetup, OtpChecker } from './otp.ts';
+import type { Passkey } from './passkey.ts';
+import { PasskeyRequests } from './passkey-requests.ts';
 import { adminKey, seal, unseal } from './seal.ts';
 import type { Invitation, Store, StoredPasskey, VaultChanges } from './store.ts';
 
@@ -14,41 +27,13 @@ export const MIN_ADMIN_PASSWORD = 16;
 const SESSION_HOURS = 12;
 /** The answer to a wrong password takes this long. Together with the length of the password, guessing is hopeless. */
 const WRONG_PASSWORD_DELAY = 1000;
-const CHALLENGE_MS = 5 * 60 * 1000;
-/** Codes have only 6 digits, so nobody gets to try many of them. */
-const MAX_WRONG_CODES = 5;
-const WRONG_CODES_MS = 15 * 60 * 1000;
 const PASSKEY_ID = /^[0-9a-f]{64}$/;
-const BINARY = /^[A-Za-z0-9_-]{1,8192}$/;
 const MAX_NAME = 200;
 const MAX_NOTE = 1000;
 const INVITATION_ID = /^[0-9a-f]{32}$/;
 const INVITATION_MS = 14 * 24 * 60 * 60 * 1000;
-/** Everything that is not text, except for line breaks. */
-const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f]/;
-
 /** Answers the requests below `/v1/admin`. `parts` is the rest of the path. */
 export type Admin = (req: IncomingMessage, res: ServerResponse, parts: string[]) => Promise<void>;
-
-function words(body: Record<string, unknown>, key: string, maxLength: number): string {
-  const value = body[key];
-  if (typeof value !== 'string') throw bad(key);
-  const text = value.replaceAll('\r\n', '\n').trim();
-  if (text.length > maxLength || CONTROL.test(text)) throw bad(key);
-  return text;
-}
-
-function line(body: Record<string, unknown>, key: string, maxLength: number): string {
-  const text = words(body, key, maxLength);
-  if (text.includes('\n')) throw bad(key);
-  return text;
-}
-
-function binary(body: Record<string, unknown>, key: string): Buffer {
-  const value = body[key];
-  if (typeof value !== 'string' || !BINARY.test(value)) throw bad(key);
-  return Buffer.from(value, 'base64url');
-}
 
 function changesFrom(body: Record<string, unknown>): VaultChanges {
   const changes: VaultChanges = {};
@@ -123,7 +108,8 @@ export function createAdmin(
   const sessionKey = adminKey(password, 'session');
   const otpKey = adminKey(password, 'otp');
   const passkeyKey = adminKey(password, 'passkey');
-  const challengeKey = randomBytes(32);
+  const passkeys = new PasskeyRequests();
+  const codes = new OtpChecker();
   const cookie = new SessionCookie('antasync-admin', '/v1/admin');
   const sign = (key: Buffer, text: string): string => createHmac('sha256', key).update(text).digest('base64url');
 
@@ -154,8 +140,6 @@ export function createAdmin(
 
   // --- One-time codes -----------------------------------------------------------------------
 
-  let wrongCodes: number[] = [];
-
   /** The secret that is shared with the authenticator app, or undefined if codes are off. */
   async function otpSecret(): Promise<string | undefined> {
     const parts = await Promise.all(['admin-otp-1', 'admin-otp-2'].map((name) => store.setting(name)));
@@ -166,38 +150,10 @@ export function createAdmin(
 
   async function checkCode(secret: string, code: unknown): Promise<void> {
     if (code === undefined) throw new HttpError(401, 'code-required');
-    const now = Date.now();
-    wrongCodes = wrongCodes.filter((time) => time > now - WRONG_CODES_MS);
-    if (wrongCodes.length >= MAX_WRONG_CODES) throw new HttpError(429, 'too-many-codes');
-    // Counts as wrong until it has turned out to be right, so that trying many at once does not help.
-    wrongCodes.push(now);
-    const step = typeof code === 'string' ? matchOtp(secret, code) : undefined;
-    // Each code works once.
-    if (step === undefined || !(await store.advanceSetting('admin-otp-used', stepValue(step)))) {
-      throw new HttpError(401, 'wrong-code');
-    }
-    wrongCodes = [];
+    await codes.check('admin', secret, code, (step) => store.advanceSetting('admin-otp-used', stepValue(step)));
   }
 
   // --- Passkeys -----------------------------------------------------------------------------
-
-  /** Challenges that were used, until they expire. All others are recognized by their signature. */
-  const usedChallenges = new Map<string, number>();
-
-  function newChallenge(): string {
-    const text = `${Date.now() + CHALLENGE_MS}.${randomBytes(16).toString('base64url')}`;
-    return Buffer.from(`${text}.${sign(challengeKey, text)}`).toString('base64url');
-  }
-
-  function useChallenge(challenge: string): boolean {
-    const now = Date.now();
-    for (const [used, until] of usedChallenges) if (until <= now) usedChallenges.delete(used);
-    const [expires = '', random = '', signature = ''] = Buffer.from(challenge, 'base64url').toString('utf8').split('.');
-    const text = `${expires}.${random}`;
-    if (!sameSecret(signature, sign(challengeKey, text)) || !(Number(expires) > now) || usedChallenges.has(text)) return false;
-    usedChallenges.set(text, Number(expires));
-    return true;
-  }
 
   const macFor = ({ credentialId, publicKey, origin }: Passkey): string =>
     sign(passkeyKey, `${credentialId}.${publicKey.toString('base64url')}.${origin}`);
@@ -207,33 +163,15 @@ export function createAdmin(
     (await store.listPasskeys()).filter((passkey) => sameSecret(passkey.mac, macFor(passkey)));
 
   async function signInWithPasskey(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const body = await readJson(req);
-    const credentialId = binary(body, 'credentialId').toString('base64url');
-    const clientData = binary(body, 'clientData');
-    const client = readClientData(clientData, 'webauthn.get');
-    const passkey = (await validPasskeys()).find((known) => known.credentialId === credentialId);
-    const valid =
-      client !== undefined &&
-      passkey !== undefined &&
-      client.origin === passkey.origin &&
-      isSignedBy(passkey, binary(body, 'authenticatorData'), clientData, binary(body, 'signature')) &&
-      useChallenge(client.challenge) &&
-      (await store.markPasskeyUsed(passkey.id));
-    if (!valid) throw new HttpError(401, 'wrong-passkey');
+    const passkey = passkeys.check(await readJson(req), await validPasskeys());
+    if (!passkey || !(await store.markPasskeyUsed(passkey.id))) throw new HttpError(401, 'wrong-passkey');
     await startSession(req, res);
   }
 
   async function addPasskey(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body = await readJson(req);
-    const client = readClientData(binary(body, 'clientData'), 'webauthn.create');
-    if (!client || !/^https?:\/\//.test(client.origin) || client.origin !== req.headers.origin) throw bad('clientData');
-    const passkey: Passkey = {
-      credentialId: binary(body, 'credentialId').toString('base64url'),
-      publicKey: binary(body, 'publicKey'),
-      origin: client.origin,
-    };
     const name = line(body, 'name', MAX_NAME);
-    if (!isNewPasskey(passkey, binary(body, 'authenticatorData')) || !useChallenge(client.challenge)) throw bad('passkey');
+    const passkey = passkeys.readNew(body, req.headers.origin);
     const valid = new Set((await validPasskeys()).map(({ id }) => id));
     for (const { id } of await store.listPasskeys()) if (!valid.has(id)) await store.removePasskey(id);
     if (!(await store.addPasskey(passkey, name, macFor(passkey)))) throw new HttpError(409, 'passkey-exists');
@@ -325,35 +263,20 @@ export function createAdmin(
       cookie.write(req, res, '', 0);
       return done(res);
     }
-    if (route === 'GET /challenge') return sendJson(res, 200, { challenge: newChallenge() });
+    if (route === 'GET /challenge') return sendJson(res, 200, { challenge: passkeys.newChallenge() });
     if (route === 'POST /session/passkey') return signInWithPasskey(req, res);
 
     if (!(await signedIn(req))) throw new HttpError(401, 'unauthorized');
 
     if (route === 'GET /security') {
-      const passkeys = (await validPasskeys()).map(({ publicKey, mac, ...rest }) => rest);
-      return sendJson(res, 200, { otp: (await otpSecret()) !== undefined, passkeys });
+      const known = (await validPasskeys()).map(({ publicKey, mac, ...rest }) => rest);
+      return sendJson(res, 200, { otp: (await otpSecret()) !== undefined, passkeys: known });
     }
     if (route === 'POST /otp') {
-      // Nothing is stored until a code shows that the app has the secret.
-      const secret = newOtpSecret();
-      const link = `otpauth://totp/AnTaSync:admin?secret=${secret}&issuer=AnTaSync`;
-      // Loaded when needed, like the database drivers: the rest of the server runs without installed packages.
-      const { default: qrcode } = await import('qrcode-generator');
-      const qr = qrcode(0, 'M');
-      qr.addData(link);
-      qr.make();
-      const size = qr.getModuleCount();
-      const rows = Array.from({ length: size }, (_, row) =>
-        Array.from({ length: size }, (_, column) => (qr.isDark(row, column) ? '1' : '0')).join(''),
-      );
-      return sendJson(res, 200, { secret, link, qr: rows });
+      return sendJson(res, 200, await newOtpSetup('admin'));
     }
     if (route === 'PUT /otp') {
-      const { secret, code } = await readJson(req);
-      if (typeof secret !== 'string' || !OTP_SECRET.test(secret)) throw bad('secret');
-      const step = typeof code === 'string' ? matchOtp(secret, code) : undefined;
-      if (step === undefined) throw new HttpError(422, 'wrong-code');
+      const { secret, step } = checkOtpSetup(await readJson(req));
       const sealed = seal(otpKey, secret);
       const settings = { 'admin-otp-1': sealed.slice(0, 64), 'admin-otp-2': sealed.slice(64), 'admin-otp-used': stepValue(step) };
       return changeAccess(req, res, settings);
@@ -409,6 +332,11 @@ export function createAdmin(
         if (!(await store.removeInvitation(id))) throw new HttpError(404, 'not-found');
         return done(res);
       }
+    }
+    if (collection === 'vaults' && parts.length === 3 && parts[2] === 'login' && req.method === 'DELETE') {
+      if (!VAULT_ID.test(id)) throw bad('vaultId');
+      await store.resetLogin(id);
+      return done(res);
     }
     if (collection === 'vaults' && parts.length === 2) {
       if (!VAULT_ID.test(id)) throw bad('vaultId');

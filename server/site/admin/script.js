@@ -176,7 +176,7 @@ async function load() {
 function openEditor(user) {
   current = user;
   const { name, email, note, approved } = $('form', editor).elements;
-  $('.error', editor).textContent = '';
+  for (const text of editor.querySelectorAll('.error, .sent')) text.textContent = '';
   $('code', editor).textContent = user.vaultId;
   $('.hint', editor).hidden = !hasMail;
   name.value = user.name;
@@ -231,6 +231,19 @@ $('form', editor).elements.delete.addEventListener('click', () => {
   $('.what', remover).textContent =
     `${current.name || 'No name'}, vault ${shortId(current)}, ${formatSize(current.used)} on the server.`;
   remover.showModal();
+});
+
+$('form', editor).elements.reset.addEventListener('click', () => {
+  const text =
+    'Reset how this user signs in on the page for users? All browsers are signed out, and the authenticator app and passkeys are removed. ' +
+    'Do this if the right recovery key is refused. Whoever then signs in first with a code from the email address decides which recovery key counts.';
+  $('.sent', editor).textContent = '';
+  if (!confirm(text)) return;
+  attempt(editor, async () => {
+    await request('DELETE', `/vaults/${current.vaultId}/login`);
+    // The dialog stays open, because there may be changes that are not saved yet.
+    $('.sent', editor).textContent = 'The sign-in was reset. Other changes here are only saved with “Save”.';
+  });
 });
 
 $('form', remover).addEventListener('submit', (event) => {
