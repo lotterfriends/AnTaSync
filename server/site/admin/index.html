@@ -84,7 +84,6 @@
         <button class="back round" type="button" title="Back" aria-label="Back"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#arrow-back"/></svg></button>
         <h1>Email</h1>
       </div>
-      <p class="error body" role="alert"></p>
       <div class="fields body">
         <p>The server needs a mailbox to send invitations, and codes to users who sign in at <a class="account-page" target="_blank"></a>.</p>
         <p id="mail-state"></p>
@@ -125,7 +124,6 @@
         <button class="back round" type="button" title="Back" aria-label="Back"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#arrow-back"/></svg></button>
         <h1>Limits for this server</h1>
       </div>
-      <p class="error body" role="alert"></p>
       <form class="fields body">
         <p>For all users together, in addition to the storage of each user. Leave a field empty for no limit.</p>
         <label>Number of users <input type="number" name="users" min="1" max="1000000" step="1" placeholder="No limit"></label>
@@ -133,6 +131,7 @@
         <label>Storage in GB <input type="number" name="storage" min="0.001" max="1000000000" step="any" placeholder="No limit"></label>
         <p class="hint">When it is used up, new content stays on the devices until there is room again.</p>
         <p>A lower limit deletes nothing.</p>
+        <p class="error" role="alert"></p>
         <p class="sent" role="status"></p>
         <div class="buttons start"><button class="primary">Save</button></div>
       </form>
@@ -143,7 +142,6 @@
         <button class="back round" type="button" title="Back" aria-label="Back"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#arrow-back"/></svg></button>
         <h1>Legal pages</h1>
       </div>
-      <p class="error body" role="alert"></p>
       <form class="fields body">
         <p>If you have to name yourself as the operator or explain what happens with personal data, do it here. The homepage links to the pages that have a text.</p>
         <label>Page
@@ -155,6 +153,7 @@
         <label>HTML <textarea name="html" rows="18" maxlength="500000" autocomplete="off" autocapitalize="none" spellcheck="false" wrap="off"></textarea></label>
         <p class="hint">A whole page, starting with &lt;!DOCTYPE html&gt;. Scripts, styles inside the page and content from other servers are blocked. For the look of the homepage, link to /style.css. Without any text, there is no such page.</p>
         <label>Or take the text from a file <input type="file" name="file" accept=".html,.htm,text/html"></label>
+        <p class="error" role="alert"></p>
         <p class="sent" role="status"></p>
         <div class="buttons start"><button class="primary">Save</button><a class="button" target="_blank">Open the page</a></div>
       </form>
@@ -215,7 +214,7 @@
     <label class="check"><input type="checkbox" name="approved">Approved, may use the server</label>
     <p class="error" role="alert"></p>
     <p class="sent" role="status"></p>
-    <div class="buttons start"><button type="button" name="reset">Reset sign-in</button><button class="danger" type="button" name="delete">Delete user</button></div>
+    <div class="buttons start"><button type="button" name="signin">Reset sign-in</button><button class="danger" type="button" name="delete">Delete user</button></div>
     <div class="buttons"><button type="button" name="cancel">Cancel</button><button class="primary">Save</button></div>
   </form>
 </dialog>
