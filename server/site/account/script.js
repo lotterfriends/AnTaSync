@@ -1,5 +1,6 @@
 import { makeLink, openLink } from './links.js';
 import { renderMarkdown } from './markdown.js';
+import { search } from './search.js';
 import { CHUNK_SIZE, decodeRecoveryKey, VaultKeys } from './vault.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -9,6 +10,7 @@ const account = $('#account');
 const unlock = $('#unlock');
 const browser = $('#browser');
 const preview = $('#preview');
+const searchField = $('#search');
 const shareDialog = $('#share');
 const newLink = $('#new-link');
 /** What the dialog is about to share. */
@@ -28,6 +30,8 @@ const pending = {
   set: (value) => sessionStorage.setItem('pending', JSON.stringify(value)),
   clear: () => sessionStorage.removeItem('pending'),
 };
+/** More would only make the page slow. Another word leads there faster than scrolling. */
+const MAX_FOUND = 200;
 const CODE_MS = 15 * 60 * 1000;
 
 let vaults = [];
@@ -85,19 +89,28 @@ async function send(method, path, body) {
 
 const get = async (path) => (await send('GET', path)).json();
 
+/** The areas where something is running. One can be here more than once. */
+const busy = [];
+
+/** Also for buttons that were made while something is running. */
+function updateButtons() {
+  for (const button of document.querySelectorAll('button')) button.disabled = busy.some((area) => area.contains(button));
+}
+
 /** Runs `work` with the buttons of `area` turned off, and shows there what went wrong. */
 async function attempt(area, work) {
   const error = $('.error', area);
-  const buttons = [...area.querySelectorAll('button')];
   error.textContent = '';
-  for (const button of buttons) button.disabled = true;
+  busy.push(area);
+  updateButtons();
   try {
     await work();
   } catch (problem) {
     if (!(problem instanceof Failure)) console.error(problem);
     error.textContent = problem instanceof Failure ? problem.message : 'Something went wrong.';
   } finally {
-    for (const button of buttons) button.disabled = false;
+    busy.splice(busy.indexOf(area), 1);
+    updateButtons();
   }
 }
 
@@ -124,11 +137,12 @@ function forget() {
   files = [];
   spaces = [];
   folder = '';
+  searchField.value = '';
   preview.close();
   shareDialog.close();
   unlock.reset();
-  // The buttons to copy hold the links, with their secrets.
-  for (const node of ['#entries', '#shares', '#share-title', '#made-link h2']) $(node).replaceChildren();
+  // Nothing that was decrypted stays in the page. The buttons to copy hold the links, with their secrets.
+  for (const node of ['#trail', '#found', '#entries', '#devices', '#shares', '#share-title', '#made-link h2']) $(node).replaceChildren();
 }
 
 function showLogin() {
@@ -269,10 +283,20 @@ unlock.addEventListener('submit', (event) => {
   });
 });
 
+let refreshing = Promise.resolve();
+
 /** Fetches what has changed since the last time. Returns whether there was anything. */
-async function refresh() {
+function refresh() {
+  // One after the other, or a late answer would look like an old version from the server.
+  const next = refreshing.then(fetchChanges);
+  refreshing = next.catch(() => {});
+  return next;
+}
+
+async function fetchChanges() {
   const before = JSON.stringify(spaces.map(({ route, path, cursor }) => [route, path, cursor]));
   const [main, ...shared] = spaces;
+  if (!main) throw new Failure('Please open your files again.');
   const { folders } = await get(`${main.route}/folders`);
   const found = await Promise.allSettled(
     folders.map(async (folder) => {
@@ -293,6 +317,8 @@ async function refresh() {
     }),
   );
   await refreshSpace(main);
+  // The user has signed out, and the page has forgotten everything.
+  if (spaces[0] !== main) throw new Failure('Please open your files again.');
   spaces = [main, ...found.flatMap(({ value }) => value ?? [])];
   unreadable = found.filter(({ status }) => status === 'rejected').length;
   updateFiles();
@@ -337,10 +363,23 @@ function updateFiles() {
 const nameOf = (file) => file.path.split('/').at(-1);
 const typeOf = (file) => nameOf(file).split('.').at(-1).toLowerCase();
 
+const parentOf = (path) => path.split('/').slice(0, -1).join('/');
+
+/** Shows a folder, or what the user searches for. */
 function openFolder(path) {
+  showEntries(path);
+  updateButtons();
+}
+
+function showEntries(path) {
   // The folder may be gone, together with the ones above it.
-  while (path && !files.some((file) => file.path.startsWith(`${path}/`))) path = path.split('/').slice(0, -1).join('/');
+  while (path && !files.some((file) => file.path.startsWith(`${path}/`))) path = parentOf(path);
   folder = path;
+  $('#no-files').hidden = files.length > 0;
+  const found = search(files, searchField.value);
+  $('#trail').hidden = found !== undefined;
+  $('#found').textContent = found ? describeFound(found) : '';
+  if (found) return showFound(found);
   const depth = path ? path.split('/').length : 0;
   const folders = new Map();
   const here = [];
@@ -362,16 +401,47 @@ function openFolder(path) {
   $('#trail').replaceChildren(...trail.flatMap((button, i) => (i ? ['/', button] : [button])));
 
   $('#entries').replaceChildren(
-    ...[...folders].sort(([a], [b]) => byName(a, b)).map(([name, count]) => {
-      const button = element('button', { type: 'button', className: 'entry', textContent: `${name}/` });
-      button.addEventListener('click', () => openFolder(path ? `${path}/${name}` : name));
-      const details = element('p', { className: 'seen', textContent: count === 1 ? '1 file' : `${count} files` });
-      const share = shareButton(path ? `${path}/${name}` : name, true);
-      return element('li', {}, element('div', {}, button, details), element('div', { className: 'buttons' }, share));
-    }),
+    ...[...folders].sort(([a], [b]) => byName(a, b)).map(([name, count]) => folderRow(path ? `${path}/${name}` : name, count)),
     ...here.sort((a, b) => byName(a.path, b.path)).map((file) => fileRow(file, nameOf(file))),
   );
-  $('#no-files').hidden = files.length > 0;
+}
+
+function describeFound({ folders, files }) {
+  const count = folders.length + files.length;
+  if (!count) return 'Nothing found.';
+  return count > MAX_FOUND ? `The first ${MAX_FOUND} of ${count} results` : count === 1 ? '1 result' : `${count} results`;
+}
+
+function showFound({ folders, files }) {
+  const rows = [
+    ...folders.map(([path, count]) => [path, () => folderRow(path, count)]),
+    ...files.map((file) => [file.path, () => fileRow(file, nameOf(file))]),
+  ];
+  $('#entries').replaceChildren(
+    ...rows.slice(0, MAX_FOUND).map(([path, makeRow]) => {
+      const parent = parentOf(path);
+      const place = element('button', { type: 'button', className: 'place', textContent: parent || 'All files' });
+      place.setAttribute('aria-label', `Open the folder ${parent || 'All files'}`);
+      place.addEventListener('click', () => leaveSearch(parent));
+      const row = makeRow();
+      row.firstElementChild.append(place);
+      return row;
+    }),
+  );
+}
+
+function leaveSearch(path) {
+  searchField.value = '';
+  openFolder(path);
+}
+
+searchField.addEventListener('input', () => openFolder(folder));
+
+function folderRow(path, count) {
+  const open = element('button', { type: 'button', className: 'entry', textContent: `${path.split('/').at(-1)}/` });
+  open.addEventListener('click', () => leaveSearch(path));
+  const details = element('p', { className: 'seen', textContent: count === 1 ? '1 file' : `${count} files` });
+  return element('li', {}, element('div', {}, open, details), element('div', { className: 'buttons' }, shareButton(path, true)));
 }
 
 function fileRow(file, name) {

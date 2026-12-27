@@ -131,6 +131,32 @@ void main() {
     await b.sync();
     final found = await b.vault.files.search('beach');
     expect(found.map((e) => (e.path, e.state)), [('Holiday/2026/Beach photo.jpg', EntryState.remoteOnly)]);
+    expect(await search(b, '2026'), ['Holiday/2026']);
+    b.write('Holiday/other', '1');
+    expect(await search(b, 'holiday'), ['Holiday'], reason: 'once, although it is here and on the server');
+  });
+
+  test('what is behind a link is not listed, found or taken for a synced folder', () async {
+    final a = await TestDevice.first(server, 'PC');
+    a.write('Photos/deep/beach.jpg', '1');
+    await a.sync();
+    final b = await a.pair('Laptop');
+    final outside = Directory(p.join(b.home.path, 'drive', 'deep'))..createSync(recursive: true);
+    File(p.join(outside.path, 'secret.txt')).writeAsStringSync('1');
+    Directory(b.vault.config.folder).createSync(recursive: true);
+    Link(p.join(b.vault.config.folder, 'Photos')).createSync(outside.parent.path);
+    await b.sync();
+    expect(await b.vault.files.search('secret'), isEmpty);
+    expect(states(b, 'Photos/deep'), [('Photos/deep/beach.jpg', EntryState.remoteOnly)]);
+    expect((await b.vault.files.search('beach')).single.state, EntryState.remoteOnly);
+  }, skip: Platform.isWindows ? 'links need special rights' : false);
+
+  test('searches at the same time do not lock each other out', () async {
+    final a = await TestDevice.first(server, 'PC');
+    a.write('photo', '1');
+    await a.sync();
+    final found = await Future.wait([for (var i = 0; i < 40; i++) a.vault.files.search('photo')]);
+    expect(found.map((entries) => entries.length).toSet(), {1});
   });
 
   test('file operations reach the other devices', () async {
