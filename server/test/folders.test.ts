@@ -10,6 +10,7 @@ import { createApp } from '../src/app.ts';
 import { Mail, parseMailUrl } from '../src/mail.ts';
 import { loadSite } from '../src/site.ts';
 import { QuotaError, Store } from '../src/store.ts';
+import { createTestDatabase, type TestDatabase } from './database.ts';
 import { startMailSink, type MailSink } from './smtp.ts';
 
 const id = (): string => randomBytes(32).toString('base64url');
@@ -19,6 +20,7 @@ const publicKey = Buffer.concat([Buffer.from([4]), randomBytes(64)]).toString('b
 const chunk = (): Buffer => randomBytes(1000);
 
 let dir: string;
+let database: TestDatabase;
 let store: Store;
 let server: Server;
 let origin: string;
@@ -26,7 +28,8 @@ let sink: MailSink;
 
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'antasync-folders-'));
-  store = await Store.open(dir, process.env['TEST_DATABASE_URL']);
+  database = await createTestDatabase();
+  store = await Store.open(dir, database.url);
   sink = await startMailSink();
   const mail = new Mail(store, parseMailUrl(`smtp://127.0.0.1:${sink.port}`, 'mail@example.org'));
   server = createServer(createApp(store, 'setup-token-for-the-tests', { site: loadSite(dir), mail }).handler);
@@ -39,6 +42,7 @@ after(async () => {
   server.close();
   sink.stop();
   await store.close();
+  await database.drop();
   rmSync(dir, { recursive: true });
 });
 
