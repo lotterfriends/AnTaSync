@@ -433,13 +433,21 @@ test('all vaults together stay within the limit of the server', async () => {
     const { status, json } = await call('PUT', `/chunks/${id()}`, a.token, randomBytes(101));
     assert.deepEqual([status, json.error], [507, 'quota-exceeded']);
 
-    // Deleting has to work on a full server, and makes room for others.
+    // Deleting has to work on a full server, and makes room for others. So does sending a chunk again.
+    const known = id();
+    await store.putChunk(a.vaultId, known, randomBytes(50));
     await store.setServerLimits({ users: null, storage: 1 });
+    await store.putChunk(a.vaultId, known, randomBytes(50));
     assert.equal((await store.commit(a.vaultId, id(), 0, 'eA', [])).status, 'ok');
     assert.equal(await store.free(b.vaultId), 0);
+    // But not without end, even without a limit for the vault.
+    const commit = () => store.commit(b.vaultId, id(), 0, 'e'.repeat(1_000_000), []);
+    for (let n = 0; n < 15; n++) await commit();
+    await assert.rejects(commit, QuotaError);
+    await store.deleteVault(b.vaultId);
     await store.setServerLimits({ users: null, storage: before + 1000 });
     await store.deleteVault(a.vaultId);
-    assert.ok((await store.free(b.vaultId))! >= 100);
+    assert.equal(await store.free((await newVault()).vaultId), 1000);
   } finally {
     await store.setServerLimits({ users: null, storage: null });
   }

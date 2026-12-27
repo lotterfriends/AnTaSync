@@ -113,7 +113,7 @@ const VERSION_BYTES = 200;
 const REFERENCE_BYTES = 150;
 
 /**
- * Commits get through in a full vault, because deleting and renaming have to, and the content they refer to is already
+ * Commits get through in a full vault or on a full server, because deleting and renaming have to, and the content they refer to is already
  * stored and counted. They only end when the versions alone take up a tenth of the limit, or this much in a small vault.
  */
 const MIN_VERSION_ROOM = 16e6;
@@ -553,8 +553,14 @@ export class Store {
   /** Undefined removes it. */
   changeLongSetting(name: string, value: string | undefined): Promise<void> {
     return this.#db.transaction(async (tx) => {
-      await tx.run('DELETE FROM settings WHERE name = ?', name);
-      if (value !== undefined) await tx.run('INSERT INTO settings (name, value) VALUES (?, ?)', name, value);
+      if (value === undefined) {
+        await tx.run('DELETE FROM settings WHERE name = ?', name);
+        return;
+      }
+      // Changed in place: whoever waits for the row in PostgreSQL would not find one that was inserted anew.
+      const known = await tx.all(`SELECT name FROM settings WHERE name = ?${this.#forUpdate}`, name);
+      const sql = known.length > 0 ? 'UPDATE settings SET value = ? WHERE name = ?' : 'INSERT INTO settings (value, name) VALUES (?, ?)';
+      await tx.run(sql, value, name);
     });
   }
 
@@ -704,21 +710,22 @@ export class Store {
   }
 
   /**
-   * Returns a function that tells how many bytes still fit on the server, or undefined without a limit. It does not wait,
-   * so that nothing can be added between asking it and using the room. What other vaults delete at this moment may still
-   * count.
+   * The storage limit of the server, or undefined if there is none. `room` tells how many bytes still fit. It does not
+   * wait, so that nothing can be added between asking it and using the room. What other vaults delete at this moment may
+   * still count.
    */
-  async #serverRoom(): Promise<((vaultId: string, used: Size) => number) | undefined> {
+  async #serverRoom(): Promise<{ limit: number; room(vaultId: string, used: Size): number } | undefined> {
     const { storage } = await this.serverLimits();
     if (storage === null) return undefined;
     const vaults = await this.listVaults();
     const sizes = new Map(await Promise.all(vaults.map(async (id) => [id, await this.#usedBy(id)] as const)));
-    return (vaultId, used) => {
+    const room = (vaultId: string, used: Size): number => {
       sizes.set(vaultId, used);
-      let room = storage;
-      for (const [id, size] of sizes) room -= this.#withWriting(id, size);
-      return room;
+      let left = storage;
+      for (const [id, size] of sizes) left -= this.#withWriting(id, size);
+      return left;
     };
+    return { limit: storage, room };
   }
 
   // --- Storage limit of a vault -------------------------------------------------------------
@@ -785,18 +792,19 @@ export class Store {
 
   /** Does `work`, which adds `bytes` to the vault, or throws a `QuotaError`. `work` tells whether it did add them. */
   async #within<T>(vaultId: string, kind: keyof Size, bytes: number, work: () => Promise<[T, boolean]>): Promise<T> {
-    // Only for chunks: deleting and renaming have to work on a full server as well.
-    const serverRoom = kind === 'chunks' ? await this.#serverRoom() : undefined;
+    const server = await this.#serverRoom();
     const limit = await this.#limit(vaultId);
     const used = await this.#usedBy(vaultId);
     // Nothing may wait between looking and adding.
     const writing = this.#writing.get(vaultId) ?? { chunks: 0, versions: 0 };
-    if (serverRoom && bytes > serverRoom(vaultId, used)) throw new QuotaError();
-    if (limit !== null && bytes > 0) {
-      const versions = used.versions + writing.versions;
-      const fits = used.chunks + writing.chunks + versions + bytes <= limit;
-      const allowed = kind === 'versions' && versions + bytes <= Math.max(limit / 10, MIN_VERSION_ROOM);
-      if (!fits && !allowed) throw new QuotaError();
+    const check = (limit: number, room: number): void => {
+      const versions = used.versions + writing.versions + bytes;
+      const allowed = kind === 'versions' && versions <= Math.max(limit / 10, MIN_VERSION_ROOM);
+      if (bytes > room && !allowed) throw new QuotaError();
+    };
+    if (bytes > 0) {
+      if (limit !== null) check(limit, limit - this.#withWriting(vaultId, used));
+      if (server) check(server.limit, server.room(vaultId, used));
     }
     writing[kind] += bytes;
     this.#writing.set(vaultId, writing);
@@ -827,11 +835,11 @@ export class Store {
   /** The bytes that still fit into the vault and on the server, or null without a limit. */
   async free(vaultId: string): Promise<number | null> {
     const limit = await this.#limit(vaultId);
-    const serverRoom = await this.#serverRoom();
-    if (limit === null && !serverRoom) return null;
+    const server = await this.#serverRoom();
+    if (limit === null && !server) return null;
     const used = await this.#usedBy(vaultId);
     const inVault = limit === null ? Infinity : limit - this.#withWriting(vaultId, used);
-    return Math.max(0, Math.min(inVault, serverRoom?.(vaultId, used) ?? Infinity));
+    return Math.max(0, Math.min(inVault, server?.room(vaultId, used) ?? Infinity));
   }
 
   async usage(vaultId: string): Promise<Usage> {
