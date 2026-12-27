@@ -14,3 +14,8 @@ build/
 key.properties
 config.json
 setup-token
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/

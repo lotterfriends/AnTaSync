@@ -82,6 +82,22 @@ jobs:
           name: server
           path: server/dist/antasync-server.cjs
 
+  home-assistant:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: npm ci
+        working-directory: server
+      # Comes with the runner, and brings the Python that Home Assistant needs.
+      - run: pipx run uv venv --python 3.14 "$RUNNER_TEMP/venv"
+      - run: pipx run uv pip install --python "$RUNNER_TEMP/venv" -r requirements.txt
+        working-directory: home-assistant
+      - run: '"$RUNNER_TEMP/venv/bin/python" -m pytest'
+        working-directory: home-assistant
+
   # Puts every state of main that passed the tests on the server of the project, see "Updating by GitHub Actions" in the
   # README. Does nothing as long as FTP_HOST is not set. Host, user and folder are secrets, because anyone can read the
   # logs of a public repository, and GitHub only hides secrets in them.
@@ -326,7 +342,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [server, linux, windows, macos, android, android-test]
+    needs: [server, home-assistant, linux, windows, macos, android, android-test]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

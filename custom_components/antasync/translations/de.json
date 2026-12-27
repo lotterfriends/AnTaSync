@@ -1,0 +1,118 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "Dieser Vault ist schon verbunden.",
+      "reauth_successful": "Home Assistant ist wieder verbunden."
+    },
+    "error": {
+      "cannot_connect": "Der Server ist nicht erreichbar. Prüfe die Adresse und ob der Server läuft.",
+      "invalid_code": "Das ist kein vollständiger Kopplungscode.",
+      "invalid_folder": "So kann ein Ordner nicht heißen.",
+      "invalid_invite": "Der Code ist falsch, schon benutzt oder abgelaufen. Erstelle einen neuen.",
+      "invalid_recovery_key": "Der Wiederherstellungsschlüssel enthält einen Tippfehler.",
+      "invalid_server": "Das ist keine gültige Serveradresse.",
+      "invalid_token": "Das Setup-Token ist falsch. Der Link einer Einladung funktioniert nur einmal und 14 Tage lang.",
+      "not_antasync": "Unter dieser Adresse gibt es keinen AnTaSync-Server.",
+      "not_saved": "Bewahre zuerst den Wiederherstellungsschlüssel auf. Ohne ihn kommst du nicht an deine Backups, wenn Home Assistant verloren ist.",
+      "other_vault": "Dieser Code gehört zu einem anderen Vault.",
+      "plain_http": "Die Verbindung zu diesem Server ist nicht mit TLS geschützt. Deine Backups bleiben verschlüsselt, aber wer im Netzwerk mitliest, kann den Zugang stehlen und sie löschen. Setze den Haken, wenn du dich trotzdem verbinden willst.",
+      "server_full": "Der Server nimmt keine weiteren Benutzer auf.",
+      "unknown": "Der Server hat die Anfrage abgelehnt.",
+      "vault_exists": "Der Speicher wurde angelegt, aber die Antwort des Servers ging verloren. Bewahre den Wiederherstellungsschlüssel auf, fang noch einmal an und wähle „Frühere Backups wiederherstellen“. Den Einladungscode dafür bekommst du vom Betreiber des Servers."
+    },
+    "step": {
+      "create": {
+        "data": {
+          "allow_http": "Ohne TLS verbinden",
+          "server": "Serveradresse oder Einladungslink",
+          "setup_token": "Setup-Token"
+        },
+        "data_description": {
+          "server": "Zum Beispiel https://sync.example.org, oder der ganze Link aus der E-Mail, wenn du eingeladen wurdest.",
+          "setup_token": "Mit einem Einladungslink nicht nötig."
+        },
+        "title": "Eigener Speicher nur für Backups"
+      },
+      "pair": {
+        "data": {
+          "allow_http": "Ohne TLS verbinden",
+          "code": "Kopplungscode",
+          "folder": "Ordner für die Backups"
+        },
+        "data_description": {
+          "code": "Öffne in der App „Pair a device“ und kopiere den Code. Er gilt 15 Minuten.",
+          "folder": "Ändere ihn, wenn mehrere Installationen von Home Assistant diesen Vault benutzen."
+        },
+        "description": "Die Backups kommen in einen Ordner bei deinen Dateien und **werden auf jedes verbundene Gerät heruntergeladen**, auch auf Handys. Home Assistant bekommt den Schlüssel zu all deinen Dateien.",
+        "title": "Deine vorhandenen Dateien"
+      },
+      "reauth_confirm": {
+        "data": {
+          "allow_http": "Ohne TLS verbinden",
+          "code": "Kopplungscode oder Einladungscode"
+        },
+        "data_description": {
+          "code": "Ein Kopplungscode von einem anderen Gerät desselben Vaults. Gibt es keines, bekommt der Betreiber mit „node antasync-server.cjs invite {vault_id}“ einen Einladungscode."
+        },
+        "description": "Home Assistant wurde aus den Geräten des Vaults entfernt. Die Backups sind noch da.",
+        "title": "Neu verbinden"
+      },
+      "recover": {
+        "data": {
+          "allow_http": "Ohne TLS verbinden",
+          "folder": "Ordner für die Backups",
+          "invite": "Einladungscode",
+          "recovery_key": "Wiederherstellungsschlüssel",
+          "server": "Serveradresse"
+        },
+        "data_description": {
+          "folder": "Derselbe wie vorher. Sonst werden die alten Backups nicht gefunden.",
+          "invite": "Den bekommt der Betreiber des Servers mit „node antasync-server.cjs invite“, bei mehreren Vaults gefolgt von der Kennung des Vaults. Er gilt eine Stunde."
+        },
+        "description": "Wenn Home Assistant neu eingerichtet wurde und du an die alten Backups willst.",
+        "title": "Frühere Backups wiederherstellen"
+      },
+      "recovery_key": {
+        "data": {
+          "saved": "Ich habe den Wiederherstellungsschlüssel sicher aufbewahrt"
+        },
+        "description": "Bewahre diesen Wiederherstellungsschlüssel außerhalb von Home Assistant auf, zum Beispiel in einem Passwortmanager:\n\n`{recovery_key}`\n\n**Wenn Home Assistant verloren ist, kommst du nur damit an deine Backups.** Niemand sonst kann sie lesen, auch nicht der Betreiber des Servers. Du brauchst außerdem den Verschlüsselungsschlüssel, den Home Assistant für seine Backups anzeigt.\n\nKennung des Vaults, die der Betreiber eventuell braucht, um dich wieder hineinzulassen: `{vault_id}`",
+        "title": "Wiederherstellungsschlüssel"
+      },
+      "user": {
+        "description": "Wohin sollen die Backups?",
+        "menu_option_descriptions": {
+          "create": "Empfohlen. Die Backups landen nicht auf deinen anderen Geräten, und Home Assistant kann deine anderen Dateien nicht lesen.",
+          "pair": "In einen Ordner bei den Dateien, die du mit der App synchronisierst.",
+          "recover": "Mit dem Wiederherstellungsschlüssel, nachdem Home Assistant neu eingerichtet wurde."
+        },
+        "menu_options": {
+          "create": "Eigener Speicher nur für Backups",
+          "pair": "Deine vorhandenen Dateien",
+          "recover": "Frühere Backups wiederherstellen"
+        },
+        "title": "Backups in AnTaSync"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Der AnTaSync-Server ist nicht erreichbar ({error})"
+    },
+    "corrupt_data": {
+      "message": "AnTaSync hat beschädigte oder veränderte Daten geliefert ({error})"
+    },
+    "no_room": {
+      "message": "In AnTaSync ist nicht genug Platz für das Backup ({error}). Behalte weniger Backups oder lass das Speicherlimit erhöhen"
+    },
+    "not_approved": {
+      "message": "Der Betreiber des AnTaSync-Servers hat diesen Vault noch nicht freigeschaltet oder ihn gesperrt"
+    },
+    "request_failed": {
+      "message": "Der AnTaSync-Server ist gerade nicht benutzbar ({error})"
+    },
+    "unauthorized": {
+      "message": "AnTaSync kennt Home Assistant nicht mehr. Verbinde es neu"
+    }
+  }
+}
