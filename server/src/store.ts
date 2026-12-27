@@ -871,64 +871,138 @@ export class Store {
     chunkIds: string[],
   ): Promise<CommitResult> {
     const bytes = VERSION_BYTES + meta.length + new Set(chunkIds).size * REFERENCE_BYTES;
-    return this.#within(vaultId, 'versions', bytes, async () => {
-      const result = await this.#commit(vaultId, fileId, baseRev, meta, chunkIds);
-      return [result, result.status === 'ok'];
+    // From before the commit: whoever refers to one of the chunks afterwards marks it later than that.
+    const before = Date.now() - 1;
+    let unused: string[] | undefined;
+    const result = await this.#within(vaultId, 'versions', bytes, async () => {
+      const committed = await this.#db.transaction(async (tx) => {
+        const done = await this.#commit(tx, vaultId, fileId, baseRev, meta, chunkIds);
+        unused = done.status === 'ok' && !(await this.#isVersioned(tx, vaultId, fileId))
+          ? await this.#dropOlder(tx, vaultId, fileId, done.rev)
+          : undefined;
+        return done;
+      });
+      return [committed, committed.status === 'ok'];
     });
+    await this.#removeDropped(vaultId, unused, before);
+    return result;
   }
 
-  #commit(vaultId: string, fileId: string, baseRev: number, meta: string, chunkIds: string[]): Promise<CommitResult> {
-    return this.#db.transaction(async (tx): Promise<CommitResult> => {
-      // Holding the row of the vault makes commits take turns, so that `seq` becomes visible in order.
-      const [vault] = await tx.all(`SELECT seq FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
-      if (!vault) return { status: 'no-vault' };
+  /**
+   * Decides whether older versions of a file are kept. If not, those there are go at once, and with every commit the one
+   * before. This stays when the file is deleted and created again. Returns false if the vault does not have the file.
+   */
+  async setVersioned(vaultId: string, fileId: string, versioned: boolean): Promise<boolean> {
+    const before = Date.now() - 1;
+    let unused: string[] | undefined;
+    const found = await this.#db.transaction(async (tx) => {
+      // No commit may come in between.
+      await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
       const [file] = await tx.all('SELECT rev FROM files WHERE vault_id = ? AND file_id = ?', vaultId, fileId);
-      const current = Number(file?.['rev'] ?? 0);
-      if (current !== baseRev) return { status: 'conflict', rev: current };
-
-      const unique = [...new Set(chunkIds)];
-      const missing = await this.#missingChunks(tx, vaultId, unique);
-      if (missing.length > 0) return { status: 'missing-chunks', missing };
-
-      const now = Date.now();
-      const rev = baseRev + 1;
-      const seq = Number(vault['seq']) + 1;
-      await tx.run('UPDATE vaults SET seq = ? WHERE id = ?', seq, vaultId);
-      if ((await tx.all('SELECT 1 FROM epochs WHERE vault_id = ? AND id = ?', vaultId, this.#epoch)).length === 0) {
-        await tx.run('INSERT INTO epochs (vault_id, id, first_seq) VALUES (?, ?, ?)', vaultId, this.#epoch, seq);
-      }
-      await tx.run(
-        'UPDATE versions SET superseded_at = ? WHERE vault_id = ? AND file_id = ? AND rev = ?',
-        now,
-        vaultId,
-        fileId,
-        baseRev,
-      );
-      await tx.run(
-        'INSERT INTO versions (vault_id, file_id, rev, meta, created_at) VALUES (?, ?, ?, ?, ?)',
-        vaultId,
-        fileId,
-        rev,
-        meta,
-        now,
-      );
-      await tx.run(
-        file
-          ? 'UPDATE files SET rev = ?, seq = ? WHERE vault_id = ? AND file_id = ?'
-          : 'INSERT INTO files (rev, seq, vault_id, file_id) VALUES (?, ?, ?, ?)',
-        rev,
-        seq,
-        vaultId,
-        fileId,
-      );
-      for (const batch of batches(unique)) {
-        await tx.run(
-          `INSERT INTO version_chunks (vault_id, file_id, rev, chunk_id) VALUES ${placeholders(batch.length, '(?, ?, ?, ?)')}`,
-          ...batch.flatMap((id) => [vaultId, fileId, rev, id]),
-        );
-      }
-      return { status: 'ok', rev, seq };
+      if (!file) return false;
+      const sql = 'UPDATE files SET versioned = ? WHERE vault_id = ? AND file_id = ?';
+      await tx.run(sql, versioned ? 1 : 0, vaultId, fileId);
+      unused = versioned ? undefined : await this.#dropOlder(tx, vaultId, fileId, Number(file['rev']));
+      return true;
     });
+    await this.#removeDropped(vaultId, unused, before);
+    return found;
+  }
+
+  /** Whether older versions of the file are kept. */
+  isVersioned(vaultId: string, fileId: string): Promise<boolean> {
+    return this.#isVersioned(this.#db, vaultId, fileId);
+  }
+
+  async #isVersioned(db: Queries, vaultId: string, fileId: string): Promise<boolean> {
+    const [file] = await db.all('SELECT versioned FROM files WHERE vault_id = ? AND file_id = ?', vaultId, fileId);
+    return Number(file?.['versioned'] ?? 1) !== 0;
+  }
+
+  /**
+   * Drops the versions before `rev`, the current one, and returns the chunks they referred to, or undefined if there was
+   * nothing to drop. When the file was deleted or emptied, its last content stays for the retention time, so that an
+   * accident can be undone.
+   */
+  async #dropOlder(tx: Queries, vaultId: string, fileId: string, rev: number): Promise<string[] | undefined> {
+    const file = [vaultId, fileId];
+    const [last] = await tx.all('SELECT MAX(rev) AS rev FROM version_chunks WHERE vault_id = ? AND file_id = ?', ...file);
+    const older = 'vault_id = ? AND file_id = ? AND rev < ? AND rev <> ?';
+    const values = [...file, rev, Number(last?.['rev'] ?? 0)];
+    const chunks = await tx.all(`SELECT DISTINCT chunk_id FROM version_chunks WHERE ${older}`, ...values);
+    if ((await tx.run(`DELETE FROM versions WHERE ${older}`, ...values)) === 0) return undefined;
+    return chunks.map((chunk) => String(chunk['chunk_id']));
+  }
+
+  /** Removes those chunks of dropped versions that nothing needs any more, and were not marked after `before`. */
+  async #removeDropped(vaultId: string, chunkIds: string[] | undefined, before: number): Promise<void> {
+    if (!chunkIds) return;
+    try {
+      for (const chunkId of chunkIds) await this.#removeUnused(vaultId, chunkId, before);
+    } catch (error) {
+      // What was asked for is done. The cleanup takes care of what is left.
+      console.error('Could not remove the chunks of older versions:', error);
+    }
+    this.#used.delete(vaultId);
+  }
+
+  async #commit(
+    tx: Queries,
+    vaultId: string,
+    fileId: string,
+    baseRev: number,
+    meta: string,
+    chunkIds: string[],
+  ): Promise<CommitResult> {
+    // Holding the row of the vault makes commits take turns, so that `seq` becomes visible in order.
+    const [vault] = await tx.all(`SELECT seq FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
+    if (!vault) return { status: 'no-vault' };
+    const [file] = await tx.all('SELECT rev FROM files WHERE vault_id = ? AND file_id = ?', vaultId, fileId);
+    const current = Number(file?.['rev'] ?? 0);
+    if (current !== baseRev) return { status: 'conflict', rev: current };
+
+    const unique = [...new Set(chunkIds)];
+    const missing = await this.#missingChunks(tx, vaultId, unique);
+    if (missing.length > 0) return { status: 'missing-chunks', missing };
+
+    const now = Date.now();
+    const rev = baseRev + 1;
+    const seq = Number(vault['seq']) + 1;
+    await tx.run('UPDATE vaults SET seq = ? WHERE id = ?', seq, vaultId);
+    if ((await tx.all('SELECT 1 FROM epochs WHERE vault_id = ? AND id = ?', vaultId, this.#epoch)).length === 0) {
+      await tx.run('INSERT INTO epochs (vault_id, id, first_seq) VALUES (?, ?, ?)', vaultId, this.#epoch, seq);
+    }
+    await tx.run(
+      'UPDATE versions SET superseded_at = ? WHERE vault_id = ? AND file_id = ? AND rev = ?',
+      now,
+      vaultId,
+      fileId,
+      baseRev,
+    );
+    await tx.run(
+      'INSERT INTO versions (vault_id, file_id, rev, meta, created_at) VALUES (?, ?, ?, ?, ?)',
+      vaultId,
+      fileId,
+      rev,
+      meta,
+      now,
+    );
+    await tx.run(
+      file
+        ? 'UPDATE files SET rev = ?, seq = ? WHERE vault_id = ? AND file_id = ?'
+        : 'INSERT INTO files (rev, seq, vault_id, file_id) VALUES (?, ?, ?, ?)',
+      rev,
+      seq,
+      vaultId,
+      fileId,
+    );
+    for (const batch of batches(unique)) {
+      await tx.run(
+        `INSERT INTO version_chunks (vault_id, file_id, rev, chunk_id) VALUES ${placeholders(batch.length, '(?, ?, ?, ?)')}`,
+        ...batch.flatMap((id) => [vaultId, fileId, rev, id]),
+      );
+    }
+    return { status: 'ok', rev, seq };
   }
 
   /** The current version of a single file, for clients that do not follow the whole vault. */
