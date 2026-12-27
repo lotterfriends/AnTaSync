@@ -23,6 +23,7 @@ import { Mail } from './mail.ts';
 import type { Site } from './site.ts';
 import { DeviceExistsError, QuotaError, type ChangePage, type Device, type Store } from './store.ts';
 
+export { MAX_CHUNK_BYTES } from './http.ts';
 export const PROTOCOL_VERSION = 1;
 const MAX_IDS_PER_CHECK = 10_000;
 const MAX_WAIT_SECONDS = 50;
