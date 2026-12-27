@@ -110,14 +110,18 @@ Future<void> _run(ArgResults args) async {
         'The device no longer has access. It keeps the files it already has. Open pairing codes are no longer valid.',
       );
     case 'history':
-      for (final v in await vault.history(_argument(rest, 0, 'path'))) {
+      final history = await vault.history(_argument(rest, 0, 'path'));
+      for (final v in history.versions) {
         final what = v.manifest.deleted ? 'deleted' : '${v.manifest.size} bytes';
         stdout.writeln('${'${v.rev}'.padLeft(5)}  ${_time(v.createdAt)}  $what, by ${v.manifest.device}');
       }
+      if (history.versioned == false) stdout.writeln('Older versions of this file are not kept.');
     case 'restore':
       final path = _argument(rest, 0, 'path');
       final rev = int.parse(_argument(rest, 1, 'revision'));
-      final version = (await vault.history(path)).where((v) => v.rev == rev && !v.manifest.deleted).firstOrNull;
+      final version = (await vault.history(path)).versions
+          .where((v) => v.rev == rev && !v.manifest.deleted)
+          .firstOrNull;
       if (version == null) throw _UserError('This version does not exist (any more).');
       await vault.restore(version);
       stdout.writeln('Restored. The next sync sends it to the other devices.');
@@ -297,6 +301,7 @@ void _printIssue(SyncIssue issue) {
     IssueKind.link => 'A symbolic link took its place, what is behind it is not synced',
     IssueKind.fileError => 'Error (${issue.detail})',
     IssueKind.damaged => 'Damaged or altered on the server, or from a newer version of AnTaSync',
+    IssueKind.changing => 'Changes faster than it can be downloaded',
     IssueKind.quota => 'No room left on the server, see "antasync storage"',
   };
   stderr.writeln('$what: ${issue.path.isEmpty ? p.current : issue.path}');

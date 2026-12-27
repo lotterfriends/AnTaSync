@@ -15,7 +15,11 @@ import 'state.dart';
 typedef VaultDevice = ({String id, String name, DateTime createdAt, DateTime lastSeen, bool isThis});
 typedef FileVersion = ({int rev, Manifest manifest, DateTime createdAt});
 
-/// The server does not have this file (any more).
+/// The versions of a file, newest first. [versioned] tells whether older ones are kept, or is null if the server is too old
+/// for a choice.
+typedef FileHistory = ({List<FileVersion> versions, bool? versioned});
+
+/// The server has never had this file.
 class NotOnServerException implements Exception {}
 
 /// Everything around a vault except the sync itself: setting up, devices, older versions.
@@ -220,44 +224,31 @@ class Vault {
   /// Makes room on the server: older versions and deleted files cannot be restored afterwards.
   Future<void> deleteOldVersions() => _api.deleteOldVersions();
 
-  /// The versions the server still holds, newest first.
-  Future<List<FileVersion>> history(String path) async {
+  /// The versions the server still holds.
+  Future<FileHistory> history(String path) async {
     final fileId = await keys.fileId(path);
     final versions = <FileVersion>[];
-    for (final v in await _api.history(fileId)) {
+    final answer = await _api.history(fileId);
+    for (final v in answer.versions) {
       try {
         versions.add((rev: v.rev, manifest: await keys.openManifest(fileId, v.rev, v.meta), createdAt: v.createdAt));
       } on DecryptionException {
         // The others can still be restored.
       }
     }
-    return versions;
+    return (versions: versions, versioned: answer.versioned);
   }
 
   /// Decides, for all devices, whether the server keeps older versions of a file. If not, it deletes those it has. Only
   /// the last content before a deletion is still kept for a while.
   Future<void> setVersioned(String path, bool versioned) async {
-    final fileId = await keys.fileId(path);
-    for (var attempt = 1; ; attempt++) {
-      try {
-        final current = await _api.file(fileId);
-        final manifest = await keys.openManifest(fileId, current.rev, current.meta);
-        if (manifest.deleted) throw NotOnServerException();
-        final changed = manifest.withVersioned(versioned, device: config.deviceName);
-        final understood = await _api.commit(
-          fileId,
-          baseRev: current.rev,
-          meta: await keys.sealMeta(fileId, current.rev + 1, changed.toJson()),
-          chunks: changed.chunks,
-          versioned: versioned,
-        );
-        if (!understood) throw ApiException(200, 'protocol-mismatch');
-        return;
-      } on ApiException catch (e) {
-        if (e.status == 404) throw NotOnServerException();
-        // The file was changed in between, which is likely for those this is meant for.
-        if (e.code != 'conflict' || attempt == 10) rethrow;
-      }
+    try {
+      await _api.setVersioned(await keys.fileId(path), versioned);
+    } on ApiException catch (e) {
+      if (e.code == 'unknown-file') throw NotOnServerException();
+      // An older server does not know the request.
+      if (e.status == 404) throw ApiException(200, 'protocol-mismatch');
+      rethrow;
     }
   }
 

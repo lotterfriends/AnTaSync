@@ -60,6 +60,7 @@ String describeIssue(SyncIssue issue) => switch (issue.kind) {
   IssueKind.link => 'A symbolic link took its place, what is behind it is not synced',
   IssueKind.fileError => issue.detail,
   IssueKind.damaged => 'Damaged or altered on the server, or from a newer version of the app',
+  IssueKind.changing => 'Changes faster than it can be downloaded',
   IssueKind.quota => 'No room left for it on the server',
 };
 

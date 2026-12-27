@@ -27,22 +27,19 @@ void main() {
     HttpOverrides.global = null;
     addTearDown(() => HttpOverrides.global = overrides);
 
+    var versioned = true;
     final versions = <Map<String, Object?>>[];
     final server = (await tester.runAsync(() => HttpServer.bind('127.0.0.1', 0)))!;
     addTearDown(() => server.close(force: true));
     server.listen((request) async {
       final body = await utf8.decodeStream(request);
-      Object answer = {'versions': versions};
-      if (request.method == 'PUT') {
-        final commit = jsonDecode(body) as Map<String, Object?>;
-        versions
-          ..clear()
-          ..add({'rev': 3, 'meta': commit['meta'], 'createdAt': 3});
-        answer = {'rev': 3, 'seq': 3, 'versioned': commit['versioned']};
-      } else if (!request.uri.path.endsWith('/history')) {
-        answer = {'seq': 2, ...versions.first};
+      if (request.method == 'PUT' && request.uri.path.endsWith('/versioned')) {
+        versioned = (jsonDecode(body) as Map<String, Object?>)['versioned']! as bool;
+        versions.removeLast();
+        request.response.statusCode = 204;
+      } else {
+        request.response.write(jsonEncode({'versions': versions, 'versioned': versioned}));
       }
-      request.response.write(jsonEncode(answer));
       await request.response.close();
     });
 
@@ -93,7 +90,7 @@ void main() {
 
     await tester.tap(find.byType(SwitchListTile));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete older versions'));
+    await tester.tap(find.text('Delete and stop keeping older versions'));
     await waitFor(() => switched() == false);
     expect(find.text('Restore'), findsNothing);
     expect(controller.syncs, 1);
