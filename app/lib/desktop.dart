@@ -66,16 +66,14 @@ class TrayIcon {
         case 'sync':
           _controller.syncNow();
         case 'quit':
-          if (_controller.confirmQuit case final confirm?) {
-            await _channel.invokeMethod<void>('showWindow');
-            if (!await confirm()) return;
-          }
-          await _controller.quit();
+          if (await _controller.mayQuit()) await _controller.quit();
       }
     });
     _controller.addListener(_update);
     _update();
   }
+
+  static Future<void> showWindow() => _channel.invokeMethod('showWindow');
 
   /// Windows keeps showing the icon of a program that just ends.
   static Future<void> remove() => _channel.invokeMethod('removeTray');

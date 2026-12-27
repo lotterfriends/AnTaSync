@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The synced folder can be anywhere in the shared storage. Other apps only get at files that the user opens with them. -->
+<!-- The synced folder can be anywhere in the shared storage. Other apps only get at files that the user opens with them.
+     The installer of the system gets a newer version of the app from the other folder, see lib/installer.dart. -->
 <paths>
     <external-path name="shared" path="." />
+    <cache-path name="updates" path="updates/" />
 </paths>

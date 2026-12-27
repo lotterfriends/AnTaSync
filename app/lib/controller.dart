@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'autostart.dart';
 import 'background.dart';
 import 'desktop.dart';
+import 'updates.dart';
 
 Future<ConfigStore> openConfigStore() async => Platform.isAndroid
     ? ConfigStore(p.join((await getApplicationSupportDirectory()).path, 'antasync'))
@@ -30,6 +31,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   AppController(this.store);
 
   final ConfigStore store;
+  late final updates = Updates(this);
   Vault? vault;
   SyncStatus status = const SyncStatus(SyncPhase.starting);
   SyncWorker? _worker;
@@ -166,6 +168,14 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   /// Asks about a text that is not saved yet. Returns false if the app has to stay. Null if there is none.
   Future<bool> Function()? confirmQuit;
 
+  /// Whether the app may end now. Asks the user if a text is not saved yet.
+  Future<bool> mayQuit() async {
+    final confirm = confirmQuit;
+    if (confirm == null) return true;
+    if (isDesktop) await TrayIcon.showWindow();
+    return confirm();
+  }
+
   Future<void> quit() async {
     await _stop();
     if (Platform.isWindows) await TrayIcon.remove();
@@ -186,11 +196,18 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  void _set(String key, Object value) {
+  Object? setting(String key) => _settings[key];
+
+  /// Like the other settings, but without telling the listeners.
+  void saveSetting(String key, Object? value) {
     _settings[key] = value;
     _settingsFile
       ..parent.createSync(recursive: true)
       ..writeAsStringSync(jsonEncode(_settings));
+  }
+
+  void _set(String key, Object value) {
+    saveSetting(key, value);
     notifyListeners();
   }
 

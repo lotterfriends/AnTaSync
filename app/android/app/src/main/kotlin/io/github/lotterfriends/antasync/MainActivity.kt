@@ -36,7 +36,16 @@ class MainActivity : FlutterActivity() {
             }
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "antasync/open").setMethodCallHandler { call, result ->
-            if (call.method == "open") result.success(open(call.arguments as String)) else result.notImplemented()
+            when (call.method) {
+                "open" -> result.success(open(call.arguments as String))
+                "install" -> try {
+                    install(File(call.arguments as String))
+                    result.success(null)
+                } catch (error: ActivityNotFoundException) {
+                    result.error("no-installer", error.message, null)
+                }
+                else -> result.notImplemented()
+            }
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "antasync/files").setMethodCallHandler { call, result ->
             if (call.method == "pick") pick(result) else result.notImplemented()
@@ -66,6 +75,14 @@ class MainActivity : FlutterActivity() {
         } catch (_: ActivityNotFoundException) {
             false
         }
+    }
+
+    /** Hands a newer version of this app to the installer of the system. It only takes one with the same signature. */
+    private fun install(file: File) {
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(FileProvider.getUriForFile(this, "$packageName.files", file), "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(intent)
     }
 
     private fun pick(result: MethodChannel.Result) {

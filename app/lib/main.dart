@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'background.dart';
@@ -16,6 +18,7 @@ Future<void> main() async {
   if (isDesktop) await TrayIcon(controller).show();
   final links = AppLinks();
   await links.init();
+  unawaited(controller.updates.start());
   runApp(AnTaSyncApp(controller: controller, links: links));
 }
 
