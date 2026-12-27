@@ -99,10 +99,20 @@ progress::-moz-progress-bar { background: var(--fill); }
 .full progress::-moz-progress-bar { background: var(--red); }
 
 dialog { width: min(520px, 100% - 32px); max-height: calc(100dvh - 32px); padding: 26px; border: 1px solid var(--rule); border-radius: 16px; background: var(--raised); color: inherit; }
+dialog.wide { width: min(860px, 100% - 32px); }
 dialog p { overflow-wrap: anywhere; }
 dialog::backdrop { background: #06232699; }
 .buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 6px; }
 #edit .danger, #mail .danger { margin-right: auto; }
+#legal .buttons { align-items: center; }
+#legal .buttons a { margin-right: auto; }
+#legal textarea { font: 14px/1.5 "Red Hat Mono", ui-monospace, monospace; }
+#log-entries { list-style: none; margin: 0; padding: 0; max-height: 55dvh; overflow: auto; border-block: 1px solid var(--rule); }
+#log-entries li { padding-block: 10px; }
+#log-entries li + li { border-top: 1px solid var(--rule); }
+#log-entries .seen { font-size: .9rem; }
+#log-entries .problem strong { color: var(--red); }
+#log-entries pre { margin: 2px 0 0; font: 14px/1.5 "Red Hat Mono", ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 #mail-test { border-top: 1px solid var(--rule); padding-top: 18px; }
 #invited { margin-top: 40px; }
 #invited .name { font-size: 1rem; }
