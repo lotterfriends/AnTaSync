@@ -36,6 +36,8 @@ class FilesViewState extends State<FilesView> {
 
   final _query = TextEditingController();
   Timer? _searching;
+  bool _isSearching = false;
+  bool _searchAgain = false;
 
   /// The results of the search. Null without one.
   List<FolderEntry>? _found;
@@ -233,21 +235,27 @@ class FilesViewState extends State<FilesView> {
     _searching = Timer(const Duration(milliseconds: 250), _search);
   }
 
+  /// One search at a time, because each looks at all files. What comes in the meantime leads to another one.
   Future<void> _search() async {
-    final query = _query.text.trim();
-    if (query.isEmpty || widget.controller.vault == null) return;
-    List<FolderEntry> found;
+    _searchAgain = true;
+    if (_isSearching) return;
+    _isSearching = true;
     try {
-      found = await _files.search(query);
-    } on FileSystemException {
-      found = const [];
+      while (_searchAgain && mounted && widget.controller.vault != null) {
+        _searchAgain = false;
+        final query = _query.text.trim();
+        if (query.isEmpty) return;
+        final found = await _files.search(query);
+        // The user went on typing, or has ended the search.
+        if (!mounted || _query.text.trim() != query) continue;
+        setState(() {
+          _found = found;
+          _keepSelected();
+        });
+      }
+    } finally {
+      _isSearching = false;
     }
-    // The user went on typing.
-    if (!mounted || _query.text.trim() != query) return;
-    setState(() {
-      _found = found;
-      _keepSelected();
-    });
   }
 
   void _endSearch() {
@@ -279,13 +287,25 @@ class FilesViewState extends State<FilesView> {
   });
 
   /// Carries out [operation] for everything selected. What fails stays selected.
-  Future<void> _forSelected(void Function(String path) operation) => _run(() {
-    for (final path in {...?_selected}) {
-      operation(path);
-      _selected?.remove(path);
+  Future<void> _forSelected(void Function(String path) operation) async {
+    final selected = {...?_selected};
+    final failed = <String, Exception>{};
+    for (final path in selected) {
+      // Goes along with the folder it is in.
+      if (withParents(path).skip(1).any(selected.contains)) continue;
+      try {
+        operation(path);
+      } on Exception catch (e) {
+        failed[path] = e;
+      }
     }
-    _selected = null;
-  });
+    _selected = failed.isEmpty ? null : {...failed.keys};
+    if (failed.entries.firstOrNull case MapEntry(key: final path, value: final error)?) {
+      final others = failed.length == 1 ? '' : ' (and ${failed.length - 1} more)';
+      showMessage(context, '${p.posix.basename(path)}$others: ${describeError(error)}');
+    }
+    _load();
+  }
 
   Future<void> _moveSelected() async {
     final dir = await _pickTarget();

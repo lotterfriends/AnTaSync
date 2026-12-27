@@ -110,14 +110,18 @@ void main() {
     expect(top('b.txt'), top('Work'));
     expect((AppController(store).fileOrder, AppController(store).showsGrid), (FileOrder.size, true));
 
-    await tester.enterText(find.byType(EditableText), 'BUDGET');
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.runAsync(() async {
-      for (var i = 0; i < 100 && find.text('budget.pdf').evaluate().isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-      }
-    });
+    Future<void> search(String text) async {
+      await tester.enterText(find.byType(EditableText), text);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.runAsync(() async {
+        for (var i = 0; i < 100 && find.text('budget.pdf').evaluate().isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          await tester.pump();
+        }
+      });
+    }
+
+    await search('BUDGET');
     expect(find.text('budget.pdf'), findsOneWidget);
     expect(find.textContaining('Work/deep'), findsOneWidget);
     expect(find.text('a.txt'), findsNothing);
@@ -126,12 +130,49 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('a.txt'), findsOneWidget);
 
+    // A folder, and a file that goes along with it.
+    await search('e');
+    expect(find.text('deep'), findsOneWidget);
+    await tester.tap(find.byTooltip('Select'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Select all'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete').last);
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+    expect(Directory('${home.path}/files/Work').listSync(), isEmpty);
+    await tester.tap(find.byTooltip('End the search'));
+    await tester.pumpAndSettle();
+
     await tester.tap(find.byTooltip('Actions').last);
     await tester.pumpAndSettle();
     expect(find.text('Share a download link'), findsOneWidget);
     await tester.tapAt(const Offset(200, 20));
     await tester.pumpAndSettle();
 
+    await tester.longPress(find.text('a.txt'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('b.txt'));
+    await tester.pumpAndSettle();
+    // One that fails does not stop the others.
+    File('${home.path}/files/a.txt').deleteSync();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete').last);
+    await tester.pumpAndSettle();
+    expect(File('${home.path}/files/b.txt').existsSync(), isFalse);
+    expect(find.textContaining('a.txt: '), findsOneWidget);
+    put('a.txt', 30, 1);
+    put('b.txt', 10, 2);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    controller.setFileOrder(FileOrder.name, reversed: false);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Stop selecting'));
+    await tester.pumpAndSettle();
     await tester.longPress(find.text('a.txt'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('b.txt'));
