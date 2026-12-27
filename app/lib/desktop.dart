@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:antasync_core/antasync_core.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 
 import 'controller.dart';
@@ -23,6 +24,27 @@ Future<void> openWithSystem(String path) async {
   }
   if (Platform.isWindows) return shellOpen(path);
   await Process.start(Platform.isMacOS ? 'open' : 'xdg-open', [path], mode: ProcessStartMode.detached);
+}
+
+/// Lets the user choose files, and hands the path of each to [use].
+Future<void> pickFiles(Future<void> Function(String path) use) async {
+  if (!Platform.isAndroid) {
+    for (final file in await openFiles()) {
+      await use(file.path);
+    }
+    return;
+  }
+  // file_selector would hold all of them in memory at once.
+  final copies = await const MethodChannel('antasync/files').invokeListMethod<String>('pick') ?? const [];
+  try {
+    for (final path in copies) {
+      await use(path);
+    }
+  } finally {
+    for (final path in copies) {
+      File(path).parent.deleteSync(recursive: true);
+    }
+  }
 }
 
 /// Keeps the icon in the tray or menu bar up to date and carries out its menu. The other side of the channel is
