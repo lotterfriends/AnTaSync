@@ -187,6 +187,13 @@ jobs:
         run: |
           MSYS2_ARG_CONV_EXCL='*' dist/antasync-windows-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES
           app/tool/test_desktop.sh "$LOCALAPPDATA/Programs/AnTaSync/antasync.exe" "$RUNNER_TEMP/windows.png"
+      - name: Update the installed app
+        run: |
+          export ANTASYNC_TEST_SETUP=$(cygpath -w "$GITHUB_WORKSPACE/dist/antasync-windows-x64-setup.exe")
+          flutter test test/updates_test.dart --plain-name 'updates the app that is installed on Windows'
+        working-directory: app
+        env:
+          ANTASYNC_CONFIG: ${{ runner.temp }}/update-test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

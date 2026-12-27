@@ -241,6 +241,35 @@ void main() {
         [if (Platform.isWindows) 'setup /SILENT /SUPPRESSMSGBOXES /NORESTART', 'app'],
       );
     }, timeout: const Timeout(Duration(minutes: 1)));
+
+    // Replaces the installed app, so it only runs where that is wanted. See .github/workflows/ci.yml.
+    final setup = Platform.environment['ANTASYNC_TEST_SETUP'];
+    test(
+      'updates the app that is installed on Windows',
+      () async {
+        final program = '${Platform.environment['LOCALAPPDATA']}\\Programs\\AnTaSync\\antasync.exe';
+        final app = await Process.start(program, ['--background']);
+        await Installer.startWindowsSetup(setup!, program, app.pid);
+        await Future<void>.delayed(const Duration(seconds: 3));
+        app.kill();
+        await app.exitCode;
+        // The installer has to bring it back.
+        final part = File('${File(program).parent.path}\\data\\icudtl.dat')..deleteSync();
+        bool runs() {
+          final list = Process.runSync('tasklist', ['/fi', 'imagename eq antasync.exe']);
+          return '${list.stdout}'.contains('antasync.exe');
+        }
+
+        for (var i = 0; i < 120 && !(part.existsSync() && runs()); i++) {
+          await Future<void>.delayed(const Duration(seconds: 1));
+        }
+        expect(part.existsSync(), isTrue);
+        expect(runs(), isTrue);
+        Process.runSync('taskkill', ['/f', '/im', 'antasync.exe']);
+      },
+      skip: setup == null,
+      timeout: const Timeout(Duration(minutes: 3)),
+    );
   });
 
   group('updates', () {
