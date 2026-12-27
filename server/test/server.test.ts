@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { cpSync, mkdtempSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -10,6 +10,7 @@ import { after, before, test } from 'node:test';
 import { createApp, MAX_CHUNK_BYTES } from '../src/app.ts';
 import { QuotaError, Store, UserLimitError } from '../src/store.ts';
 
+const HOUR = 60 * 60 * 1000;
 const SETUP = 'setup-token-for-the-tests';
 const id = (): string => randomBytes(32).toString('base64url');
 const vault = (): string => randomBytes(16).toString('hex');
@@ -672,4 +673,96 @@ test('a code from an email works once, and confirms the address', async () => {
   assert.equal((await store.vaultsOf('jorg@example.org')).length, 0);
   assert.equal((await store.vaultsOf('jörg@example.org')).find((v) => v.vaultId === vaultId)?.emailConfirmed, null);
   await store.deleteVault(vaultId);
+});
+
+test('a link leads to its own chunks, until it is withdrawn', async () => {
+  const a = await newVault();
+  const b = await newVault();
+  const [shared, other] = [id(), id()];
+  const content = randomBytes(100);
+  await call('PUT', `/chunks/${shared}`, a.token, content);
+  await call('PUT', `/chunks/${other}`, a.token, content);
+  await call('PUT', `/files/${id()}`, a.token, { baseRev: 0, meta: 'eA', chunks: [shared, other] });
+  const token = id();
+  const shareId = createHash('sha256').update(token).digest('base64url');
+  const body = { shareId, info: 'aW5mbw', content: 'Y29udGVudA', chunks: [shared, shared], expiresAt: null };
+
+  assert.equal((await call('POST', '/shares', undefined, body)).status, 401);
+  assert.equal((await call('POST', '/shares', a.token, { ...body, expiresAt: Date.now() - 1 })).status, 400);
+  assert.equal((await call('POST', '/shares', a.token, { ...body, expiresAt: undefined })).status, 400);
+  assert.deepEqual((await call('POST', '/shares', b.token, body)).json, { error: 'missing-chunks', missing: [shared] });
+  assert.equal((await call('GET', '/shared', token)).status, 404);
+  assert.equal((await call('POST', '/shares', a.token, body)).status, 201);
+  assert.equal((await call('POST', '/shares', a.token, body)).status, 409);
+
+  assert.deepEqual((await call('GET', '/shared', token)).json, { content: body.content });
+  const load = async (chunk: string, bearer = token) => (await fetch(`${base}/shared/chunks/${chunk}`, { headers: { authorization: `Bearer ${bearer}` } }));
+  assert.deepEqual(Buffer.from(await (await load(shared)).arrayBuffer()), content);
+  assert.equal((await load(other)).status, 404, 'not part of the link');
+  assert.equal((await load(shared, shareId)).status, 404, 'the id is no token');
+  assert.equal((await load('x')).status, 400);
+  assert.equal((await fetch(`${base}/shared`)).status, 401);
+  assert.equal((await call('GET', '/changes', token)).status, 401);
+  assert.equal((await call('GET', '/shared', a.token)).status, 404);
+
+  const [listed] = (await call('GET', '/shares', a.token)).json.shares;
+  assert.deepEqual([listed.shareId, listed.info, listed.expiresAt], [shareId, body.info, null]);
+  assert.deepEqual((await call('GET', '/shares', b.token)).json, { shares: [] });
+
+  await store.updateVault(a.vaultId, { approved: false });
+  assert.equal((await call('GET', '/shared', token)).status, 404);
+  assert.equal((await load(shared)).status, 404);
+  await store.updateVault(a.vaultId, { approved: true });
+
+  assert.equal((await call('DELETE', `/shares/${shareId}`, b.token)).status, 404);
+  assert.equal((await call('GET', '/shared', token)).status, 200);
+  assert.equal((await call('DELETE', `/shares/${shareId}`, a.token)).status, 204);
+  assert.equal((await call('DELETE', `/shares/${shareId}`, a.token)).status, 404);
+  assert.equal((await call('GET', '/shared', token)).status, 404);
+  assert.equal((await load(shared)).status, 404);
+  assert.ok(await store.hasChunk(a.vaultId, shared), 'the file still needs it');
+});
+
+test('what a link leads to stays until it ends, and counts', async () => {
+  const { vaultId, token } = await newVault();
+  const [file, chunk, second] = [id(), id(), id()];
+  await store.putChunk(vaultId, chunk, randomBytes(1000));
+  await store.putChunk(vaultId, second, randomBytes(1000));
+  await store.commit(vaultId, file, 0, 'eA', [chunk, second]);
+  const before = (await store.usage(vaultId)).used;
+  const share = async (chunks: string[], expiresAt: number | null = null): Promise<[string, string]> => {
+    const secret = id();
+    const shareId = createHash('sha256').update(secret).digest('base64url');
+    assert.deepEqual(await store.addShare(vaultId, { shareId, info: 'aW5mbw', content: 'eA', chunks, expiresAt }), { status: 'ok' });
+    return [secret, shareId];
+  };
+  const [, shareId] = await share([chunk]);
+  const used = (await store.usage(vaultId)).used;
+  assert.ok(used > before);
+  await store.commit(vaultId, file, 1, 'eA', []);
+  await store.cleanup(-1, -1);
+  assert.equal((await store.usage(vaultId)).old, 0, 'making room does not touch links');
+  await store.deleteOldVersions(vaultId, -1);
+  assert.deepEqual([await store.hasChunk(vaultId, chunk), await store.hasChunk(vaultId, second)], [true, false]);
+  await new Promise((done) => setTimeout(done, 5));
+  await store.removeShare(vaultId, shareId);
+  assert.equal(await store.hasChunk(vaultId, chunk), false);
+
+  await store.putChunk(vaultId, chunk, randomBytes(1000));
+  const [secret] = await share([chunk], Date.now() + 200);
+  assert.ok(await store.openShare(secret));
+  await new Promise((done) => setTimeout(done, 250));
+  assert.equal(await store.openShare(secret), undefined);
+  assert.equal(await store.vaultOfSharedChunk(secret, chunk), undefined);
+  assert.deepEqual(await store.listShares(vaultId), []);
+  await store.cleanup(HOUR, 0);
+  assert.equal(await store.hasChunk(vaultId, chunk), false);
+
+  await store.setQuota(vaultId, 1);
+  const full = await call('POST', '/shares', token, { shareId: id(), info: 'eA', content: 'eA', chunks: [], expiresAt: null });
+  assert.deepEqual([full.status, full.json.error], [507, 'quota-exceeded']);
+  await store.setQuota(vaultId, null);
+  const [last] = await share([]);
+  assert.ok(await store.deleteVault(vaultId));
+  assert.equal(await store.openShare(last), undefined);
 });

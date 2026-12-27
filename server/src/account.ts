@@ -16,6 +16,7 @@ import {
 } from './http.ts';
 import { followers } from './folders.ts';
 import type { Mailer } from './mail.ts';
+import { handleShares } from './shares.ts';
 import type { Store, VaultInfo } from './store.ts';
 
 const MINUTE = 60 * 1000;
@@ -128,8 +129,12 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
   /** Everything but the operator's own settings. */
   const describe = async (vault: VaultInfo): Promise<object> => {
     const { vaultId, approved, name, createdAt } = vault;
-    const [usage, devices] = await Promise.all([store.usage(vaultId), store.listDevices(vaultId)]);
-    return { vaultId, approved, name, createdAt, usage, devices };
+    const [usage, devices, shares] = await Promise.all([
+      store.usage(vaultId),
+      store.listDevices(vaultId),
+      store.listShares(vaultId),
+    ]);
+    return { vaultId, approved, name, createdAt, usage, devices, shares };
   };
 
   return async (req, res, parts, query) => {
@@ -192,6 +197,7 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
       return done();
     }
     if (!vault.approved) throw new HttpError(403, 'not-approved', { vaultId });
+    if (part === 'shares') return handleShares(req, res, store, vaultId, parts.slice(3));
     if (part !== 'folders') return handleFiles(req, res, parts.slice(2), query, vaultId);
     if (parts.length === 3 && req.method === 'GET') {
       const active = (await store.listFolders(vaultId)).filter((folder) => folder.active);

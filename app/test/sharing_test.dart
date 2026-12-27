@@ -109,7 +109,7 @@ void main() {
     await tester.pumpWidget(AnTaSyncApp(key: UniqueKey(), controller: anna));
     await tap(find.byTooltip('Actions'));
     await tap(find.text('Share'));
-    await tester.enterText(find.byType(EditableText), 'Anna');
+    await tester.enterText(find.byType(EditableText).last, 'Anna');
     await tester.pump();
     await tap(find.text('Share').last);
     await waitFor(find.text('Anna (you)'));
@@ -125,7 +125,7 @@ void main() {
     final ben = await user('ben');
     await tester.pumpWidget(AnTaSyncApp(key: UniqueKey(), controller: ben, links: AppLinks('antasync:$text')));
     await waitFor(find.text('Folder “Trip”'));
-    await tester.enterText(find.byType(EditableText), 'Ben');
+    await tester.enterText(find.byType(EditableText).last, 'Ben');
     await tap(find.text('Accept'));
     await waitFor(find.textContaining('will be among your files'));
     await tester.runAsync(ben.sync);
@@ -150,7 +150,7 @@ void main() {
     final cleo = await user('cleo');
     await tester.pumpWidget(AnTaSyncApp(key: UniqueKey(), controller: cleo, links: AppLinks('$url/folder/#m.$token')));
     await waitFor(find.text('Someone wants to share a folder with you.'));
-    await tester.enterText(find.byType(EditableText), 'Cleo');
+    await tester.enterText(find.byType(EditableText).last, 'Cleo');
     await tap(find.text('Accept'));
     await waitFor(find.textContaining('Tell them this number'));
     final code = (await tester.runAsync(cleo.folders))!.single.code!;

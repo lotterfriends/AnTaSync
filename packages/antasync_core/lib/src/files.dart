@@ -113,10 +113,11 @@ class LocalFolder {
   static const _ownerOnly = 7 << 6;
   static const _allModes = 0xfff;
 
-  /// Leaves out the folders in [except], which are given by [ScanResult.key].
-  Future<ScanResult> scan({required bool ignoreCase, Set<String> except = const {}}) async {
+  /// Everything in the synced folder, or only what is in the folder [below]. Leaves out the folders in [except], which are
+  /// given by [ScanResult.key].
+  Future<ScanResult> scan({required bool ignoreCase, String below = '', Set<String> except = const {}}) async {
     final result = ScanResult(ignoreCase: ignoreCase);
-    await _scan('', result, except);
+    await _scan(below, result, except);
     return result;
   }
 

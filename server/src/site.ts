@@ -42,19 +42,26 @@ function readIfExists(file: string): Buffer | undefined {
   }
 }
 
-/** Files that the pages for the operator and for users need as well. */
-const isShared = (path: string): boolean => path === '/icon.svg' || path === '/manage.css' || path.startsWith('/fonts/');
+/** The page behind links for downloads, and what all the pages other than the homepage need. Links always have to work. */
+const isAlwaysShown = (path: string): boolean =>
+  path.startsWith('/share/') ||
+  path === '/account/vault.js' ||
+  path === '/icon.svg' ||
+  path === '/manage.css' ||
+  path.startsWith('/fonts/');
 
-/** The operator's own legal pages come from `legalDir`. The homepage links to those that exist. */
+/** The operator's own legal pages come from `legalDir`. The homepage and the page for downloads link to those that exist. */
 export function loadSite(legalDir: string, show = { homepage: true, admin: false, account: false }): Site {
   const contents = new Map<string, Buffer>();
   for (const [path, base64] of Object.entries(readSiteFiles())) {
     // People who were invited come to /join/, and those a folder was shared with to /folder/.
-    const shown = path.startsWith('/admin/') || path.startsWith('/join/')
-      ? show.admin
-      : path.startsWith('/account/')
-        ? show.account
-        : show.homepage || ((show.admin || show.account) && (isShared(path) || path.startsWith('/folder/')));
+    const shown =
+      isAlwaysShown(path) ||
+      (path.startsWith('/admin/') || path.startsWith('/join/')
+        ? show.admin
+        : path.startsWith('/account/')
+          ? show.account
+          : show.homepage || (path.startsWith('/folder/') && (show.admin || show.account)));
     if (shown) contents.set(path, Buffer.from(base64, 'base64'));
   }
   if (show.homepage) {
@@ -65,8 +72,10 @@ export function loadSite(legalDir: string, show = { homepage: true, admin: false
       contents.set(path, page);
       links += `<a href="${path}">${label}</a>`;
     }
-    const home = contents.get('/index.html')!.toString('utf8');
-    contents.set('/index.html', Buffer.from(home.replace('<!-- legal pages -->', links).replace('<!-- account -->', show.account ? '<a href="/account/">Sign in</a>' : '')));
+    for (const path of ['/index.html', '/share/index.html']) {
+      const page = contents.get(path)!.toString('utf8');
+      contents.set(path, Buffer.from(page.replace('<!-- legal pages -->', links).replace('<!-- account -->', show.account ? '<a href="/account/">Sign in</a>' : '')));
+    }
   }
 
   const files = new Map(

@@ -1,7 +1,9 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
+import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
 import 'crypto.dart';
 import 'files.dart';
@@ -130,10 +132,44 @@ class FileManager {
     } finally {
       state.close();
     }
-    return entries.values.toList()..sort((a, b) {
-      if (a.isFolder != b.isFolder) return a.isFolder ? -1 : 1;
-      return a.path.toLowerCase().compareTo(b.path.toLowerCase());
-    });
+    return entries.values.toList()..sort(_compare);
+  }
+
+  static int _compare(FolderEntry a, FolderEntry b) {
+    if (a.isFolder != b.isFolder) return a.isFolder ? -1 : 1;
+    return a.path.toLowerCase().compareTo(b.path.toLowerCase());
+  }
+
+  /// Files and folders everywhere in the synced folder whose path has all words of [query], at least one of them in the
+  /// name. Upper and lower case are the same. In the order of [list], without folders that cannot be read.
+  Future<List<FolderEntry>> search(String query) async {
+    final words = _searchable(query).split(RegExp(r'[\s/]+')).where((word) => word.isNotEmpty).toList();
+    if (words.isEmpty) return const [];
+    // Large folders take a while, and the user keeps typing.
+    return Isolate.run(() => _search(words));
+  }
+
+  /// Some systems write `ü` as two characters, others as one.
+  static String _searchable(String text) => unorm.nfc(text).toLowerCase();
+
+  List<FolderEntry> _search(List<String> words) {
+    final found = <FolderEntry>[];
+    final folders = [''];
+    while (folders.isNotEmpty) {
+      final List<FolderEntry> entries;
+      try {
+        entries = list(folders.removeLast());
+      } on FileSystemException {
+        continue;
+      }
+      for (final entry in entries) {
+        if (entry.isFolder) folders.add(entry.path);
+        final path = _searchable(entry.path);
+        final name = p.posix.basename(path);
+        if (words.every(path.contains) && words.any(name.contains)) found.add(entry);
+      }
+    }
+    return found..sort(_compare);
   }
 
   /// Size and times of a file, or null if it is not there.
@@ -174,6 +210,9 @@ class FileManager {
 
   /// Whether [path] is a shared folder or lies in one.
   bool isInShared(String path) => _shared.any((shared) => '$path/'.startsWith('${shared.path}/'));
+
+  /// Whether a link for downloads can lead there. Files in shared folders have other keys than the vault.
+  bool canLink(String path) => !isInShared(path) && !_hasShared(path);
 
   bool _hasShared(String path) => _shared.any((shared) => '${shared.path}/'.startsWith('$path/'));
 

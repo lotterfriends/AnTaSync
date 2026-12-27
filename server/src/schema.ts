@@ -1,7 +1,7 @@
 import type { Database } from './database.ts';
 
 /** Raise it with every change of the tables, and add the step from the version before to `createSchema`. */
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 const DIALECTS = {
   sqlite: { id: 'TEXT', hash: 'BLOB', int: 'INTEGER', text: 'TEXT', words: 'TEXT', table: 'STRICT', keyed: 'STRICT, WITHOUT ROWID' },
@@ -83,6 +83,19 @@ export async function createSchema(db: Database): Promise<void> {
     PRIMARY KEY (vault_id, id),
     FOREIGN KEY (vault_id) REFERENCES vaults (id)
   ) ${keyed}`);
+  // Version 9: links for downloads. `id` is the hash of the token that whoever has the link shows. `content` is only
+  // readable with the link, `info` only for the vault. `expires_at` is NULL for a link without an end.
+  await db.run(`CREATE TABLE IF NOT EXISTS shares (
+    id ${id} PRIMARY KEY, vault_id ${id} NOT NULL, info ${text} NOT NULL, content ${text} NOT NULL,
+    created_at ${int} NOT NULL, expires_at ${int},
+    FOREIGN KEY (vault_id) REFERENCES vaults (id)
+  ) ${table}`);
+  await db.run(`CREATE TABLE IF NOT EXISTS share_chunks (
+    vault_id ${id} NOT NULL, chunk_id ${id} NOT NULL, share_id ${id} NOT NULL,
+    PRIMARY KEY (vault_id, chunk_id, share_id),
+    FOREIGN KEY (share_id) REFERENCES shares (id) ON DELETE CASCADE
+  ) ${keyed}`);
+  if (db.kind !== 'mysql') await db.run('CREATE INDEX IF NOT EXISTS share_chunks_share ON share_chunks (share_id)');
   // Which run of the server made the commits from `first_seq` on. See `Store.changes`.
   await db.run(`CREATE TABLE IF NOT EXISTS epochs (
     vault_id ${id} NOT NULL, id ${id} NOT NULL, first_seq ${int} NOT NULL,

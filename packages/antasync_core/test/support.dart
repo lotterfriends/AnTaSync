@@ -1,13 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:antasync_core/antasync_core.dart';
-import 'package:antasync_core/src/crypto.dart' show encodeHex;
+import 'package:antasync_core/src/crypto.dart';
 import 'package:antasync_core/src/files.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
-import 'package:webcrypto/webcrypto.dart' show Hash;
+import 'package:webcrypto/webcrypto.dart';
 
 const setupToken = 'setup-token-for-the-tests';
 
@@ -178,4 +179,14 @@ class TestDevice {
     for (final f in Directory(vault.config.folder).listSync(recursive: true, followLinks: false).whereType<File>())
       p.split(p.relative(f.path, from: vault.config.folder)).join('/'): f.readAsStringSync(),
   };
+}
+
+/// Opens a chunk like somebody who got its key through a link, without the keys of the vault.
+Future<Uint8List> openWithKey(String id, String key, Uint8List sealed) async {
+  final aes = await AesGcmSecretKey.importRawKey(decodeBase64Url(key));
+  return aes.decryptBytes(
+    Uint8List.sublistView(sealed, 12),
+    Uint8List.sublistView(sealed, 0, 12),
+    additionalData: decodeBase64Url(id),
+  );
 }
