@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseMailUrl } from '../src/mail.ts';
+import { Mail, parseMailUrl } from '../src/mail.ts';
+import type { Store } from '../src/store.ts';
+import { startMailSink } from './smtp.ts';
 
 test('the address of the mail server is taken apart', () => {
   const from = 'AnTaSync <mail@example.org>';
@@ -16,4 +18,17 @@ test('the address of the mail server is taken apart', () => {
   for (const wrong of ['mail.example.org', 'smtpb://mail.example.org', 'smtps://mail%40example.org:a#b@mail.example.org', 'smtps://a:5%@mail.example.org']) {
     assert.throws(() => parseMailUrl(wrong, from), (error: Error) => !/a#b|5%@/.test(error.message));
   }
+});
+
+test('the log names what the mail server answered, without the address', async (t) => {
+  const sink = await startMailSink();
+  t.after(() => sink.stop());
+  const log = t.mock.method(console, 'log', () => {});
+  const store = { longSetting: async () => undefined } as unknown as Store;
+  const mail = new Mail(store, parseMailUrl(`smtp://localhost:${sink.port}`, 'mail@example.org'));
+  await mail.send('ada@example.org', 'Hello', 'Hello\n');
+  assert.equal(sink.messages[0]?.to, 'ada@example.org');
+  assert.deepEqual(log.mock.calls.map((call) => call.arguments), [
+    ['The mail server took a message: 250 ok <(address)> queued as 4711'],
+  ]);
 });

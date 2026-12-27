@@ -80,13 +80,13 @@ async function createTransport({ host, port, security, user, password }: MailSer
   });
 }
 
-async function withTransport(
+async function withTransport<T>(
   server: MailServer,
-  work: (transport: Awaited<ReturnType<typeof createTransport>>) => Promise<unknown>,
-): Promise<void> {
+  work: (transport: Awaited<ReturnType<typeof createTransport>>) => Promise<T>,
+): Promise<T> {
   const transport = await createTransport(server);
   try {
-    await work(transport);
+    return await work(transport);
   } catch (error) {
     throw new Error(explain(error as Error, server), { cause: error });
   } finally {
@@ -163,8 +163,10 @@ export class Mail implements Mailer {
   async send(to: string, subject: string, text: string): Promise<void> {
     const server = await this.#current();
     if (!server) throw new MailOffError();
-    await withTransport(server, (transport) =>
+    const { response } = await withTransport(server, (transport) =>
       transport.sendMail({ from: server.from, to, subject, text, headers: { 'Auto-Submitted': 'auto-generated' } }),
     );
+    // Taken is not delivered. The answer mostly names an id, with which the operator of the mail server finds the message.
+    console.log(`The mail server took a message: ${response.replaceAll(to, '(address)')}`);
   }
 }
