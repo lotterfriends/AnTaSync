@@ -75,6 +75,8 @@ After decrypting, the client must compute the chunk id from the plaintext again 
 - `path`, `size`, `modified` and `chunks` are required. Without `device`, clients show the author as unknown.
 - Later versions may add fields. A client ignores those it does not know, and copies them from the current version when
   it writes a new one. Only a deletion drops them.
+- `homeAssistantBackup` is such a field. The integration for Home Assistant describes a backup in it, and lists the files below
+  its folder that have it.
 
 After decrypting, the client must check:
 
