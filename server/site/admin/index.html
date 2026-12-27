@@ -13,7 +13,7 @@
 <body>
 <header>
   <p class="brand"><img src="/icon.svg" alt="" width="36" height="36">AnTaSync</p>
-  <div id="menu" hidden><button id="open-mail" type="button">Email</button><button id="open-limits" type="button">Limits</button><button id="open-security" type="button">Security</button><button id="sign-out" type="button">Sign out</button></div>
+  <div id="menu" hidden><button id="open-mail" type="button">Email</button><button id="open-limits" type="button">Limits</button><button id="open-legal" type="button">Legal pages</button><button id="open-log" type="button">Log</button><button id="open-security" type="button">Security</button><button id="sign-out" type="button">Sign out</button></div>
 </header>
 
 <main>
@@ -187,6 +187,45 @@
     <div class="buttons"><button id="close-mail" type="button">Close</button></div>
   </div>
 </dialog>
+
+<dialog id="legal" class="wide" aria-labelledby="legal-title">
+  <form class="fields">
+    <h2 id="legal-title">Legal pages</h2>
+    <p>If you have to name yourself as the operator or explain what happens with personal data, do it here. The homepage links to the pages that have a text.</p>
+    <label>Page
+      <select name="page">
+        <option value="imprint">Legal notice (imprint.html)</option>
+        <option value="privacy">Privacy (privacy.html)</option>
+      </select>
+    </label>
+    <label>HTML <textarea name="html" rows="16" maxlength="500000" autocomplete="off" autocapitalize="none" spellcheck="false" wrap="off"></textarea></label>
+    <p class="hint">A whole page, starting with &lt;!DOCTYPE html&gt;. Scripts, styles inside the page and content from other servers are blocked. For the look of the homepage, link to /style.css. Without any text, there is no such page.</p>
+    <label>Or take the text from a file <input type="file" name="file" accept=".html,.htm,text/html"></label>
+    <p class="error" role="alert"></p>
+    <p class="sent" role="status"></p>
+    <div class="buttons">
+      <a target="_blank">Open the page</a>
+      <button type="button" name="cancel">Close</button>
+      <button class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="log" class="wide" aria-labelledby="log-title">
+  <div class="fields">
+    <h2 id="log-title">Log</h2>
+    <p id="log-state"></p>
+    <label class="check"><input type="checkbox" id="only-problems"> Only warnings and errors</label>
+    <p class="error" role="alert"></p>
+    <ol id="log-entries"></ol>
+    <p id="log-empty" class="hint"></p>
+    <div class="buttons"><button id="close-log" type="button">Close</button><button id="reload-log" type="button" class="primary">Refresh</button></div>
+  </div>
+</dialog>
+
+<template id="log-row">
+  <li><p class="seen"><time></time> <strong></strong></p><pre></pre></li>
+</template>
 
 <dialog id="security" aria-labelledby="security-title">
   <div class="fields">

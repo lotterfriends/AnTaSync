@@ -6,7 +6,8 @@ import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { MIN_ADMIN_PASSWORD } from './admin.ts';
 import { createApp } from './app.ts';
-import { logToFile } from './log.ts';
+import { LegalPages } from './legal.ts';
+import { keepLog, type Log } from './log.ts';
 import { Mail, parseMailUrl, type MailServer } from './mail.ts';
 import { loadSite } from './site.ts';
 import { Store } from './store.ts';
@@ -20,20 +21,24 @@ function fail(message: string): never {
   process.exit(1);
 }
 
+function startLog(): Log {
+  const file = env['ANTASYNC_LOG_FILE'] ? resolve(env['ANTASYNC_LOG_FILE']) : undefined;
+  try {
+    return keepLog(file);
+  } catch (error) {
+    fail(`Could not write the log file ${file}: ${(error as Error).message}`);
+  }
+}
+
 function numberFromEnv(name: string, fallback: number): number {
   const value = Number(process.env[name] || fallback);
   return Number.isFinite(value) && value >= 0 ? value : fail(`${name} must be a number of 0 or more.`);
 }
 
 const env = process.env;
-if (env['ANTASYNC_LOG_FILE']) {
-  const file = resolve(env['ANTASYNC_LOG_FILE']);
-  try {
-    logToFile(file);
-  } catch (error) {
-    fail(`Could not write the log file ${file}: ${(error as Error).message}`);
-  }
-}
+const [command = 'serve', argument, limit] = process.argv.slice(2);
+// The other commands answer whoever runs them, partly with secrets.
+const log = command === 'serve' ? startLog() : undefined;
 const dataDir = resolve(env['ANTASYNC_DATA'] ?? 'data');
 mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 
@@ -139,8 +144,15 @@ async function serve(store: Store): Promise<void> {
   const mail = adminPassword || mailServer ? new Mail(store, mailServer) : undefined;
 
   const show = { homepage: homepage === 'on', admin: adminPassword !== undefined, account: mail !== undefined };
-  const site = loadSite(join(dataDir, 'legal'), show);
-  const app = createApp(store, loadSetupToken(), { site, adminPassword, mail, publicUrl: publicUrlFromEnv() });
+  const legal = new LegalPages(join(dataDir, 'legal'));
+  const app = createApp(store, loadSetupToken(), {
+    site: loadSite(legal, show),
+    adminPassword,
+    mail,
+    publicUrl: publicUrlFromEnv(),
+    log,
+    legal: show.homepage ? legal : undefined,
+  });
   const server =
     cert && key
       ? createHttpsServer({ cert: readFileSync(cert), key: readFileSync(key), minVersion: 'TLSv1.2' }, app.handler)
@@ -193,7 +205,6 @@ async function openStore(): Promise<Store> {
 }
 
 async function main(): Promise<void> {
-  const [command = 'serve', argument, limit] = process.argv.slice(2);
   if (command === 'serve') {
     await serve(await openStore());
   } else if (command === 'invite') {

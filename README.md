@@ -62,14 +62,15 @@ get a code of their own instead.
 | `ANTASYNC_ADMIN_PASSWORD`               | Turns on the page for managing users, see below | off               |
 | `ANTASYNC_SMTP_URL`, `ANTASYNC_MAIL_FROM` | Mail server, also on the admin page, see below | off                 |
 | `ANTASYNC_URL`                          | Address of the server for the links in invitations to shared folders. Set it if the proxy does not pass on the name, or if the server also answers under names that are not yours | the name in the request |
-| `ANTASYNC_LOG_FILE`                     | Also write the messages of the server here    |                     |
+| `ANTASYNC_LOG_FILE`                     | Also write the messages of the server here, so that they outlast a restart |                     |
 
 The server also delivers the homepage of the project from [`server/site`](server/site) at `/`, for example at
 https://antasync.de. The sync protocol is always below `/v1`. If your server should not show a page to visitors, set
 `ANTASYNC_HOMEPAGE=off`. Only the page behind the links for downloads, `/share/`, is then left.
 
 If you have to name yourself as the operator, put your own pages into the folder `legal` in the data folder, as
-`imprint.html` and `privacy.html`. The homepage then links to them. They are read when the server starts.
+`imprint.html` and `privacy.html`, or enter them on the admin page. The homepage then links to them. Changes apply at once.
+Scripts, styles inside the pages and content from other servers are blocked.
 
 **Storage limit:** each user has a vault, and each vault may take up 1 GB, or what `ANTASYNC_QUOTA_GB` says. Older versions
 and deleted files count until they expire. Everyone sees in the app under **Sync** how much is used, and can delete the older
@@ -104,6 +105,9 @@ punctuation, no spaces), restart the server, and open `/admin` on it, for exampl
   of each user. Users without approval and open invitations count as users. When the storage is used up, new content stays on
   the devices, as with a full vault. A lower limit deletes nothing and locks nobody out.
 - delete a user with everything on the server.
+- write the legal notice and the privacy policy, under “Legal pages”, or take them from a file.
+- read the latest messages of the server, under “Log”. With `ANTASYNC_LOG_FILE`, those from before the last start are there
+  as well.
 
 Under “Security” you can protect the page further:
 
@@ -155,7 +159,8 @@ The server also runs as a Node.js app of Plesk (Phusion Passenger). It needs Nod
    Control Panel: Products, the web hosting, the domain, “Edit settings”.
 2. Set these environment variables. The paths start at the application root, and **the data has to be outside of it**.
    - `ANTASYNC_DATA=../antasync-data`
-   - `ANTASYNC_LOG_FILE=../antasync-logs/server.log`, because Plesk does not show the messages of an app
+   - `ANTASYNC_LOG_FILE=../antasync-logs/server.log`, because Plesk does not show the messages of an app.
+     You then find them on the admin page under “Log” as well
 3. Upload `antasync-server.cjs` to the application root and restart the app. Host, port and certificate are up to Plesk.
 
 **Updating by GitHub Actions:** once this is set up, every state of `main` that passed the tests is uploaded over FTP and

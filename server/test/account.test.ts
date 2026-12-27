@@ -11,6 +11,7 @@ import { createApp } from '../src/app.ts';
 import { normalizeEmail } from '../src/email.ts';
 import { Mail, parseMailUrl } from '../src/mail.ts';
 import { otpCode, otpStep } from '../src/otp.ts';
+import { LegalPages } from '../src/legal.ts';
 import { loadSite } from '../src/site.ts';
 import { Store } from '../src/store.ts';
 import { startMailSink, type MailSink } from './smtp.ts';
@@ -29,7 +30,7 @@ before(async () => {
   store = await Store.open(dir);
   sink = await startMailSink();
   const mail = new Mail(store, parseMailUrl(`smtp://127.0.0.1:${sink.port}`, 'mail@example.org'));
-  const site = loadSite(dir, { homepage: true, admin: false, account: true });
+  const site = loadSite(new LegalPages(dir), { homepage: true, admin: false, account: true });
   server = createServer(createApp(store, 'setup-token-for-the-tests', { site, mail }).handler);
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
