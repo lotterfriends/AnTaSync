@@ -246,3 +246,27 @@ test('the client is only taken from a proxy nearby', () => {
   assert.equal(from('2001:db8:1:2:3:4:5:6'), '2001:db8:1:2');
   assert.equal(from('2001:db8::1'), '2001:db8:0:0');
 });
+
+test('a user makes and withdraws links of the own vault only', async () => {
+  const [a, b] = [await newUser(), await newUser()];
+  const cookie = await signIn(a.email);
+  const chunk = id();
+  await store.putChunk(a.vaultId, chunk, randomBytes(100));
+  await store.putChunk(b.vaultId, chunk, randomBytes(100));
+  const body = { shareId: id(), info: 'aW5mbw', content: 'eA', chunks: [chunk], expiresAt: null };
+  const status = async (method: string, path: string, json?: object, as = cookie) => (await call(method, path, json, as)).status;
+  assert.equal(await status('POST', `/vaults/${b.vaultId}/shares`, body), 404);
+  assert.equal(await status('POST', `/vaults/${a.vaultId}/shares`, body, ''), 401);
+  assert.equal(await status('POST', `/vaults/${a.vaultId}/shares`, body), 201);
+  assert.equal(await status('POST', `/vaults/${a.vaultId}/shares`, body), 409);
+  const { vaults } = (await (await call('GET', '/vaults', undefined, cookie)).json()) as { vaults: any[] };
+  assert.deepEqual(vaults[0].shares.map((share: any) => [share.shareId, share.info, share.expiresAt]), [[body.shareId, body.info, null]]);
+
+  const other = { ...body, shareId: id() };
+  assert.equal((await store.addShare(b.vaultId, other)).status, 'ok');
+  assert.equal(await status('DELETE', `/vaults/${b.vaultId}/shares/${other.shareId}`), 404);
+  assert.equal(await status('DELETE', `/vaults/${a.vaultId}/shares/${other.shareId}`), 404);
+  assert.equal((await store.listShares(b.vaultId)).length, 1);
+  assert.equal(await status('DELETE', `/vaults/${a.vaultId}/shares/${body.shareId}`), 204);
+  assert.deepEqual(await store.listShares(a.vaultId), []);
+});

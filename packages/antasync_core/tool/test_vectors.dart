@@ -22,6 +22,22 @@ Future<void> main() async {
     chunks: [chunkId],
     device: 'Laptop',
   ).toJson();
+  final share = await ShareKeys.derive(Uint8List.fromList(List.generate(32, (i) => 255 - i)));
+  final shareInfo = jsonEncode({'secret': encodeBase64Url(share.secret), 'path': path});
+  final shareContent = jsonEncode({
+    'name': 'Grüße.txt',
+    'expires': 4102444800000,
+    'files': [
+      {
+        'path': 'Grüße.txt',
+        'size': plaintext.length,
+        'modified': 1766725200000,
+        'chunks': [
+          [chunkId, await keys.exportChunkKey(chunkId)],
+        ],
+      },
+    ],
+  });
   final vectors = {
     'masterKey': encodeBase64Url(keys.masterKey),
     'vaultId': keys.vaultId,
@@ -35,6 +51,13 @@ Future<void> main() async {
     },
     'meta': {'rev': 7, 'json': manifest, 'sealed': await keys.sealMeta(fileId, 7, manifest)},
     'deviceName': {'deviceId': deviceId, 'name': 'Laptop', 'sealed': await keys.sealDeviceName(deviceId, 'Laptop')},
+    'share': {
+      'link': 'https://sync.example.org/share/#${encodeBase64Url(share.secret)}',
+      'token': share.token,
+      'id': share.shareId,
+      'content': {'json': shareContent, 'sealed': await share.sealContent(shareContent)},
+      'info': {'json': shareInfo, 'sealed': await keys.sealShareInfo(share.shareId, shareInfo)},
+    },
     'pairing': {
       'server': 'https://sync.example.org',
       'invite': 'einladung',

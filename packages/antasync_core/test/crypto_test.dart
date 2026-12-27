@@ -21,6 +21,19 @@ void main() {
     expect(await keys.openMeta(v['fileId'] as String, meta['rev'] as int, meta['sealed'] as String), meta['json']);
   });
 
+  test('matches the published test vectors for links', () async {
+    final v = jsonDecode(File('../../docs/test-vectors.json').readAsStringSync()) as Map<String, dynamic>;
+    final share = v['share'] as Map<String, dynamic>;
+    final keys = await VaultKeys.derive(decodeBase64Url(v['masterKey'] as String));
+    final secret = decodeBase64Url(Uri.parse(share['link'] as String).fragment);
+    final link = await ShareKeys.derive(secret);
+    expect([link.token, link.shareId], [share['token'], share['id']]);
+    final content = share['content'] as Map<String, dynamic>, info = share['info'] as Map<String, dynamic>;
+    expect(await link.openContent(content['sealed'] as String), content['json']);
+    expect(await keys.openShareInfo(link.shareId, info['sealed'] as String), info['json']);
+    await expectLater(keys.openShareInfo('x', info['sealed'] as String), throwsA(isA<DecryptionException>()));
+  });
+
   test('an invitation is recognized by its link', () {
     for (final text in [
       'https://example.org/join/#ABCDE-FGHIJ-KLMNO-PQRST',
@@ -31,7 +44,13 @@ void main() {
       expect(invitation.code, 'ABCDE-FGHIJ-KLMNO-PQRST');
     }
     expect('${Invitation.tryParse('http://10.0.0.2:8484/join/#ABCDE')!.server}', 'http://10.0.0.2:8484');
-    for (final text in ['', 'ABCDE-FGHIJ-KLMNO-PQRST', 'https://example.org/join/', 'https://a:b@example.org/join/#ABCDE', 'antasync1:abc']) {
+    for (final text in [
+      '',
+      'ABCDE-FGHIJ-KLMNO-PQRST',
+      'https://example.org/join/',
+      'https://a:b@example.org/join/#ABCDE',
+      'antasync1:abc',
+    ]) {
       expect(Invitation.tryParse(text), isNull, reason: text);
     }
   });

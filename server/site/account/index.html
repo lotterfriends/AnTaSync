@@ -64,6 +64,13 @@
       </div>
     </section>
 
+    <section class="panel" id="links">
+      <h2>Download links</h2>
+      <p>Anybody with one of these links can download the files, without an account. To make one, open your files and choose “Share” next to a file or folder.</p>
+      <p class="error" role="alert"></p>
+      <ul class="list" id="shares"></ul>
+    </section>
+
     <section class="panel">
       <h2>Storage</h2>
       <progress max="1" aria-label="Storage in use"></progress>
@@ -100,6 +107,30 @@
       <button name="close" type="button">Close</button>
       <button name="save" type="button" class="primary">Save</button>
     </div>
+  </div>
+</dialog>
+
+<dialog id="share" aria-labelledby="share-title">
+  <form id="new-link" class="fields">
+    <h2 id="share-title"></h2>
+    <p id="share-text"></p>
+    <label>The link stops working
+      <select name="days">
+        <option value="1">After 1 day</option>
+        <option value="7" selected>After 7 days</option>
+        <option value="30">After 30 days</option>
+        <option value="365">After 1 year</option>
+        <option value="0">Never</option>
+      </select>
+    </label>
+    <p class="error" role="alert"></p>
+    <div class="buttons"><button name="cancel" type="button">Cancel</button><button class="primary">Create link</button></div>
+  </form>
+  <div id="made-link" class="fields" hidden>
+    <h2></h2>
+    <p><code></code></p>
+    <p>The key to decrypt is part of the link, so send it only to people who may have the files. You can withdraw it under “Download links”.</p>
+    <div class="buttons"><button name="close" type="button">Close</button><button name="copy" type="button" class="primary">Copy link</button></div>
   </div>
 </dialog>
 </body>

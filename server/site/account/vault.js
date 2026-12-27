@@ -27,7 +27,18 @@ export async function decodeRecoveryKey(input) {
 }
 
 /** A path that leads out of the folder, or that no client may write. */
-const isBadPath = (path) => path.includes('\0') || path.split('/').some((part) => part === '' || part === '.' || part === '..');
+export const isBadPath = (path) => path.includes('\0') || path.split('/').some((part) => part === '' || part === '.' || part === '..');
+
+const shareContext = (shareId) => text.encode(`antasync/v1/share-info\0${shareId}`);
+
+export async function seal(key, content, additionalData) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData }, key, content));
+  const result = new Uint8Array(iv.length + sealed.length);
+  result.set(iv);
+  result.set(sealed, iv.length);
+  return result;
+}
 
 /** Files are split into parts of this size. */
 export const CHUNK_SIZE = 4 * 1024 * 1024;
@@ -45,22 +56,13 @@ export class VaultKeys {
     const id = new Uint8Array(await crypto.subtle.deriveBits(hkdf('vault-id'), master, 128));
     keys.vaultId = Array.from(id, (byte) => byte.toString(16).padStart(2, '0')).join('');
     [keys.pathId, keys.chunkId, keys.chunkKey] = await Promise.all(['path-id', 'chunk-id', 'chunk-key'].map(hmac));
-    [keys.metadata, keys.deviceName] = await Promise.all(['metadata', 'device-name'].map(aes));
+    [keys.metadata, keys.deviceName, keys.shareInfo] = await Promise.all(['metadata', 'device-name', 'share-info'].map(aes));
     return keys;
   }
 
   async #open(key, sealed, additionalData) {
     const iv = sealed.subarray(0, 12);
     return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData }, key, sealed.subarray(12)));
-  }
-
-  async #seal(key, content, additionalData) {
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData }, key, content));
-    const result = new Uint8Array(iv.length + sealed.length);
-    result.set(iv);
-    result.set(sealed, iv.length);
-    return result;
   }
 
   async #hmac(key, content) {
@@ -92,7 +94,7 @@ export class VaultKeys {
   /** The metadata of a new version, for `openVersion`. */
   async sealVersion(fileId, rev, { extra, path, size, modified, chunks, device }) {
     const json = JSON.stringify({ ...extra, path, size, modified, chunks, device });
-    return toBase64url(await this.#seal(this.metadata, text.encode(json), metaContext(fileId, rev)));
+    return toBase64url(await seal(this.metadata, text.encode(json), metaContext(fileId, rev)));
   }
 
   async openChunk(chunkId, sealed) {
@@ -102,9 +104,22 @@ export class VaultKeys {
     return content;
   }
 
+  /** Opens this one chunk, and nothing else. For links. */
+  async exportChunkKey(chunkId) {
+    return toBase64url(await this.#hmac(this.chunkKey, fromBase64url(chunkId)));
+  }
+
+  async sealShareInfo(shareId, info) {
+    return toBase64url(await seal(this.shareInfo, text.encode(JSON.stringify(info)), shareContext(shareId)));
+  }
+
+  async openShareInfo(shareId, sealed) {
+    return JSON.parse(new TextDecoder().decode(await this.#open(this.shareInfo, fromBase64url(sealed), shareContext(shareId))));
+  }
+
   async sealChunk(content) {
     const id = await this.#hmac(this.chunkId, content);
-    return { id: toBase64url(id), sealed: await this.#seal(await this.#keyOfChunk(id), content, id) };
+    return { id: toBase64url(id), sealed: await seal(await this.#keyOfChunk(id), content, id) };
   }
 
   /** Returns undefined for a name that does not decrypt. */

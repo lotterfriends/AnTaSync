@@ -59,6 +59,9 @@ typedef ChangePage = ({List<RemoteChange> changes, int cursor, bool more, int he
 typedef RemoteVersion = ({int rev, String meta, DateTime createdAt});
 typedef RemoteDevice = ({String deviceId, String encName, DateTime createdAt, DateTime lastSeen});
 
+/// A link for downloads. Without an end, [expiresAt] is null.
+typedef RemoteShare = ({String shareId, String info, DateTime createdAt, DateTime? expiresAt});
+
 /// In bytes. [old] is the part of [used] that belongs to older versions. Without a [limit] it is null.
 typedef StorageUsage = ({int used, int old, int? limit});
 
@@ -247,6 +250,40 @@ class Api {
   }
 
   Future<void> deleteOldVersions() => _send('DELETE', '/history', timeout: const Duration(minutes: 10));
+
+  Future<List<RemoteShare>> shares() async {
+    final res = await _json('GET', '/shares');
+    return [
+      for (final s in _maps(res['shares']))
+        (
+          shareId: s['shareId'] as String,
+          info: s['info'] as String,
+          createdAt: _time(s['createdAt']),
+          expiresAt: s['expiresAt'] == null ? null : _time(s['expiresAt']),
+        ),
+    ];
+  }
+
+  Future<void> createShare(
+    String shareId, {
+    required String info,
+    required String content,
+    required List<String> chunks,
+    DateTime? expiresAt,
+  }) => _send(
+    'POST',
+    '/shares',
+    json: {
+      'shareId': shareId,
+      'info': info,
+      'content': content,
+      'chunks': chunks,
+      'expiresAt': expiresAt?.millisecondsSinceEpoch,
+    },
+    timeout: const Duration(minutes: 10),
+  );
+
+  Future<void> deleteShare(String shareId) => _send('DELETE', '/shares/$shareId', timeout: const Duration(minutes: 10));
 
   Future<void> putChunk(String id, Uint8List sealed) =>
       _send('PUT', '/chunks/$id', bytes: sealed, timeout: const Duration(minutes: 10));

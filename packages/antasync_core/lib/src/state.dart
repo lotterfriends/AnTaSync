@@ -137,6 +137,12 @@ class SyncState {
     for (final row in _below('path FROM remote', prefix, "manifest ->> 'deleted' IS NULL")) row['path'] as String,
   ];
 
+  /// The files below [prefix] that exist on the server.
+  Map<String, Manifest> liveBelow(String prefix) => {
+    for (final row in _below('path, manifest FROM remote', prefix, "manifest ->> 'deleted' IS NULL"))
+      row['path'] as String: Manifest.fromJson(row['manifest'] as String),
+  };
+
   Map<String, Base> basesBelow(String prefix) => {
     for (final row in _below('* FROM base', prefix, 'TRUE'))
       row['path'] as String: (

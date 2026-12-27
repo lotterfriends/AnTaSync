@@ -10,10 +10,11 @@ import 'controller.dart';
 import 'desktop.dart';
 import 'folder_picker.dart';
 import 'messages.dart';
+import 'shares_page.dart';
 import 'text_page.dart';
 import 'versions_page.dart';
 
-enum _Action { open, versions, rename, move, delete }
+enum _Action { open, share, versions, rename, move, delete }
 
 /// Browses and manages the synced folder.
 class FilesView extends StatefulWidget {
@@ -128,6 +129,11 @@ class _FilesViewState extends State<FilesView> {
     switch (action) {
       case _Action.open:
         await _run(() => openWithSystem(_files.absolute(entry.path)));
+      case _Action.share:
+        await showDialog<void>(
+          context: context,
+          builder: (_) => ShareDialog(vault: widget.controller.vault!, entry: entry),
+        );
       case _Action.versions:
         await Navigator.push(
           context,
@@ -193,6 +199,14 @@ class _FilesViewState extends State<FilesView> {
             onPressed: () => _run(() => openWithSystem(_files.absolute(_dir))),
           ),
         ],
+        IconButton(
+          tooltip: 'Download links',
+          icon: const Icon(Icons.link),
+          onPressed: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(builder: (_) => SharesPage(vault: widget.controller.vault!)),
+          ),
+        ),
         IconButton(
           tooltip: 'Deleted files',
           icon: const Icon(Icons.restore_from_trash_outlined),
@@ -262,6 +276,7 @@ class _EntryTile extends StatelessWidget {
             itemBuilder: (_) => [
               if (here && (isDesktop || !entry.isFolder))
                 PopupMenuItem(value: _Action.open, child: Text(isText(entry.path) ? 'Open in another app' : 'Open')),
+              const PopupMenuItem(value: _Action.share, child: Text('Share a download link')),
               if (!entry.isFolder) const PopupMenuItem(value: _Action.versions, child: Text('Versions')),
               if (here) ...const [
                 PopupMenuItem(value: _Action.rename, child: Text('Rename')),
