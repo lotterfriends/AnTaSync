@@ -17,6 +17,8 @@ void main() {
     expect(content.encode(content.text), bytes);
     expect(utf8.decode(TextContent.decode(utf8.encode('a')).encode('a\nb')), 'a\nb');
     expect(TextContent.decode(Uint8List.fromList([0x47, 0xFC])).editable, isFalse);
+    expect(TextContent.decode(utf8.encode('a\r\n"b\nc"')).editable, isFalse);
+    expect(utf8.decode(TextContent.decode(utf8.encode('a\rb')).encode('a\nc')), 'a\rc');
     expect(['a.md', 'x/B.TXT', '.env', 'README', 'a.txt/b', 'c.jpg', 'txt'].map(isText), [
       true,
       true,
@@ -30,10 +32,18 @@ void main() {
 
   testWidgets('a text file opens in the app and can be changed', (tester) async {
     final home = Directory.systemTemp.createTempSync('antasync-text-');
-    addTearDown(() => home.deleteSync(recursive: true));
+    addTearDown(() {
+      try {
+        home.deleteSync(recursive: true);
+      } on FileSystemException {
+        // On Windows, the sync that saving started may still have files open.
+      }
+    });
     final note = File('${home.path}/files/note.md')
       ..createSync(recursive: true)
-      ..writeAsStringSync('# Trip\n\nBring a **jacket**. ![photo](https://example.org/x.png)\n\n- [x] Tent\n');
+      ..writeAsStringSync(
+        '# Trip\n\nBring a **jacket**. ![photo](https://example.org/x.png)\n\n- [x] Tent\n\n<div>\nCall home\n</div>\n\n<!-- hidden -->\n',
+      );
     final store = ConfigStore('${home.path}/config')
       ..save(
         DeviceConfig(
@@ -55,12 +65,16 @@ void main() {
     expect(find.text('Trip'), findsOneWidget);
     expect(find.textContaining('jacket'), findsOneWidget);
     expect(find.text('[photo]'), findsOneWidget);
+    expect(find.textContaining('Call home'), findsOneWidget);
+    expect(find.textContaining('hidden'), findsNothing);
     expect(editor, findsNothing);
 
     // Going back asks first.
     await tester.tap(find.byTooltip('Edit'));
     await tester.pumpAndSettle();
+    expect(controller.confirmQuit, isNull);
     await tester.enterText(editor, 'New');
+    expect(controller.confirmQuit, isNotNull);
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cancel'));
@@ -72,6 +86,7 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.control);
     await tester.pumpAndSettle();
     expect(note.readAsStringSync(), 'New');
+    expect(controller.confirmQuit, isNull);
     expect(editor, findsNothing);
     expect(find.text('New'), findsOneWidget);
 

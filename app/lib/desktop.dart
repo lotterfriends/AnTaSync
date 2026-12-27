@@ -44,6 +44,10 @@ class TrayIcon {
         case 'sync':
           _controller.syncNow();
         case 'quit':
+          if (_controller.confirmQuit case final confirm?) {
+            await _channel.invokeMethod<void>('showWindow');
+            if (!await confirm()) return;
+          }
           await _controller.quit();
       }
     });

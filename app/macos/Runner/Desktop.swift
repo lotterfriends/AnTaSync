@@ -18,6 +18,11 @@ class Desktop: NSObject {
     styleChannel = FlutterMethodChannel(name: "antasync/style", binaryMessenger: messenger)
     super.init()
     trayChannel.setMethodCallHandler { [weak self] call, result in
+      if call.method == "showWindow" {
+        self?.openWindow()
+        result(nil)
+        return
+      }
       guard let self = self, call.method == "setTray", let arguments = call.arguments as? [String: String] else {
         result(FlutterMethodNotImplemented)
         return

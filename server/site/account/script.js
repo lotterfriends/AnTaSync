@@ -36,6 +36,8 @@ let known = new Map();
 let cursor = 0;
 /** What the preview shows: the version `file` and, for a text, `text`, `lineEnd`, `editable` and, while editing, `editor`. */
 let opened;
+/** Counts the files that were clicked, so that one that loads slowly does not take the place of a later one. */
+let clicks = 0;
 
 class Failure extends Error {}
 
@@ -106,6 +108,7 @@ function element(tag, properties = {}, ...children) {
 
 function forget() {
   keys = undefined;
+  clicks++;
   files = [];
   known = new Map();
   cursor = 0;
@@ -366,26 +369,36 @@ async function save(file) {
 
 /** Shows what the browser can show, and downloads everything else. */
 async function openFile(fileId) {
+  const click = ++clicks;
   const file = await latest(fileId);
   const type = typeOf(file);
   const isText = TEXTS.has(type) || MARKDOWN.has(type);
   if (file.size > MAX_PREVIEW || !(isText || type in PICTURES)) return save(file);
   const blob = await fetchFile(file, PICTURES[type] ?? 'text/plain');
-  opened = { file };
-  if (isText) Object.assign(opened, readText(await blob.arrayBuffer()));
+  const content = isText ? readText(await blob.arrayBuffer()) : {};
+  if (click !== clicks || preview.open) return;
+  opened = { file, ...content };
   showOpened(isText ? undefined : blob);
-  $('.error', preview).textContent = $('.sent', preview).textContent = '';
+  $('.error', preview).textContent = '';
+  $('.sent', preview).textContent = isText && !opened.editable ? opened.reason : '';
   preview.showModal();
 }
 
-/** Text in another encoding than UTF-8 is only shown, because saving would damage it. */
+/** Some texts are only shown, because saving would damage them. `reason` says why. */
 function readText(bytes) {
   try {
     const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
     // A text area only knows \n.
-    return { text: text.replace(/\r\n?/g, '\n'), lineEnd: /\r\n|\n/.exec(text)?.[0] ?? '\n', editable: bytes.byteLength <= MAX_EDIT };
+    const lineEnds = new Set(text.match(/\r\n?|\n/g));
+    const reason =
+      bytes.byteLength > MAX_EDIT
+        ? 'This file is too large to edit it here.'
+        : lineEnds.size > 1
+          ? 'This file has several kinds of line ends, so it cannot be edited here.'
+          : undefined;
+    return { text: text.replace(/\r\n?/g, '\n'), lineEnd: [...lineEnds][0] ?? '\n', editable: !reason, reason };
   } catch {
-    return { text: new TextDecoder().decode(bytes), editable: false };
+    return { text: new TextDecoder().decode(bytes), editable: false, reason: 'This file is not in UTF-8, so it cannot be edited here.' };
   }
 }
 
@@ -435,18 +448,21 @@ function startEditing() {
 const isUnsaved = () => opened?.editor !== undefined && opened.editor.value !== opened.text;
 
 async function saveText() {
-  const { file, editor, lineEnd } = opened;
+  const current = opened;
+  const { file, editor, lineEnd } = current;
   const text = editor.value;
   editor.readOnly = true;
   try {
     const saved = await storeFile(file, new TextEncoder().encode(text.replaceAll('\n', lineEnd)));
+    openFolder(folder);
+    // Some browsers let the back button of a phone close the page in any case.
+    if (opened !== current) return;
     Object.assign(opened, { file: saved, text });
     showOpened();
     $('.sent', preview).textContent =
       saved.path === file.path
         ? 'Saved. Your devices get the change with their next sync.'
         : `The file was changed elsewhere in the meantime. Your text is next to it, as “${nameOf(saved)}”.`;
-    openFolder(folder);
   } finally {
     editor.readOnly = false;
   }
@@ -495,8 +511,12 @@ function conflictPath(path) {
   const now = new Date();
   const day = [now.getFullYear(), two(now.getMonth() + 1), two(now.getDate())].join('-');
   const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map(two).join('-');
-  const [, stem, extension] = /^(.*?[^/])(\.[^./]*)?$/s.exec(path);
-  return `${stem} (conflict Browser ${day} ${time})${extension ?? ''}`;
+  const [, parent, stem, extension = ''] = /^(.*\/)?([^/]+?)(\.[^./]*)?$/s.exec(path);
+  const end = ` (conflict Browser ${day} ${time})${extension}`;
+  // The devices cannot create longer names.
+  const letters = Array.from(stem);
+  while (letters.length > 1 && new TextEncoder().encode(letters.join('') + end).length > 255) letters.pop();
+  return `${parent ?? ''}${letters.join('')}${end}`;
 }
 
 /** Leaves the editor first, then the file. */
@@ -521,9 +541,10 @@ preview.addEventListener('keydown', (event) => {
 });
 // The back button of a phone.
 preview.addEventListener('cancel', (event) => {
-  if (!isUnsaved()) return;
+  const isSaving = $('[name=close]', preview).disabled;
+  if (!isSaving && !isUnsaved()) return;
   event.preventDefault();
-  leave();
+  if (!isSaving) leave();
 });
 preview.addEventListener('close', () => {
   opened = undefined;

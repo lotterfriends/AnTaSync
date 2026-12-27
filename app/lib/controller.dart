@@ -136,6 +136,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  /// Asks about a text that is not saved yet. Returns false if the app has to stay. Null if there is none.
+  Future<bool> Function()? confirmQuit;
+
   Future<void> quit() async {
     await _stop();
     if (Platform.isWindows) await TrayIcon.remove();

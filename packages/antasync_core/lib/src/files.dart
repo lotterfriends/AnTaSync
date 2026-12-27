@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -104,6 +105,8 @@ class LocalFolder {
     }
   }
 
+  /// The limit of nearly all file systems.
+  static const _maxNameBytes = 255;
   static const _notADirectory = 20;
   static const _ownerOnly = 7 << 6;
   static const _allModes = 0xfff;
@@ -254,10 +257,15 @@ class LocalFolder {
   String conflictPath(String path, String device) {
     final now = DateTime.now().toIso8601String().substring(0, 19).replaceAll(':', '-').replaceAll('T', ' ');
     final name = device.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_');
-    final stem = p.posix.withoutExtension(path);
+    final folder = p.posix.dirname(path) == '.' ? '' : '${p.posix.dirname(path)}/';
     final extension = p.posix.extension(path);
     for (var i = 1; ; i++) {
-      final candidate = '$stem (conflict $name $now${i == 1 ? '' : ' $i'})$extension';
+      final end = ' (conflict $name $now${i == 1 ? '' : ' $i'})$extension';
+      final stem = p.posix.basenameWithoutExtension(path).runes.toList();
+      while (stem.length > 1 && utf8.encode('${String.fromCharCodes(stem)}$end').length > _maxNameBytes) {
+        stem.removeLast();
+      }
+      final candidate = '$folder${String.fromCharCodes(stem)}$end';
       if (FileSystemEntity.typeSync(absolute(candidate), followLinks: false) == FileSystemEntityType.notFound) {
         return candidate;
       }
