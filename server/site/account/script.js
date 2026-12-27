@@ -393,8 +393,10 @@ $('#sign-out').addEventListener('click', () =>
 
 // --- The account ---
 
+const visit = async () => (await send('POST', '/visit')).json();
+
 async function load() {
-  vault = await get('/vault');
+  vault = await get(`/vaults/${session.vaultId}`);
   await show();
 }
 
@@ -470,7 +472,7 @@ function showSecurity() {
       const remove = iconButton('close', 'Remove', async () => {
         if (!(await agree(`Remove the passkey “${name}”?`, 'You cannot confirm a sign-in with it any more.', 'Remove'))) return;
         attempt(security, async () => {
-          await send('DELETE', `/passkeys/${id}`);
+          await send('DELETE', `/vaults/${vault.vaultId}/passkeys/${id}`);
           await load();
         });
       });
@@ -483,12 +485,12 @@ $('#otp').addEventListener('click', async () => {
   if (vault.security.otp) {
     if (!(await agree('Turn off the authenticator app?', 'You cannot confirm a sign-in with its codes any more.', 'Turn off'))) return;
     return attempt(security, async () => {
-      await send('DELETE', '/otp');
+      await send('DELETE', `/vaults/${vault.vaultId}/otp`);
       await load();
     });
   }
   attempt(security, async () => {
-    const setup = await (await send('POST', '/otp')).json();
+    const setup = await (await send('POST', `/vaults/${vault.vaultId}/otp`)).json();
     secret = setup.secret;
     drawQr(setup.qr);
     $('a', otpDialog).href = setup.link;
@@ -521,7 +523,7 @@ otpDialog.addEventListener('close', forgetSecret);
 $('form', otpDialog).addEventListener('submit', (event) => {
   event.preventDefault();
   attempt(otpDialog, async () => {
-    await send('PUT', '/otp', { secret, code: digitsOf(event.target.elements.code) });
+    await send('PUT', `/vaults/${vault.vaultId}/otp`, { secret, code: digitsOf(event.target.elements.code) });
     otpDialog.close();
     await load();
   });
@@ -538,7 +540,7 @@ $('form', passkeyDialog).addEventListener('submit', (event) => {
   attempt(passkeyDialog, async () => {
     const known = vault.security.passkeys.map(({ credentialId }) => credentialId);
     const made = await withPasskey((challenge) => makePasskey(challenge, vault.vaultId, email, known));
-    await send('POST', '/passkeys', { name: event.target.elements.name.value, ...made });
+    await send('POST', `/vaults/${vault.vaultId}/passkeys`, { name: event.target.elements.name.value, ...made });
     passkeyDialog.close();
     await load();
   });
@@ -1233,7 +1235,7 @@ async function showLinks() {
 
 async function start() {
   try {
-    session = await get('/session');
+    session = await visit();
     if (!session.email) {
       endSession();
       const waiting = pending.get();
@@ -1277,14 +1279,18 @@ async function introduceBrowser(master, derived) {
   const { browserId, unlockKey, isNamed } = session;
   if (unlockKey) remembered.set(await sealMasterKey(unlockKey, browserId, master));
   if (isNamed) return;
-  await send('PUT', '/browser', { encName: await derived.sealDeviceName(browserId, browserName()) });
+  await send('PUT', `/vaults/${vault.vaultId}/devices/${browserId}`, { encName: await derived.sealDeviceName(browserId, browserName()) });
   session.isNamed = true;
-  vault = await get('/vault');
+  vault = await get(`/vaults/${session.vaultId}`);
 }
 
-// Someone may have signed this browser out from elsewhere. Then nothing stays on the screen.
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && vault && !busy.length && !isUnsaved()) get('/vault').catch(() => {});
+// Someone may have signed this browser out from elsewhere, or signed in as another user in another tab.
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || !vault || busy.length || isUnsaved()) return;
+  const now = await visit().catch(() => session);
+  if (!vault || isUnsaved()) return;
+  if (!now.email) endSession();
+  else if (now.browserId !== session?.browserId) location.reload();
 });
 
 void start();

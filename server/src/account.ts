@@ -38,9 +38,31 @@ const MAX_PASSKEY_NAME = 200;
 const CODE = /^[0-9]{8}$/;
 const CODE_LIMITS = { maxTries: 5, validMs: 15 * MINUTE };
 const REQUEST = /^[A-Za-z0-9_-]{22}$/;
+/** Lower for one client than for one address, so that nobody alone can use up the codes of someone else. */
+const MAX_CODES_PER_CLIENT = 5;
 const MAX_CODES_PER_ADDRESS = 15;
 /** For all addresses together, so that nobody uses the server to send lots of mail. */
 const MAX_MAILS_PER_HOUR = 100;
+
+/** This computer and private networks, where a proxy may be, for example in another container. */
+const NEARBY = /^(::ffff:)?(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|^::1$|^f[cd]/i;
+
+/**
+ * Tells apart who asks. Behind a proxy nearby, that is the address the proxy added last. What anyone on the internet
+ * sends about themselves is not believed.
+ */
+export function clientOf(req: IncomingMessage): string {
+  const direct = req.socket.remoteAddress;
+  const isProxy = direct === undefined || NEARBY.test(direct);
+  const forwarded = isProxy ? String(req.headers['x-forwarded-for'] ?? '').split(',').at(-1)!.trim() : '';
+  const address = (forwarded || (direct ?? '')).replace(/^::ffff:/, '');
+  if (!address.includes(':')) return address;
+  // With IPv6, one connection has a whole /64.
+  const [head = '', tail] = address.split('::');
+  const groups = head.split(':').filter(Boolean);
+  const rest = tail === undefined ? 0 : 8 - groups.length;
+  return [...groups, ...Array<string>(rest).fill('0')].slice(0, 4).join(':');
+}
 
 /** The vault that a request is about, once it is clear who sends it. */
 interface User {
@@ -68,6 +90,7 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
   const passkeys = new PasskeyRequests();
   const codes = new OtpChecker();
   let mails: number[] = [];
+  let requests: { client: string; time: number }[] = [];
 
   let key: Promise<string> | undefined;
   async function loadKey(): Promise<string> {
@@ -92,19 +115,22 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
 
   async function signedIn(req: IncomingMessage): Promise<Visitor | undefined> {
     const token = cookie.read(req);
-    const browser = token ? await store.findBrowser(token) : undefined;
+    const browser = token ? await store.findBrowser(token, REMEMBERED_MS) : undefined;
     const user = browser && (await findUser(browser.vaultId));
     return user && { ...user, browser };
   }
 
-  /** What a browser needs to go on where it was. Every visit renews the time that it is remembered. */
-  async function showSession(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  /**
+   * What a browser needs to go on where it was. Every visit renews the time that it is remembered. Not a GET request, because
+   * those do not tell whether the connection is encrypted, which the cookie has to know.
+   */
+  async function visit(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const visitor = await signedIn(req);
     if (!visitor) return sendJson(res, 200, { email: null });
     const { email, browser } = visitor;
-    await store.touchBrowser(browser.id, REMEMBERED_MS);
     if (browser.unlockKey !== null) cookie.write(req, res, cookie.read(req), REMEMBERED_MS / 1000);
-    sendJson(res, 200, { email, browserId: browser.id, unlockKey: browser.unlockKey, isNamed: browser.encName !== '' });
+    const { id: browserId, vaultId, unlockKey, encName } = browser;
+    sendJson(res, 200, { email, vaultId, browserId, unlockKey, isNamed: encName !== '' });
   }
 
   // --- Signing in ---------------------------------------------------------------------------
@@ -141,11 +167,19 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
     return { user, keyHash };
   }
 
+  function countRequest(client: string): void {
+    const now = Date.now();
+    requests = requests.filter(({ time }) => time > now - HOUR);
+    if (requests.filter((request) => request.client === client).length >= MAX_CODES_PER_CLIENT) {
+      throw new HttpError(429, 'too-many-requests');
+    }
+    requests.push({ client, time: now });
+  }
+
   const signTicket = ({ vault, email }: User, keyHash: string, expires: string): Promise<string> =>
     sign(['ticket', vault.vaultId, email, keyHash, expires].join('\n'));
 
   async function sendCode(request: string, email: string): Promise<void> {
-    if (!(await mailer.ready())) throw new HttpError(503, 'mail-off');
     const now = Date.now();
     mails = mails.filter((time) => time > now - HOUR);
     const code = String(randomInt(1e8)).padStart(8, '0');
@@ -163,6 +197,7 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
           'If you did not ask for it, do not give the code to anyone. Somebody else may know your recovery key then.\n',
       );
     } catch (error) {
+      mails.splice(mails.indexOf(now), 1);
       await store.forgetEmailCode(request);
       console.error('Could not send a sign-in code:', (error as Error).message);
       throw new HttpError(502, 'mail-failed');
@@ -207,11 +242,13 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
     const route = `${req.method} /${parts.join('/')}`;
     const done = (): void => void res.writeHead(204).end();
 
-    if (route === 'GET /session') return showSession(req, res);
+    if (route === 'POST /visit') return visit(req, res);
     if (route === 'GET /challenge') return sendJson(res, 200, { challenge: passkeys.newChallenge() });
     if (route === 'POST /login') return checkKey(req, res);
     if (route === 'POST /code') {
       const { user } = await readTicket(await readJson(req));
+      if (!(await mailer.ready())) throw new HttpError(503, 'mail-off');
+      countRequest(clientOf(req));
       const request = randomBytes(16).toString('base64url');
       await sendCode(request, user.email);
       // Only the browser that asked can use the code, so nobody else can use up its tries.
@@ -238,16 +275,10 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
     const user = await signedIn(req);
     if (!user) throw new HttpError(401, 'unauthorized');
     const { vault } = user;
-    if (route === 'PUT /browser') {
-      await store.nameBrowser(user.browser.id, text(await readJson(req), 'encName', BASE64URL));
-      return done();
-    }
-    if (route === 'GET /vault') return sendJson(res, 200, await describe(user));
-    if (parts[0] === 'otp' || parts[0] === 'passkeys') return handleSecurity(req, res, route, parts, user);
-
     const [collection, vaultId = '', part, id = ''] = parts;
     if (collection !== 'vaults' || vaultId !== vault.vaultId) throw new HttpError(404, 'not-found');
 
+    if (parts.length === 2 && req.method === 'GET') return sendJson(res, 200, await describe(user));
     if (parts.length === 2 && req.method === 'DELETE') {
       const others = await followers(store, vaultId);
       await store.deleteVault(vaultId);
@@ -259,6 +290,12 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
       changed(vaultId);
       return done();
     }
+    // A browser gives itself a name, because the server must not know it.
+    if (part === 'devices' && parts.length === 4 && req.method === 'PUT' && id === user.browser.id) {
+      await store.nameBrowser(id, text(await readJson(req), 'encName', BASE64URL));
+      return done();
+    }
+    if (part === 'otp' || part === 'passkeys') return handleSecurity(req, res, parts.slice(2), user);
     if (!vault.approved) throw new HttpError(403, 'not-approved', { vaultId });
     if (part === 'shares') return handleShares(req, res, store, vaultId, parts.slice(3));
     if (part !== 'folders') return handleFiles(req, res, parts.slice(2), query, vaultId);
@@ -274,11 +311,11 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
   async function handleSecurity(
     req: IncomingMessage,
     res: ServerResponse,
-    route: string,
     parts: string[],
     user: User,
   ): Promise<void> {
     const { vaultId } = user.vault;
+    const route = `${req.method} /${parts.join('/')}`;
     if (route === 'POST /otp') return sendJson(res, 200, await newOtpSetup(user.email));
     if (route === 'PUT /otp') {
       const { secret, step } = checkOtpSetup(await readJson(req));

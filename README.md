@@ -130,6 +130,7 @@ Enter the mail server on the admin page, or without that page in the environment
 - Users sign in with the email address that you noted down for them on the admin page, and their recovery key. Then they confirm
   that it is them, with a code sent to that address, or if they set it up under “Account” with an authenticator app or a passkey.
   The first code by email also confirms the address. A code by email is always possible, so nobody is locked out by a lost phone.
+  If the right recovery key is refused, “Reset sign-in” on the admin page lets the user start over.
 - A browser stays signed in until it has not been used for 90 days, and opens the files without asking for the key again, unless the
   user chooses not to have it remembered. It is listed with the devices, on the page and in the apps, and can be signed out there.
 - Files are encrypted for the server as before, and the browser decrypts them with the recovery key.

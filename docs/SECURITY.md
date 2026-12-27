@@ -63,7 +63,8 @@ An operator can turn on a page where users sign in with their email address and 
   or only the mailbox, does not get in. A code by email stays possible when the others are set up.
 - The server learns the login key when a user signs in for the first time, and accepts no other one from then on. Until then, it cannot
   check it. Someone who can read the email of the user and knows the vault id could get in before, see storage and devices and
-  delete the vault, but not read files.
+  delete the vault, but not read files. The right recovery key would then be refused. In that case, the operator can reset the
+  sign-in on the admin page, which also signs out all browsers. Change the password of the mailbox first.
 - **A browser that is remembered keeps the recovery key,** encrypted with a key that only the server has. When it is signed out, on
   the page or from another device, or was not used for 90 days, the server deletes that key, and what the browser has is of no use any
   more. Until then, whoever can use the browser can open the files, so do not let a shared computer remember you. Someone who
