@@ -29,6 +29,14 @@ export async function decodeRecoveryKey(input) {
 /** A path that leads out of the folder, or that no client may write. */
 export const isBadPath = (path) => path.includes('\0') || path.split('/').some((part) => part === '' || part === '.' || part === '..');
 
+const shareContext = (shareId) => text.encode(`antasync/v1/share-info\0${shareId}`);
+
+export async function seal(key, content, additionalData) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData }, key, content);
+  return new Uint8Array(await new Blob([iv, sealed]).arrayBuffer());
+}
+
 export class VaultKeys {
   static async derive(masterKey) {
     const master = await crypto.subtle.importKey('raw', masterKey, 'HKDF', false, ['deriveBits', 'deriveKey']);
@@ -41,6 +49,8 @@ export class VaultKeys {
     keys.vaultId = Array.from(id, (byte) => byte.toString(16).padStart(2, '0')).join('');
     [keys.pathId, keys.chunkId, keys.chunkKey] = await Promise.all(['path-id', 'chunk-id', 'chunk-key'].map(hmac));
     [keys.metadata, keys.deviceName] = await Promise.all(['metadata', 'device-name'].map(aes));
+    const usages = ['encrypt', 'decrypt'];
+    keys.shareInfo = await crypto.subtle.deriveKey(hkdf('share-info'), master, { name: 'AES-GCM', length: 256 }, false, usages);
     return keys;
   }
 
@@ -69,6 +79,19 @@ export class VaultKeys {
     const content = await this.#open(key, sealed, id);
     if (toBase64url(await crypto.subtle.sign('HMAC', this.chunkId, content)) !== chunkId) throw new Error('Another chunk');
     return content;
+  }
+
+  /** Opens this one chunk, and nothing else. For links. */
+  async exportChunkKey(chunkId) {
+    return toBase64url(await crypto.subtle.sign('HMAC', this.chunkKey, fromBase64url(chunkId)));
+  }
+
+  async sealShareInfo(shareId, info) {
+    return toBase64url(await seal(this.shareInfo, text.encode(JSON.stringify(info)), shareContext(shareId)));
+  }
+
+  async openShareInfo(shareId, sealed) {
+    return JSON.parse(new TextDecoder().decode(await this.#open(this.shareInfo, fromBase64url(sealed), shareContext(shareId))));
   }
 
   /** Returns undefined for a name that does not decrypt. */

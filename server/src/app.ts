@@ -1,9 +1,25 @@
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
 import { createAccount } from './account.ts';
 import { createAdmin } from './admin.ts';
-import { bad, bearer, HttpError, ID, readBody, readJson, sameSecret, sendChunk, sendJson, VAULT_ID } from './http.ts';
+import {
+  bad,
+  BASE64URL,
+  bearer,
+  counter,
+  HttpError,
+  ID,
+  idList,
+  readBody,
+  readJson,
+  sameSecret,
+  sendChunk,
+  sendJson,
+  text,
+  VAULT_ID,
+} from './http.ts';
 import { cleanCode } from './invitation.ts';
 import { Mail } from './mail.ts';
+import { handleShares } from './shares.ts';
 import type { Site } from './site.ts';
 import { DeviceExistsError, QuotaError, UserLimitError, type ChangePage, type Device, type Store } from './store.ts';
 
@@ -11,32 +27,12 @@ export const PROTOCOL_VERSION = 1;
 /** 4 MiB plaintext + 12 byte nonce + 16 byte tag. */
 export const MAX_CHUNK_BYTES = 4 * 1024 * 1024 + 28;
 const MAX_META_BYTES = 32 * 1024 * 1024;
-/** Enough for a path of 4096 bytes, with every one of them escaped. */
-const MAX_SHARE_INFO = 40 * 1024;
 const MAX_IDS_PER_CHECK = 10_000;
 const MAX_WAIT_SECONDS = 50;
 const INVITE_TTL_MS = 15 * 60 * 1000;
 
 const DEVICE_ID = VAULT_ID;
 const EPOCH = /^[0-9a-f]{0,32}$/;
-const BASE64URL = /^[A-Za-z0-9_-]+$/;
-
-function text(body: Record<string, unknown>, key: string, pattern: RegExp, maxLength = 1024): string {
-  const value = body[key];
-  if (typeof value !== 'string' || value.length > maxLength || !pattern.test(value)) throw bad(key);
-  return value;
-}
-
-function idList(body: Record<string, unknown>, key: string): string[] {
-  const value = body[key];
-  if (!Array.isArray(value) || !value.every((id): id is string => typeof id === 'string' && ID.test(id))) throw bad(key);
-  return value;
-}
-
-function counter(value: unknown, name: string): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw bad(name);
-  return value;
-}
 
 export interface App {
   handler: RequestListener;
@@ -198,25 +194,7 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
 
     if (route === 'GET /v1/devices') return sendJson(res, 200, { devices: await store.listDevices(vaultId) });
 
-    if (route === 'GET /v1/shares') return sendJson(res, 200, { shares: await store.listShares(vaultId) });
-
-    if (route === 'POST /v1/shares') {
-      const body = await readJson(req, MAX_META_BYTES);
-      const expiresAt = body['expiresAt'] === null ? null : counter(body['expiresAt'], 'expiresAt');
-      if (expiresAt !== null && expiresAt <= Date.now()) throw bad('expiresAt');
-      const result = await store.addShare(vaultId, {
-        shareId: text(body, 'shareId', ID),
-        info: text(body, 'info', BASE64URL, MAX_SHARE_INFO),
-        content: text(body, 'content', BASE64URL, MAX_META_BYTES),
-        chunks: idList(body, 'chunks'),
-        expiresAt,
-      });
-      if (result.status === 'no-vault') throw new HttpError(401, 'unauthorized');
-      if (result.status === 'exists') throw new HttpError(409, 'share-exists');
-      if (result.status === 'missing-chunks') throw new HttpError(422, 'missing-chunks', { missing: result.missing });
-      res.writeHead(201).end();
-      return;
-    }
+    if (parts[1] === 'shares') return handleShares(req, res, store, vaultId, parts.slice(2));
 
     if (route === 'GET /v1/changes') {
       const since = counter(Number(url.searchParams.get('since') ?? 0), 'since');
@@ -258,13 +236,6 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
     if (collection === 'devices' && parts.length === 3 && req.method === 'DELETE') {
       if (!DEVICE_ID.test(id)) throw bad('deviceId');
       if (!(await store.removeDevice(vaultId, id))) throw new HttpError(404, 'not-found');
-      res.writeHead(204).end();
-      return;
-    }
-
-    if (collection === 'shares' && parts.length === 3 && req.method === 'DELETE') {
-      if (!ID.test(id)) throw bad('shareId');
-      if (!(await store.removeShare(vaultId, id))) throw new HttpError(404, 'not-found');
       res.writeHead(204).end();
       return;
     }

@@ -115,8 +115,8 @@ Name, email and notes are only for you. The apps do not get them, and unlike the
 They are personal data, so mention them in your privacy policy. Without the password, the page does not exist and new vaults
 are approved at once. Vaults that still wait at that point keep waiting.
 
-**Page for users:** at `/account`, users can sign in to see their storage and devices, look at and download their files, remove
-a device, or delete everything. For this, the server has to send email. Enter the mail server on the admin
+**Page for users:** at `/account`, users can sign in to see their storage and devices, look at and download their files, make
+and withdraw links for downloads, remove a device, or delete everything. For this, the server has to send email. Enter the mail server on the admin
 page, or without that page in the environment. What is entered on the page comes first.
 
     ANTASYNC_SMTP_URL=smtps://user:password@mail.example.org
@@ -227,7 +227,8 @@ All packages are on the page of the [latest release](https://github.com/lotterfr
   for good. After a deletion, the last content can still be restored for 30 days. This applies to all devices, and to the
   name of the file: after renaming it, turn it off again. The command is `antasync versioning PATH off`, or `on`. The
   server has to be up to date for this.
-- **Download links:** choose “Share a download link” in the menu of a file or folder, on a PC or on Android, and when the link should stop working.
+- **Download links:** choose “Share a download link” in the menu of a file or folder, on a PC or on Android, or “Share” on the page
+  for users, and when the link should stop working.
   Anybody with the link can then download the files in the browser, as they are now and without an account. A folder comes as a ZIP file,
   or file by file. The button “Download links” in **Files** lists the links, to copy them again or to withdraw them. As long as
   a link works, its files take up room on the server, even if you change or delete them. The key is part of the link, so only send

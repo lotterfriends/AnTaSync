@@ -40,8 +40,8 @@ An operator can turn on a page where users sign in with their email address, and
 - **The page comes from the server.** Someone who controls the server can deliver another page that steals the key when it is
   entered. For everyone who does that, the promise that the server cannot read the files is weaker than in the apps. Who does
   not enter the key there is not affected.
-- Whoever can read the email of a user can sign in, see storage and devices, remove devices, and delete the vault. Reading
-  files also takes the recovery key.
+- Whoever can read the email of a user can sign in, see storage and devices, remove devices, withdraw links for downloads, and
+  delete the vault. Reading files, or making and copying links to them, also takes the recovery key.
 - Codes have 8 digits, and work once, for 15 minutes, for 5 tries, and only in the browser that asked for them. The page only shows pictures and plain text itself.
   Everything else is offered as a download, because it could run scripts on the page.
 

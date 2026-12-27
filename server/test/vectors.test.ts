@@ -69,6 +69,15 @@ test('links for downloads', async () => {
   altered[20]! ^= 1;
   await assert.rejects(openSharedChunk(id, key, altered));
   await assert.rejects((await ShareKeys.derive(master)).openContent(v.share.content.sealed));
+  assert.equal(keys.shareId, v.share.id);
+  assert.deepEqual(await keys.openContent(await keys.sealContent(JSON.parse(v.share.content.json))), share);
+  const module: string = '../site/account/vault.js';
+  const vault = await (await import(module)).VaultKeys.derive(master);
+  assert.equal(await vault.exportChunkKey(id), key);
+  const info = JSON.parse(v.share.info.json);
+  assert.deepEqual(await vault.openShareInfo(v.share.id, v.share.info.sealed), info);
+  assert.deepEqual(await vault.openShareInfo(v.share.id, await vault.sealShareInfo(v.share.id, info)), info);
+  await assert.rejects(vault.openShareInfo(v.chunk.id, v.share.info.sealed));
   assert.equal(parseSecret(new URL(v.share.link).hash.slice(0, -1)), undefined);
   assert.equal(parseSecret(''), undefined);
 });
