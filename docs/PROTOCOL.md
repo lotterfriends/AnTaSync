@@ -113,7 +113,8 @@ local machine, or explicit consent of the user) and do not follow redirects.
 | `GET /changes?since=N&epoch=E&wait=S` |                                        | `{changes: [{fileId, rev, seq, meta}], cursor, epoch, more, head}` |
 | `GET /files/:fileId`                  |                                        | `{fileId, rev, seq, meta}`: the current version                    |
 | `PUT /files/:fileId`                  | `{baseRev, meta, chunks}`              | `{rev, seq}`                                                       |
-| `GET /files/:fileId/history`          |                                        | `{versions: [{rev, meta, createdAt}]}`, newest first               |
+| `GET /files/:fileId/history`          |                                        | `{versions: [{rev, meta, createdAt}], versioned}`, newest first    |
+| `PUT /files/:fileId/versioned`        | `{versioned}`                          | 204. Keeps older versions of the file or not, see below            |
 | `DELETE /history`                     |                                        | 204. Deletes all versions but the current ones, see below          |
 | `GET /usage`                          |                                        | `{used, old, limit}` in bytes, see below                           |
 | `POST /chunks/missing`                | `{ids}`, at most 10,000                | `{missing: [id], free}`                                            |
@@ -129,6 +130,7 @@ Errors have the form `{error: "<code>"}`:
 | 403    | `invalid-invite` | The invite is unknown, used, expired or belongs to another vault |
 | 403    | `not-approved`   | The operator has not let the vault in, or has locked it. `vaultId` names it. Only `DELETE /vault` and removing the own device work. Try again later |
 | 404    | `not-found`      |                                                                  |
+| 404    | `unknown-file`   | `PUT /files/:fileId/versioned`: the vault has never had the file |
 | 409    | `conflict`       | `baseRev` is not current, `rev` names the current revision       |
 | 409    | `vault-exists`   |                                                                  |
 | 409    | `device-exists`  | The device id is taken. The invite stays valid                   |
@@ -158,6 +160,19 @@ other files and with downloads, and tell the user.
 
 A deletion alone makes no room, because the older versions stay for the retention time. `DELETE /history` deletes them at
 once and for good, for all files, together with chunks of unfinished uploads that are older than an hour. Clients should ask the user first.
+
+### Files without versioning
+
+Older versions of a file that changes very often can take up a lot of room. `PUT /files/:fileId/versioned` with
+`{versioned: false}` deletes them at once and for good, with the chunks that only they needed. From then on every commit does
+the same with the version before. Only when a commit without chunks deletes or empties the file, its last content stays for
+the retention time. `{versioned: true}` ends this. Clients should ask the user before they turn versioning off.
+
+The setting belongs to the file id: it applies to all devices, and stays when the file is deleted and created again, but not
+when it is renamed. It makes no new revision, and clients that do not know about it need not care. `GET
+/files/:fileId/history` returns it. If `versioned` is missing there, the server is too old for it.
+
+The chunks of an outdated version can disappear during its download. On a 404 the client looks for a newer version.
 
 ### Following changes
 
