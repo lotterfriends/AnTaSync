@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { createHash, createSign, generateKeyPairSync, randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { createApp } from '../src/app.ts';
+import { createApp, type AppOptions } from '../src/app.ts';
 import { Mail } from '../src/mail.ts';
 import { otpCode, otpStep } from '../src/otp.ts';
+import { LegalPages } from '../src/legal.ts';
 import { loadSite } from '../src/site.ts';
 import { Store } from '../src/store.ts';
 import { startMailSink, type MailSink } from './smtp.ts';
@@ -30,7 +31,7 @@ before(async () => {
   store = await Store.open(dir, undefined, 1000);
   sink = await startMailSink();
   const mail = new Mail(store);
-  server = createServer(createApp(store, SETUP, { site: loadSite(dir, { homepage: false, admin: true, account: true }), adminPassword: PASSWORD, mail }).handler);
+  server = createServer(createApp(store, SETUP, { site: loadSite(new LegalPages(dir), { homepage: false, admin: true, account: true }), adminPassword: PASSWORD, mail }).handler);
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const res = await signIn(PASSWORD);
@@ -444,4 +445,51 @@ test('an invitation lets one person in', async () => {
   assert.equal((await create(withdrawn)).status, 401);
   assert.equal((await admin('DELETE', `/invitations/${open!.id}`)).status, 404);
   assert.equal((await admin('POST', `/invitations/${open!.id}`, {}, { origin })).status, 404);
+});
+
+test('the legal pages are changed on the page', async () => {
+  const folder = join(dir, 'legal');
+  const legal = new LegalPages(folder);
+  const serve = async (options: AppOptions): Promise<string> => {
+    const other = createServer(createApp(store, SETUP, { adminPassword: PASSWORD, ...options }).handler);
+    await new Promise<void>((done) => other.listen(0, '127.0.0.1', done));
+    after(() => other.close());
+    return `http://127.0.0.1:${(other.address() as AddressInfo).port}`;
+  };
+  const url = await serve({ site: loadSite(legal), legal });
+  const save = (name: string, html: unknown, headers: object = { cookie }) =>
+    fetch(`${url}/v1/admin/legal/${name}`, { method: 'PUT', headers: { ...headers }, body: JSON.stringify({ html }) });
+  const pages = async () => (await fetch(`${url}/v1/admin/legal`, { headers: { cookie } })).json();
+
+  assert.equal((await save('imprint', 'x', {})).status, 401);
+  assert.equal((await fetch(`${url}/v1/admin/legal`)).status, 401);
+  assert.deepEqual(await pages(), { imprint: '', privacy: '' });
+  assert.equal((await save('imprint', '<h1>Müller</h1>\n')).status, 204);
+  assert.deepEqual(await pages(), { imprint: '<h1>Müller</h1>\n', privacy: '' });
+  assert.equal(await (await fetch(`${url}/imprint.html`)).text(), '<h1>Müller</h1>\n');
+  assert.match(await (await fetch(url)).text(), /href="\/imprint\.html"/);
+
+  for (const name of ['other', 'toString', '..%2fx', '__proto__']) assert.equal((await save(name, 'x')).status, 404, name);
+  assert.equal((await save('imprint', 5)).status, 400);
+  assert.equal((await save('imprint', 'x'.repeat(500_001))).status, 413);
+  assert.equal((await save('privacy', '"\n€'.repeat(166_666))).status, 204);
+  assert.deepEqual(readdirSync(folder).sort(), ['imprint.html', 'privacy.html']);
+
+  assert.equal((await save('imprint', ' \n')).status, 204);
+  assert.equal((await fetch(`${url}/imprint.html`)).status, 404);
+  assert.equal((await save('imprint', '')).status, 204);
+
+  // Nobody would see them.
+  const hidden = await serve({});
+  assert.equal((await fetch(`${hidden}/v1/admin/legal`, { headers: { cookie } })).status, 404);
+});
+
+test('the log is only for the operator', async () => {
+  const log = { isKept: true, read: async () => [{ time: '2026-12-27T00:00:00.000Z', level: 'error' as const, text: 'Oops' }] };
+  const other = createServer(createApp(store, SETUP, { adminPassword: PASSWORD, log }).handler);
+  await new Promise<void>((done) => other.listen(0, '127.0.0.1', done));
+  after(() => other.close());
+  const url = `http://127.0.0.1:${(other.address() as AddressInfo).port}/v1/admin/log`;
+  assert.equal((await fetch(url)).status, 401);
+  assert.deepEqual(await (await fetch(url, { headers: { cookie } })).json(), { isKept: true, entries: await log.read() });
 });
