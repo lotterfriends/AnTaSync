@@ -48,6 +48,7 @@ class VaultKeys {
     this._chunkKeyKey,
     this._metaKey,
     this._nameKey,
+    this._shareInfoKey,
   );
 
   final Uint8List masterKey;
@@ -57,6 +58,7 @@ class VaultKeys {
   final HmacSecretKey _chunkKeyKey;
   final AesGcmSecretKey _metaKey;
   final AesGcmSecretKey _nameKey;
+  final AesGcmSecretKey _shareInfoKey;
 
   static Future<VaultKeys> generate() => derive(randomBytes(32));
 
@@ -77,6 +79,7 @@ class VaultKeys {
       await mac('chunk-key'),
       await aes('metadata'),
       await aes('device-name'),
+      await aes('share-info'),
     );
   }
 
@@ -90,6 +93,10 @@ class VaultKeys {
   /// Every chunk has its own key, derived from its id.
   Future<AesGcmSecretKey> _chunkKey(Uint8List id) async =>
       AesGcmSecretKey.importRawKey(await _chunkKeyKey.signBytes(id));
+
+  /// Opens this one chunk, and nothing else. For links.
+  Future<String> exportChunkKey(String chunkId) async =>
+      encodeBase64Url(await _chunkKeyKey.signBytes(decodeBase64Url(chunkId)));
 
   Future<Uint8List> sealChunk(String chunkId, Uint8List plaintext) async {
     final id = decodeBase64Url(chunkId);
@@ -121,6 +128,14 @@ class VaultKeys {
   Future<String> openDeviceName(String deviceId, String sealed) async =>
       utf8.decode(await _open(_nameKey, _decode(sealed, 'device name'), _nameContext(deviceId), 'device name'));
 
+  Uint8List _shareContext(String shareId) => utf8.encode('antasync/v1/share-info\u0000$shareId');
+
+  Future<String> sealShareInfo(String shareId, String json) async =>
+      encodeBase64Url(await _seal(_shareInfoKey, utf8.encode(json), _shareContext(shareId)));
+
+  Future<String> openShareInfo(String shareId, String sealed) async =>
+      utf8.decode(await _open(_shareInfoKey, _decode(sealed, 'link'), _shareContext(shareId), 'link'));
+
   /// Opens and checks the metadata of a version, as docs/PROTOCOL.md asks for. Throws a [DecryptionException]
   /// if they were altered, belong to another file or revision, or are not understood.
   Future<Manifest> openManifest(String fileId, int rev, String sealed) async {
@@ -139,6 +154,43 @@ class VaultKeys {
     final text = _base32Encode([...masterKey, check[0], check[1]]);
     return [for (var i = 0; i < text.length; i += 5) text.substring(i, min(i + 5, text.length))].join('-');
   }
+}
+
+/// The keys of a link for downloads. They come from its random [secret] and have nothing to do with those of the vault.
+class ShareKeys {
+  ShareKeys._(this.secret, this.token, this.shareId, this._contentKey);
+
+  final Uint8List secret;
+
+  /// Whoever has the link shows this to the server.
+  final String token;
+
+  /// What the server knows the link by: the hash of [token].
+  final String shareId;
+  final AesGcmSecretKey _contentKey;
+
+  static Future<ShareKeys> generate() => derive(randomBytes(32));
+
+  static Future<ShareKeys> derive(Uint8List secret) async {
+    final hkdf = await HkdfSecretKey.importRawKey(secret);
+    Future<Uint8List> sub(String label) =>
+        hkdf.deriveBits(256, Hash.sha256, utf8.encode('antasync/v1'), utf8.encode(label));
+    final token = encodeBase64Url(await sub('share-access'));
+    return ShareKeys._(
+      secret,
+      token,
+      encodeBase64Url(await Hash.sha256.digestBytes(utf8.encode(token))),
+      await AesGcmSecretKey.importRawKey(await sub('share-content')),
+    );
+  }
+
+  static final _context = utf8.encode('antasync/v1/share');
+
+  Future<String> sealContent(String json) async =>
+      encodeBase64Url(await _seal(_contentKey, utf8.encode(json), _context));
+
+  Future<String> openContent(String sealed) async =>
+      utf8.decode(await _open(_contentKey, _decode(sealed, 'link'), _context, 'link'));
 }
 
 /// Bytes that webcrypto can hash quickly. It takes its input apart with `skip(…).take(…)`, which for a [Uint8List]

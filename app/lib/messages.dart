@@ -9,10 +9,13 @@ String describeError(Object error) => switch (error) {
   AuthException() => 'The server refused access.',
   NotApprovedException(:final shortVaultId) =>
     'The operator of the server has to approve you first. Name them your vault: $shortVaultId.',
+  NotSyncedException(:final path) => 'Not in sync yet: $path. Please try again when it is.',
   NotOnServerException() => 'The server does not have this file.',
   ApiException(code: 'invalid-invite') => 'The invite has expired, was already used or belongs to another vault.',
   ApiException(code: 'not-antasync') || ApiException(status: 404) => 'There is no AnTaSync server at this address.',
   ApiException(code: 'protocol-mismatch') => 'The app and the server do not match. Please update both.',
+  ApiException(code: 'quota-exceeded') => 'There is no room left on the server.',
+  ApiException(code: 'too-large') => 'These are too many files at once.',
   ApiException(code: 'storage-full') => 'The server is out of storage.',
   ApiException(:final status, :final code) => 'The server reports an error ($status $code).',
   DecryptionException() => 'The data on the server is damaged or was tampered with.',

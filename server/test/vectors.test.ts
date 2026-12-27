@@ -44,3 +44,31 @@ test('pairing code and recovery key', () => {
   const base32 = bits.match(/.{1,5}/g)!.map((five) => alphabet[parseInt(five.padEnd(5, '0'), 2)]).join('');
   assert.equal(base32.match(/.{1,5}/g)!.join('-'), v.recoveryKey);
 });
+
+test('links for downloads', async () => {
+  const secret = bytes(v.share.link.split('#')[1]);
+  const fromSecret = (label: string): Buffer => Buffer.from(hkdfSync('sha256', secret, 'antasync/v1', label, 32));
+  assert.equal(fromSecret('share-access').toString('base64url'), v.share.token);
+  assert.equal(createHash('sha256').update(v.share.token).digest('base64url'), v.share.id);
+  assert.equal(open(fromSecret('share-content'), bytes(v.share.content.sealed), 'antasync/v1/share').toString(), v.share.content.json);
+  const context = `antasync/v1/share-info\0${v.share.id}`;
+  assert.equal(open(derive('share-info'), bytes(v.share.info.sealed), context).toString(), v.share.info.json);
+  const [id, key] = JSON.parse(v.share.content.json).files[0].chunks[0];
+  assert.equal(id, v.chunk.id);
+  assert.equal(key, hmac(derive('chunk-key'), bytes(id)).toString('base64url'));
+
+  // The page in the browser.
+  const file: string = '../site/share/share.js';
+  const { openSharedChunk, parseSecret, ShareKeys } = await import(file);
+  const keys = await ShareKeys.derive(parseSecret(new URL(v.share.link).hash));
+  assert.equal(keys.token, v.share.token);
+  const share = await keys.openContent(v.share.content.sealed);
+  assert.deepEqual(share, { ...JSON.parse(v.share.content.json), folder: false });
+  assert.deepEqual(Buffer.from(await openSharedChunk(id, key, bytes(v.chunk.sealed))), bytes(v.chunk.plaintext));
+  const altered = bytes(v.chunk.sealed);
+  altered[20]! ^= 1;
+  await assert.rejects(openSharedChunk(id, key, altered));
+  await assert.rejects((await ShareKeys.derive(master)).openContent(v.share.content.sealed));
+  assert.equal(parseSecret(new URL(v.share.link).hash.slice(0, -1)), undefined);
+  assert.equal(parseSecret(''), undefined);
+});

@@ -45,12 +45,30 @@ An operator can turn on a page where users sign in with their email address, and
 - Codes have 8 digits, and work once, for 15 minutes, for 5 tries, and only in the browser that asked for them. The page only shows pictures and plain text itself.
   Everything else is offered as a download, because it could run scripts on the page.
 
+## Links for downloads
+
+- A link carries its own random key of 256 bits behind the `#`, which browsers do not send. The server only learns a token
+  derived from it when somebody opens the link, and stores a hash of that.
+- The link opens the files as they were when it was made: no later changes, no other files, and not the name of
+  the folder above. The key of the vault is not in it.
+- **Anybody who has the link can download the files**, also when it was forwarded, or was read along in a chat or an email. It
+  also stays in the history of the browser. So let links expire, which the apps do after 7 days unless you choose otherwise, and
+  withdraw those that are no longer needed.
+- After the end or the withdrawal, the server delivers nothing. Whoever downloaded the files before keeps them.
+- Whoever can open the link and gets at the data of the server directly could go on decrypting these files, for as long as
+  the server or a backup still has them.
+- **The page that decrypts comes from the server**, as with the page for users. Someone who controls the server could change
+  it, and so read the files of links that are opened while it is changed. Links that nobody opens, and all other files, are not affected.
+- The page never shows the files, but only offers them as downloads, because they could run scripts on it.
+- The server sees which encrypted chunks belong to a link, when it ends, and when and from which IP address it is used.
+- Locking out a device does not end the links it made or saw. Withdraw them if you do not trust the device any more.
+
 ## Deleting your data
 
 - Deleting a file leaves its older versions on the server for the retention time (30 days by default). After that an
   encrypted note remains that the file existed, so that devices that were away for long learn about the deletion.
 - “Make room” deletes all older versions and deleted files on the server at once.
-- “Delete all data on the server” erases the whole vault at once: files, versions, notes about deleted files, names of
+- “Delete all data on the server” erases the whole vault at once: files, versions, notes about deleted files, links, names of
   devices, access tokens and invites. Only its random id stays for up to an hour, until the next cleanup. The only copies left are backups that the operator of the server made.
 - Every connected device can do this, also a stolen one until it is locked out. Sync does not replace a backup.
 

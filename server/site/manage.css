@@ -145,3 +145,10 @@ section.fields { gap: 12px; justify-items: start; }
   #invited .buttons { justify-content: flex-start; }
   .actions button + button { margin-left: 0; }
 }
+
+/* The page behind links for downloads */
+#shared { max-width: 760px; margin-inline: auto; padding-inline: 20px; }
+#share { display: grid; gap: 14px; }
+#share h1 { overflow-wrap: anywhere; }
+#share #progress:empty { display: none; }
+footer { display: flex; justify-content: center; gap: 24px; padding: 0 20px 32px; }
