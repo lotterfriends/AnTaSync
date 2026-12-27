@@ -18,7 +18,92 @@ class _Controller extends AppController {
   void syncNow({bool allowMassDeletion = false}) => syncs++;
 }
 
+/// Knows one version of each file.
+class _Vault implements Vault {
+  List<Manifest> known = const [];
+  int loads = 0;
+  bool isOffline = false;
+
+  @override
+  List<Manifest> knownFiles() => known;
+
+  @override
+  Future<List<Manifest>> loadKnownFiles() async => known;
+
+  @override
+  Manifest? knownFile(String path) => known.where((file) => file.path == path).firstOrNull;
+
+  @override
+  Future<FileHistory> history(String path) async {
+    loads++;
+    if (isOffline) throw OfflineException('');
+    return (
+      versions: [for (final manifest in known) (rev: 1, manifest: manifest, createdAt: DateTime(2026), path: path)],
+      versioned: true,
+    );
+  }
+
+  @override
+  Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
+  testWidgets('deleted files and versions appear while the pages are open', (tester) async {
+    final home = Directory.systemTemp.createTempSync('antasync-news-');
+    addTearDown(() => home.deleteSync(recursive: true));
+    final store = ConfigStore('${home.path}/config')
+      ..save(
+        DeviceConfig(
+          server: Uri.parse('https://sync.example.org'),
+          masterKey: Uint8List(32),
+          deviceId: 'device',
+          token: 'token',
+          deviceName: 'PC',
+          folder: '${home.path}/files',
+        ),
+      );
+    final vault = _Vault();
+    final controller = _Controller(store)..vault = vault;
+    Future<void> sync(Manifest manifest) async {
+      vault.known = [manifest];
+      controller
+        ..status = const SyncStatus(SyncPhase.idle)
+        ..notifyListeners();
+      await tester.pump();
+      await tester.pump();
+    }
+
+    const letter = Manifest(path: 'letter', size: 1, modifiedMs: 1, chunks: ['a'], device: 'PC');
+    const gone = Manifest.deletion(path: 'letter', modifiedMs: 2, device: 'Phone');
+    await tester.pumpWidget(MaterialApp(home: FilesPage(controller: controller, onlyDeleted: true)));
+    expect(find.text('No files'), findsOneWidget);
+    await sync(gone);
+    expect(find.text('Deleted by Phone'), findsOneWidget);
+
+    vault.known = [letter];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HistoryPage(controller: controller, path: 'letter'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('PC, current'), findsOneWidget);
+    await sync(letter);
+    expect(vault.loads, 1, reason: 'nothing new');
+    await sync(gone);
+    expect(vault.loads, 2);
+    expect(find.textContaining('Phone, current'), findsOneWidget);
+    vault.isOffline = true;
+    await sync(letter);
+    expect(find.textContaining('Phone, current'), findsOneWidget);
+    vault.isOffline = false;
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pump();
+    expect(find.textContaining('PC, current'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('older versions of a file can be turned off', (tester) async {
     final home = Directory.systemTemp.createTempSync('antasync-versioning-');
     addTearDown(() => home.deleteSync(recursive: true));

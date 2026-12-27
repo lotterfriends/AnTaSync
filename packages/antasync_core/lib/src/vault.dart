@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
@@ -279,8 +280,16 @@ class Vault {
   static bool isEmptyFolder(String path) => !Directory(path).existsSync() || Directory(path).listSync().isEmpty;
 
   /// All files known to the vault, deleted ones included.
-  List<Manifest> knownFiles() {
-    final shared = {for (final f in _store.loadFolders().values) f.path: _store.folderStatePath(f.id)};
+  List<Manifest> knownFiles() => _filesIn(_store);
+
+  /// The same as [knownFiles], without making the user interface wait.
+  Future<List<Manifest>> loadKnownFiles() => _loadFrom(_store);
+
+  /// Static, so that only the store goes to the other isolate.
+  static Future<List<Manifest>> _loadFrom(ConfigStore store) => Isolate.run(() => _filesIn(store));
+
+  static List<Manifest> _filesIn(ConfigStore store) {
+    final shared = {for (final f in store.loadFolders().values) f.path: store.folderStatePath(f.id)};
     final files = <Manifest>[];
     void add(String statePath, Manifest? Function(Manifest) convert) {
       final state = SyncState(statePath);
@@ -292,11 +301,22 @@ class Vault {
     }
 
     // Files from before a folder was shared are in both.
-    add(_store.statePath, (file) => withParents(file.path).any(shared.containsKey) ? null : file);
+    add(store.statePath, (file) => withParents(file.path).any(shared.containsKey) ? null : file);
     for (final MapEntry(key: path, value: statePath) in shared.entries) {
       add(statePath, (file) => file.withPath('$path/${file.path}'));
     }
     return files..sort((a, b) => a.path.compareTo(b.path));
+  }
+
+  /// What is known about one file, or null. The path in the result is the one in its shared folder, if it is in one.
+  Manifest? knownFile(String path) {
+    final shared = _store.loadFolders().values.where((folder) => path.startsWith('${folder.path}/')).firstOrNull;
+    final state = SyncState(shared == null ? _store.statePath : _store.folderStatePath(shared.id));
+    try {
+      return state.remote(shared == null ? path : path.substring(shared.path.length + 1))?.manifest;
+    } finally {
+      state.close();
+    }
   }
 
   Future<StorageUsage> usage() => _api.usage();

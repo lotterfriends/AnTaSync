@@ -375,6 +375,48 @@ test('a user gets at the own vault, and at no other', async () => {
   assert.equal(await status('DELETE', `/vaults/${a.vaultId}`), 401);
 });
 
+test('the page hears about changes in the vault and in shared folders', async () => {
+  const [a, b] = [await newUser(), await newUser()];
+  const cookie = await signIn(a);
+  const look = (state = '', wait = 20) => call('GET', `/vaults/${a.vaultId}/state?wait=${wait}&state=${state}`, undefined, cookie);
+  const stateOf = async (res: Promise<Response>) => ((await (await res).json()) as { state: string }).state;
+  /** Starts to wait, and does something in the meantime. */
+  const during = async (state: string, change: () => Promise<unknown>) => {
+    const waiting = look(state);
+    await new Promise((done) => setTimeout(done, 100));
+    await change();
+    return waiting;
+  };
+  const device = (user: User, method: string, path: string, body: object) =>
+    fetch(`${base}/v1${path}`, { method, headers: { authorization: `Bearer ${user.token}` }, body: JSON.stringify(body) });
+  const version = { baseRev: 0, meta: 'eA', chunks: [] };
+
+  const first = await stateOf(look());
+  assert.equal(await stateOf(look(first, 0)), first);
+  const second = await stateOf(during(first, () => device(a, 'PUT', `/files/${id()}`, version)));
+  assert.notEqual(second, first);
+  assert.equal(await stateOf(look(first)), second, 'does not wait for what is there already');
+
+  const folderId = hex();
+  await device(b, 'POST', '/folders', { folderId, memberId: hex(), sealed: 'eA', encName: 'eA' });
+  const token = id();
+  await device(b, 'POST', `/folders/${folderId}/invites`, { token, box: 'eA', days: 1 });
+  const third = await stateOf(during(second, () => device(a, 'PUT', '/folder-invites', { token, memberId: hex(), sealed: 'eA', encName: 'eA' })));
+  assert.notEqual(third, second);
+  const fourth = await stateOf(during(third, () => device(b, 'PUT', `/folders/${folderId}/files/${id()}`, version)));
+  assert.notEqual(fourth, third);
+  await store.updateVault(b.vaultId, { approved: false });
+  assert.notEqual(await stateOf(look(fourth)), fourth, 'the folder is locked with its owner');
+
+  assert.equal((await call('GET', `/vaults/${b.vaultId}/state`, undefined, cookie)).status, 404);
+  assert.equal((await look('', -1)).status, 400);
+  const { browserId } = (await (await call('POST', '/visit', undefined, cookie)).json()) as { browserId: string };
+  const other = await signIn(a);
+  const signedOut = await during(await stateOf(look()), () => call('DELETE', `/vaults/${a.vaultId}/devices/${browserId}`, undefined, other));
+  assert.equal(signedOut.status, 401);
+  assert.equal((await look()).status, 401);
+});
+
 test('the page is linked from the homepage, and may show decrypted pictures', async () => {
   assert.match(await (await fetch(base)).text(), /<a href="\/account\/">/);
   const page = await fetch(`${base}/account`);

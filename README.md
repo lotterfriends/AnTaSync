@@ -127,7 +127,7 @@ are approved at once. Vaults that still wait at that point keep waiting.
 English. Users can choose another one when they sign in, and in the settings.
 
 **Page for users:** at `/account`, users can sign in to see their storage and devices, search, look at, edit and download their
-files, make and withdraw links for downloads, lock out a device or another browser, or delete everything. It looks like the app. For this, the server has to send email.
+files, make and withdraw links for downloads, lock out a device or another browser, or delete everything. It looks like the app, and shows changes from the devices at once. For this, the server has to send email.
 Enter the mail server on the admin page, or without that page in the environment. What is entered on the page comes first.
 
     ANTASYNC_SMTP_URL=smtps://user:password@mail.example.org

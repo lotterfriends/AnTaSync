@@ -17,6 +17,8 @@ import {
   sendJson,
   text,
   VAULT_ID,
+  waitSeconds,
+  type Watch,
 } from './http.ts';
 import { createFolders, followers, isFileRequest } from './folders.ts';
 import { cleanCode } from './invitation.ts';
@@ -28,7 +30,6 @@ import { DeviceExistsError, QuotaError, UserLimitError, type ChangePage, type De
 export { MAX_CHUNK_BYTES } from './http.ts';
 export const PROTOCOL_VERSION = 1;
 const MAX_IDS_PER_CHECK = 10_000;
-const MAX_WAIT_SECONDS = 50;
 const INVITE_TTL_MS = 15 * 60 * 1000;
 
 const DEVICE_ID = VAULT_ID;
@@ -58,27 +59,26 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
     for (const wake of [...(waiters.get(vaultId) ?? [])]) wake();
   };
 
-  /** `changed` ends with the next commit, after `seconds`, when the client leaves, or by calling `stop`. */
-  function watchVault(vaultId: string, seconds: number, res: ServerResponse): { changed: Promise<void>; stop(): void } {
+  const watchVaults: Watch = (vaultIds, seconds, res) => {
     const { promise, resolve } = Promise.withResolvers<void>();
-    const set = waiters.get(vaultId) ?? new Set();
-    waiters.set(vaultId, set);
     const stop = (): void => {
       clearTimeout(timer);
       res.off('close', stop);
-      set.delete(stop);
-      if (set.size === 0 && waiters.get(vaultId) === set) waiters.delete(vaultId);
+      for (const id of vaultIds) {
+        const set = waiters.get(id);
+        if (set?.delete(stop) && set.size === 0) waiters.delete(id);
+      }
       resolve();
     };
     const timer = setTimeout(stop, seconds * 1000);
     res.on('close', stop);
-    set.add(stop);
+    for (const id of vaultIds) waiters.set(id, (waiters.get(id) ?? new Set()).add(stop));
     return { changed: promise, stop };
-  }
+  };
 
   const admin = adminPassword === undefined ? undefined : createAdmin(store, adminPassword, notify, mail ?? new Mail(store), { log, legal });
   const folders = createFolders(store, mail, publicUrl, notify);
-  const account = mail && createAccount(store, mail, notify);
+  const account = mail && createAccount(store, mail, notify, watchVaults);
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const target = req.url ?? '/';
@@ -236,7 +236,7 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
     const route = `${req.method} ${parts.join('/')}`;
     if (route === 'GET changes') {
       const since = counter(Number(url.searchParams.get('since') ?? 0), 'since');
-      const wait = Math.min(counter(Number(url.searchParams.get('wait') ?? 0), 'wait'), MAX_WAIT_SECONDS);
+      const wait = waitSeconds(url.searchParams);
       const epoch = url.searchParams.get('epoch') ?? undefined;
       if (epoch !== undefined && !EPOCH.test(epoch)) throw bad('epoch');
       // Which shared folders the client knows of. It wants to hear about others.
@@ -247,7 +247,7 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
         return folders === undefined ? page : { ...page, folders: await store.foldersTag(vaultId) };
       };
       // Watching starts before looking, so that no commit slips through in between.
-      const watch = watchVault(vaultId, wait, res);
+      const watch = watchVaults([vaultId], wait, res);
       try {
         let page = await changes();
         // A cursor ahead of the server (restored from a backup) must be reported at once, not waited for.
