@@ -1,0 +1,67 @@
+/* What only the page for the operator has, in addition to /ui/style.css. */
+.page > .body { max-width: 640px; }
+#legal > .body { max-width: 900px; }
+.fields .fields { gap: 18px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.pair:has(> [hidden]) { grid-template-columns: 1fr; }
+.inline { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.inline label { flex: 1 1 200px; display: grid; gap: 6px; font-weight: 600; }
+#mail-test { padding-top: 18px; border-top: 1px solid var(--rule); }
+#legal textarea { font: 14px/1.5 ui-monospace, "Roboto Mono", monospace; }
+textarea { resize: vertical; }
+.page h2 { margin: 24px 16px 0; font-size: 1rem; }
+#passkeys .round, #invited .round { color: var(--soft); }
+
+/* Users */
+#summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 8px 16px 16px; }
+#summary > div { padding: 14px 16px; border-radius: 12px; background: var(--window); }
+#summary dt { color: var(--soft); font-size: .88em; }
+#summary dd { margin: 0; }
+#user-count, #storage-sum, #device-sum { font-size: 1.35rem; font-weight: 700; line-height: 1.4; }
+#user-list { padding: 0; list-style: none; border-top: 1px solid var(--rule); }
+#user-list li { display: flex; align-items: center; gap: 4px; padding-right: 8px; border-bottom: 1px solid var(--rule); }
+@media (hover: hover) { #user-list li:hover { background: var(--hover); } }
+.user { flex: 1; justify-content: flex-start; gap: 16px; padding: 12px 12px 12px 16px; border-radius: 0; color: inherit; font-weight: 400; text-align: left; }
+.user:hover { background: none !important; }
+.user:focus-visible { outline-offset: -2px; }
+#user-list button:disabled { opacity: 1; }
+.avatar { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--tint); color: var(--accent); font-size: 1.1rem; font-weight: 700; }
+.about { flex: 1; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.about .name { font-weight: 600; }
+.about .nameless { color: var(--soft); font-weight: 400; font-style: italic; }
+.about .note { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 10px; background: light-dark(#ffe6db, #57301f); color: light-dark(#7a3216, #ffd3c0); font-size: .8rem; font-style: normal; font-weight: 600; }
+.storage { flex: none; width: 200px; }
+/* In place of the button for an email, so that the storage of all users is in line. */
+.gap { flex: none; width: 44px; }
+.storage .hint { display: block; }
+progress.full::-webkit-progress-value { background: var(--red); }
+progress.full::-moz-progress-bar { background: var(--red); }
+
+/* Log: a line for each message, until it is clicked. */
+#log .bar { padding-left: 16px; }
+#log .check { display: flex; align-items: center; gap: 8px; min-height: 44px; padding-right: 8px; font-size: .92em; }
+#log-state { margin-top: 0; }
+#log-entries { font: 13px/20px ui-monospace, "Roboto Mono", monospace; }
+#log-entries h2 { position: sticky; top: 0; margin: 0; padding: 6px 16px; background: var(--window); color: var(--soft); font: 600 .8rem/1.3 system-ui, Roboto, "Segoe UI", sans-serif; }
+summary { display: grid; grid-template-columns: max-content 1fr; gap: 12px; padding: 2px 16px; cursor: pointer; }
+summary::-webkit-details-marker { display: none; }
+@media (hover: hover) { summary:hover { background: var(--hover); } }
+summary:focus-visible { outline-offset: -2px; }
+summary time { color: var(--soft); }
+summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[open] > summary span { white-space: pre-wrap; overflow-wrap: anywhere; }
+[open] > summary { background: var(--hover); }
+.is-warn strong { color: light-dark(#8a5200, #ffc26b); }
+.is-error strong { color: var(--red); }
+
+@media (max-width: 639px) {
+  #summary { grid-template-columns: 1fr 1fr; }
+  #summary > :last-child { display: none; }
+  #user-list li { flex-wrap: wrap; }
+  #user-list .primary { order: 1; margin: 0 0 12px 76px; }
+  .user { flex: 1 1 calc(100% - 60px); flex-wrap: wrap; row-gap: 6px; }
+  .about { flex-basis: calc(100% - 60px); }
+  .storage { width: calc(100% - 60px); margin-left: 60px; }
+  summary { gap: 8px; padding-inline: 12px; }
+}

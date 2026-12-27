@@ -101,15 +101,15 @@ punctuation, no spaces), restart the server, and open `/admin` on it, for exampl
   beginning of the vault id, so that you can tell who is who. Vaults that already exist stay approved.
 - lock a user, by taking the approval back. The data stays on the server.
 - note down name, email and anything else, and change the storage limit.
-- limit the whole server, under “Limits”: the number of users, and the storage of all users together, in addition to the limit
+- limit the whole server, under “Settings”, “Limits”: the number of users, and the storage of all users together, in addition to the limit
   of each user. Users without approval and open invitations count as users. When the storage is used up, new content stays on
   the devices, as with a full vault. A lower limit deletes nothing and locks nobody out.
 - delete a user with everything on the server.
-- write the legal notice and the privacy policy, under “Legal pages”, or take them from a file.
-- read the latest messages of the server, under “Log”. With `ANTASYNC_LOG_FILE`, those from before the last start are there
+- write the legal notice and the privacy policy, under “Settings”, “Legal pages”, or take them from a file.
+- read the latest messages of the server, under “Log”. Each takes one line until you click it. With `ANTASYNC_LOG_FILE`, those from before the last start are there
   as well.
 
-Under “Security” you can protect the page further:
+Under “Settings”, “Security” you can protect the page further:
 
 - **Passkeys** sign you in with fingerprint, face or PIN instead of the password. They need HTTPS and a server with a name, and
   belong to the name they were made under.
@@ -122,6 +122,9 @@ Do this as well if someone else may have been on the page.
 Name, email and notes are only for you. The apps do not get them, and unlike the files they are **not encrypted** on the server.
 They are personal data, so mention them in your privacy policy. Without the password, the page does not exist and new vaults
 are approved at once. Vaults that still wait at that point keep waiting.
+
+**Language:** the pages at `/admin` and `/account` are in English and German. They follow the language of the browser, or else are in
+English. Users can choose another one when they sign in, and in the settings.
 
 **Page for users:** at `/account`, users can sign in to see their storage and devices, search, look at, edit and download their
 files, make and withdraw links for downloads, lock out a device or another browser, or delete everything. It looks like the app. For this, the server has to send email.

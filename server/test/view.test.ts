@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-const dir = join(import.meta.dirname, '../site/account');
-const file: string = '../site/account/view.js';
-const { browserName, formatAge, formatSize, formatTime, sortEntries } = await import(file);
+const site = join(import.meta.dirname, '../site');
+// The pages follow the language of the browser. Node.js has the one of the system there.
+Object.defineProperty(globalThis, 'navigator', { value: { languages: ['en'] } });
+const files = { view: '../site/account/view.js', format: '../site/ui/format.js' };
+const { browserName, sortEntries } = await import(files.view);
+const { formatAge, formatSize, formatTime } = await import(files.format);
 
 test('the page for users writes sizes and times like the apps', () => {
   assert.deepEqual([0, 999, 31_000, 4_200_000].map(formatSize), ['0 bytes', '999 bytes', '31 KB', '4.2 MB']);
@@ -37,12 +40,13 @@ test('folders stay in front, and the name decides between equals', () => {
   assert.equal(paths('size', true), 'BAcab');
 });
 
-test('every icon that the page for users asks for exists', () => {
-  const source = readdirSync(dir).filter((name) => /^(index\.html|script\.js|icons\.js)$/.test(name)).map((name) => readFileSync(join(dir, name), 'utf8')).join('\n');
-  const icons = new Set([...readFileSync(join(dir, 'icons.svg'), 'utf8').matchAll(/ id="([^"]+)"/g)].map((match) => match[1]!));
+test('every icon that the pages ask for exists', () => {
+  const sources = ['account/index.html', 'account/script.js', 'account/icons.js', 'admin/index.html', 'admin/script.js'];
+  const source = sources.map((path) => readFileSync(join(site, path), 'utf8')).join('\n');
+  const icons = new Set([...readFileSync(join(site, 'ui/icons.svg'), 'utf8').matchAll(/ id="([^"]+)"/g)].map((match) => match[1]!));
   const used = [
     ...[...source.matchAll(/icons\.svg#([a-z0-9-]+)/g)].map((match) => match[1]!),
-    ...[...source.matchAll(/(?:icon|iconButton|tile)\('([a-z0-9-]+)'|name: '([a-z0-9-]+)'/g)].map((match) => match[1] ?? match[2]!),
+    ...[...source.matchAll(/(?:icon|iconButton|tile)\('([a-z0-9-]+)'|name: '([a-z0-9-]+)', label/g)].map((match) => match[1] ?? match[2]!),
     ...[...source.matchAll(/\['([a-z0-9-]+)', '#[0-9a-f]{6}'/g)].map((match) => `${match[1]}-filled`),
   ];
   assert.ok(used.length > 30);

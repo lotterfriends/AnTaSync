@@ -1,87 +1,6 @@
-/* The page for users, which looks like the app. The colors are those of app/lib/system_style.dart. */
-:root {
-  color-scheme: light dark;
-  --teal: #00696e;
-  --window: light-dark(#f4f4f4, #2d2d2d);
-  --content: light-dark(#fff, #242424);
-  --text: light-dark(#242424, #f2f2f2);
-  --soft: light-dark(#5b5b5b, #bebebe);
-  --rule: light-dark(#cfcfcf, #505050);
-  --field: light-dark(#858585, #8f8f8f);
-  --raised: light-dark(#e3e3e3, #3d3d3d);
-  --hover: light-dark(#0000000d, #ffffff12);
-  --tint: light-dark(#d9e9e9, #19393a);
-  --accent: light-dark(#00696e, #61a0a3);
-  --on-accent: light-dark(#fff, #000);
-  --red: light-dark(#b3261e, #ffb4a8);
-}
-
-* { box-sizing: border-box; min-width: 0; }
-[hidden] { display: none !important; }
-html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--content); color: var(--text); font: 15px/1.4 system-ui, Roboto, "Segoe UI", sans-serif; }
-h1, h2, p, ul { margin: 0; }
-h1 { font-size: 1.2rem; font-weight: 700; line-height: 1.3; }
-h2 { font-size: 1.2rem; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
-code { font: .94em ui-monospace, "Roboto Mono", monospace; overflow-wrap: anywhere; }
-a { color: var(--accent); }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.icon { flex: none; width: 24px; height: 24px; fill: currentColor; }
-.hint { color: var(--soft); font-size: .88em; }
-.error, #damaged { color: var(--red); }
-.error:empty, .sent:empty, #damaged:empty { display: none; }
-
-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 8px 18px; border: 0; border-radius: 8px; background: none; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
-@media (hover: hover) { button:hover { background: var(--hover); } }
-button:disabled { opacity: .5; cursor: default; }
-button.primary { background: var(--teal); color: #fff; }
-button.primary:hover { background: #00565a; }
-button.primary.danger { background: #b3261e; }
-button.primary.danger:hover { background: #971d16; }
-button.round { flex: none; width: 44px; padding: 0; border-radius: 50%; color: inherit; }
-.buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.start { justify-content: flex-start; }
-.fields { display: grid; gap: 18px; }
-.fields label, label.fields { display: grid; gap: 6px; font-weight: 600; }
-.fields .check { grid-template-columns: auto 1fr; gap: 12px; }
-.check input { width: 20px; min-height: 0; height: 20px; margin: 0; accent-color: var(--accent); }
-.check .hint { display: block; font-weight: 400; }
-input, select, textarea { width: 100%; min-height: 44px; padding: 9px 12px; border: 1px solid var(--field); border-radius: 6px; background: var(--content); color: inherit; font: inherit; font-size: 16px; font-weight: 400; }
-
-/* Signing in */
-#login { max-width: 420px; margin: 8vh auto 0; padding: 20px; }
-.brand { display: flex; align-items: center; gap: 14px; margin-bottom: 36px; font-size: 1.5rem; font-weight: 700; }
-.brand img { border-radius: 12px; }
-
-/* The pages, with the navigation at the side */
-#account { --below: 0px; display: grid; grid-template-columns: 200px 1fr; }
-#tabs { position: sticky; top: 0; height: 100dvh; padding: 8px; background: var(--window); border-right: 1px solid var(--rule); }
-#tabs button { display: flex; justify-content: flex-start; gap: 20px; width: 100%; margin-bottom: 2px; padding-inline: 16px; border-radius: 6px; color: inherit; font-weight: 400; }
-#tabs [aria-current] { background: var(--tint); }
-#tabs .icon { width: 20px; height: 20px; }
-.bar { display: flex; align-items: center; gap: 4px; min-height: 64px; padding: 10px 8px 6px 16px; }
-.bar:has(.round:not([hidden])) { padding-left: 6px; }
-.bar h1 { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.body { margin: 8px 16px; }
-form.body { max-width: 480px; }
-.snack:empty { display: none; }
-.snack { padding: 12px 18px; border-radius: 8px; background: light-dark(#323232, #e6e6e6); color: light-dark(#fff, #1c1c1c); overflow-wrap: anywhere; }
-main > .snack { position: fixed; z-index: 1; bottom: calc(var(--below) + 16px); right: 16px; left: 16px; max-width: 560px; margin-inline: auto; }
-/* Above the search. */
-main:has(#files:not([hidden]) > #browser:not([hidden])) > .snack { bottom: calc(var(--below) + 80px); }
-
-.tiles { padding: 0; list-style: none; }
-.tiles li { display: flex; align-items: center; gap: 16px; min-height: 60px; padding: 8px 8px 8px 16px; overflow-wrap: anywhere; }
-.tiles li > div:not(.buttons) { flex: 1; }
-.tiles .icon { color: var(--soft); }
-.tiles .buttons { flex: none; flex-wrap: nowrap; gap: 0; }
-.tiles li:has(> button:only-child) { padding: 0; }
-.tiles button:only-child:not(.round) { justify-content: flex-start; gap: 16px; width: 100%; min-height: 60px; padding: 8px 16px; border-radius: 0; color: inherit; font-weight: 400; text-align: left; }
-.tiles button .hint { display: block; }
-progress { appearance: none; display: block; width: 100%; max-width: 480px; height: 4px; margin: 6px 0; border: 0; border-radius: 2px; overflow: hidden; background: var(--raised); }
-progress::-webkit-progress-bar { background: var(--raised); }
-progress::-webkit-progress-value { background: var(--accent); }
-progress::-moz-progress-bar { background: var(--accent); }
+/* What only the page for users has, in addition to /ui/style.css. */
+#damaged { color: var(--red); }
+#damaged:empty { display: none; }
 
 /* Files */
 #files:not([hidden]) { display: flex; flex-direction: column; min-height: calc(100dvh - var(--below)); }
@@ -123,10 +42,10 @@ canvas.entry-icon { border-radius: 12%; }
 #search::-webkit-search-cancel-button { display: none; }
 #search::placeholder { color: var(--soft); opacity: 1; }
 
-/* Dialogs */
-dialog { width: min(500px, 100% - 32px); max-height: calc(100dvh - 32px); padding: 24px; border: 0; border-radius: 16px; background: var(--window); color: inherit; box-shadow: 0 8px 28px #0005; }
-dialog p { overflow-wrap: anywhere; }
-dialog::backdrop { background: #0008; }
+/* Above the search. */
+main:has(#files:not([hidden]) > #browser:not([hidden])) > .snack { bottom: calc(var(--below) + 80px); }
+
+/* Menus and the preview */
 #menu { position: fixed; margin: 0; width: max-content; min-width: 180px; max-width: min(320px, 100% - 16px); padding: 8px 0; border: 1px solid var(--rule); border-radius: 8px; }
 #menu::backdrop { background: none; }
 #menu ul { padding: 0; list-style: none; }
@@ -135,7 +54,6 @@ dialog::backdrop { background: #0008; }
 #menu [aria-current] { background: var(--tint); }
 #menu :focus-visible { outline-offset: -2px; }
 #menu-head { display: none; }
-#new-otp svg { width: 200px; background: #fff; border-radius: 8px; }
 #preview { width: min(900px, 100% - 32px); }
 #preview h2 { overflow-wrap: anywhere; }
 #preview img { display: block; max-width: 100%; max-height: 70dvh; margin-inline: auto; }
@@ -174,17 +92,8 @@ dialog::backdrop { background: #0008; }
 .markdown :is(th, td).right { text-align: right; }
 
 @media (max-width: 639px) {
-  /* The navigation is at the bottom, and menus come from there. */
-  body { font-size: 16px; }
-  h1 { font-size: 1.5rem; }
-  #account { --below: calc(80px + env(safe-area-inset-bottom)); display: block; padding-bottom: var(--below); }
-  #tabs { position: fixed; z-index: 1; top: auto; bottom: 0; left: 0; right: 0; display: flex; height: var(--below); padding: 12px 8px env(safe-area-inset-bottom); border: 0; }
-  #tabs button { flex: 1; flex-direction: column; justify-content: flex-start; gap: 4px; min-height: 0; margin: 0; padding: 0; font-size: 12px; font-weight: 600; }
-  #tabs button:hover, #tabs [aria-current] { background: none; }
-  #tabs .icon { width: 64px; height: 32px; padding: 4px 0; border-radius: 16px; }
-  #tabs [aria-current] .icon { background: var(--tint); }
+  /* Menus come from the bottom. */
   #trail { display: none; }
-  .bar { padding-top: 14px; }
   #entries.grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
   #menu { inset: auto 0 0 !important; width: 100%; max-width: none; max-height: 80dvh; padding: 16px 0 calc(12px + env(safe-area-inset-bottom)); border: 0; border-radius: 28px 28px 0 0; }
   #menu::backdrop { background: #0008; }
