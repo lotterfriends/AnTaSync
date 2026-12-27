@@ -7,6 +7,7 @@ export 'src/config.dart';
 export 'src/crypto.dart' show VaultKeys, DecryptionException, decodeRecoveryKey;
 export 'src/engine.dart';
 export 'src/file_manager.dart';
+export 'src/files.dart' show FileInfo;
 export 'src/manifest.dart';
 export 'src/pairing.dart';
 export 'src/sync_loop.dart';

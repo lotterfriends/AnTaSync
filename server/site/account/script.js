@@ -1,4 +1,5 @@
-import { decodeRecoveryKey, VaultKeys } from './vault.js';
+import { renderMarkdown } from './markdown.js';
+import { CHUNK_SIZE, decodeRecoveryKey, VaultKeys } from './vault.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const ask = $('#ask');
@@ -8,10 +9,13 @@ const unlock = $('#unlock');
 const browser = $('#browser');
 const preview = $('#preview');
 
-/** Other kinds of files could run scripts with the rights of this page, so they are only downloaded. */
-const PICTURES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif' };
-const TEXTS = new Set(['txt', 'md', 'csv', 'log', 'json', 'xml', 'yaml', 'yml', 'ini', 'conf', 'toml']);
+/** Only shown as `<img>`, where nothing in the file can run. Other kinds of files are downloaded. */
+const PICTURES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', svg: 'image/svg+xml' };
+/** As in app/lib/text_page.dart. */
+const MARKDOWN = new Set(['md', 'markdown']);
+const TEXTS = new Set(['txt', 'text', 'csv', 'tsv', 'log', 'json', 'xml', 'yaml', 'yml', 'ini', 'conf', 'cfg', 'toml', 'properties', 'env']);
 const MAX_PREVIEW = 20e6;
+const MAX_EDIT = 1e6;
 
 /** The code that was asked for. Kept in the tab, because a phone may drop the page while the user looks at the email. */
 const pending = {
@@ -27,6 +31,13 @@ let vault;
 let keys;
 let files = [];
 let folder = '';
+/** The latest version by file id, undefined if it is damaged, and how far the changes of the server are known. */
+let known = new Map();
+let cursor = 0;
+/** What the preview shows: the version `file` and, for a text, `text`, `lineEnd`, `editable` and, while editing, `editor`. */
+let opened;
+/** Counts the files that were clicked, so that one that loads slowly does not take the place of a later one. */
+let clicks = 0;
 
 class Failure extends Error {}
 
@@ -35,12 +46,14 @@ const MESSAGES = {
   'too-many-requests': 'You asked for too many codes. Please wait an hour.',
   'mail-off': 'This server cannot send email at the moment, so nobody can sign in here. Please ask its operator.',
   'not-approved': 'The operator of this server has to approve you first.',
+  'quota-exceeded': 'There is no room left for this in your storage.',
+  'storage-full': 'The server is out of storage.',
 };
 
 async function send(method, path, body) {
   let res;
   try {
-    res = await fetch(`/v1/account${path}`, { method, body: body && JSON.stringify(body) });
+    res = await fetch(`/v1/account${path}`, { method, body: body instanceof Uint8Array ? body : body && JSON.stringify(body) });
   } catch {
     throw new Failure('The server cannot be reached.');
   }
@@ -48,7 +61,10 @@ async function send(method, path, body) {
   const { error, detail } = await res.json().catch(() => ({}));
   if (error in MESSAGES) throw new Failure(MESSAGES[error]);
   if (detail === 'email') throw new Failure('This is not an email address.');
+  if (error === 'conflict') throw Object.assign(new Failure('This file was changed in the meantime.'), { code: error });
   if (res.status === 401) {
+    // Signing in would close the file, and the text would be lost.
+    if (isUnsaved()) throw new Failure('You are not signed in any more. Copy your text, then reload the page and sign in again.');
     showLogin();
     throw new Failure('Please sign in again.');
   }
@@ -92,7 +108,10 @@ function element(tag, properties = {}, ...children) {
 
 function forget() {
   keys = undefined;
+  clicks++;
   files = [];
+  known = new Map();
+  cursor = 0;
   folder = '';
   preview.close();
   unlock.reset();
@@ -227,7 +246,9 @@ unlock.addEventListener('submit', (event) => {
     if (!match) throw new Failure('This is the recovery key of another vault.');
     if (match !== vault) await show(match);
     if (!vault.approved) throw new Failure(MESSAGES['not-approved']);
-    await listFiles(derived);
+    known = new Map();
+    cursor = 0;
+    await refresh(derived);
     keys = derived;
     unlock.reset();
     await show(vault);
@@ -235,22 +256,36 @@ unlock.addEventListener('submit', (event) => {
   });
 });
 
-async function listFiles(derived) {
-  /** The latest version by file. A file that changes meanwhile comes again on a later page. */
-  const found = new Map();
-  for (let since = 0, more = true; more; ) {
-    const page = await get(`/vaults/${derived.vaultId}/changes?since=${since}`);
-    const opened = await Promise.allSettled(page.changes.map((change) => derived.openVersion(change)));
-    opened.forEach(({ value }, i) => found.set(page.changes[i].fileId, value));
-    ({ cursor: since, more } = page);
+/** Fetches what has changed since the last time. Returns whether there was anything. */
+async function refresh(derived) {
+  const before = cursor;
+  for (let more = true; more; ) {
+    const page = await get(`/vaults/${derived.vaultId}/changes?since=${cursor}`);
+    const versions = await Promise.allSettled(page.changes.map((change) => derived.openVersion(change)));
+    versions.forEach(({ value }, i) => {
+      const { fileId } = page.changes[i];
+      // An older version than before must come from the server, not from a device.
+      known.set(fileId, value?.rev < known.get(fileId)?.rev ? undefined : value);
+    });
+    ({ cursor, more } = page);
   }
-  const latest = [...found.values()];
-  files = latest.filter((file) => file && !file.deleted);
-  const damaged = latest.filter((file) => !file).length;
+  updateFiles();
+  return cursor !== before;
+}
+
+function updateFiles() {
+  const versions = [...known.values()];
+  files = versions.filter((file) => file && !file.deleted);
+  const damaged = versions.filter((file) => !file).length;
   $('#damaged').textContent = damaged ? `${damaged} files are damaged or were altered on the server, and are not shown.` : '';
 }
 
+const nameOf = (file) => file.path.split('/').at(-1);
+const typeOf = (file) => nameOf(file).split('.').at(-1).toLowerCase();
+
 function openFolder(path) {
+  // The folder may be gone, together with the ones above it.
+  while (path && !files.some((file) => file.path.startsWith(`${path}/`))) path = path.split('/').slice(0, -1).join('/');
   folder = path;
   const depth = path ? path.split('/').length : 0;
   const folders = new Map();
@@ -278,24 +313,26 @@ function openFolder(path) {
       button.addEventListener('click', () => openFolder(path ? `${path}/${name}` : name));
       return element('li', {}, button, element('span', { className: 'seen', textContent: count === 1 ? '1 file' : `${count} files` }));
     }),
-    ...here.sort((a, b) => byName(a.path, b.path)).map((file) => fileRow(file, file.path.split('/').at(-1))),
+    ...here.sort((a, b) => byName(a.path, b.path)).map((file) => fileRow(file, nameOf(file))),
   );
   $('#no-files').hidden = files.length > 0;
 }
 
 function fileRow(file, name) {
-  const type = name.split('.').at(-1).toLowerCase();
-  const buttons = element('div', { className: 'buttons' });
-  if (file.size <= MAX_PREVIEW && (type in PICTURES || TEXTS.has(type))) {
-    const view = element('button', { type: 'button', textContent: 'View' });
-    view.addEventListener('click', () => attempt(browser, () => openPreview(file, name, PICTURES[type])));
-    buttons.append(view);
-  }
+  const open = element('button', { type: 'button', className: 'entry', textContent: name });
+  open.addEventListener('click', () => attempt(browser, () => openFile(file.fileId)));
   const download = element('button', { type: 'button', textContent: 'Download' });
-  download.addEventListener('click', () => attempt(browser, () => save(file, name)));
-  buttons.append(download);
+  download.addEventListener('click', () => attempt(browser, async () => save(await latest(file.fileId))));
   const details = element('p', { className: 'seen', textContent: `${formatSize(file.size)}, ${formatTime(file.modified)}` });
-  return element('li', {}, element('div', {}, element('p', { className: 'entry', textContent: name }), details), buttons);
+  return element('li', {}, element('div', {}, open, details), element('div', { className: 'buttons' }, download));
+}
+
+/** The file as it is on the server now. It may have changed since the list was loaded. */
+async function latest(fileId) {
+  if (await refresh(keys)) openFolder(folder);
+  const file = known.get(fileId);
+  if (!file || file.deleted) throw new Failure('This file no longer exists.');
+  return file;
 }
 
 /** Fetches and decrypts a file. Each part is checked, so what comes out is what a device of the user put in. */
@@ -322,30 +359,200 @@ async function fetchFile(file, type) {
   return new Blob(parts, { type });
 }
 
-async function save(file, name) {
+async function save(file) {
   const url = URL.createObjectURL(await fetchFile(file, 'application/octet-stream'));
-  element('a', { href: url, download: name }).click();
+  element('a', { href: url, download: nameOf(file) }).click();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-async function openPreview(file, name, pictureType) {
-  const blob = await fetchFile(file, pictureType ?? 'text/plain');
-  const content = $('#content');
-  if (pictureType) {
-    const url = URL.createObjectURL(blob);
-    const picture = element('img', { alt: name });
-    picture.addEventListener('load', () => URL.revokeObjectURL(url));
-    picture.src = url;
-    content.replaceChildren(picture);
-  } else {
-    content.replaceChildren(element('pre', { textContent: await blob.text() }));
-  }
-  $('#preview-title').textContent = name;
+// --- Looking at files and editing them ---
+
+/** Shows what the browser can show, and downloads everything else. */
+async function openFile(fileId) {
+  const click = ++clicks;
+  const file = await latest(fileId);
+  const type = typeOf(file);
+  const isText = TEXTS.has(type) || MARKDOWN.has(type);
+  if (file.size > MAX_PREVIEW || !(isText || type in PICTURES)) return save(file);
+  const blob = await fetchFile(file, PICTURES[type] ?? 'text/plain');
+  const content = isText ? readText(await blob.arrayBuffer()) : {};
+  if (click !== clicks || preview.open) return;
+  opened = { file, ...content };
+  showOpened(isText ? undefined : blob);
+  $('.error', preview).textContent = '';
+  $('.sent', preview).textContent = isText && !opened.editable ? opened.reason : '';
   preview.showModal();
 }
 
-$('[name=close]', preview).addEventListener('click', () => preview.close());
-preview.addEventListener('close', () => $('#content').replaceChildren());
+/** Some texts are only shown, because saving would damage them. `reason` says why. */
+function readText(bytes) {
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    // A text area only knows \n.
+    const lineEnds = new Set(text.match(/\r\n?|\n/g));
+    const reason =
+      bytes.byteLength > MAX_EDIT
+        ? 'This file is too large to edit it here.'
+        : lineEnds.size > 1
+          ? 'This file has several kinds of line ends, so it cannot be edited here.'
+          : undefined;
+    return { text: text.replace(/\r\n?/g, '\n'), lineEnd: [...lineEnds][0] ?? '\n', editable: !reason, reason };
+  } catch {
+    return { text: new TextDecoder().decode(bytes), editable: false, reason: 'This file is not in UTF-8, so it cannot be edited here.' };
+  }
+}
+
+/** Shows the opened file, to be looked at. `picture` is its content, if it is one. */
+function showOpened(picture) {
+  const { file, text, editable } = opened;
+  opened.editor = undefined;
+  $('#preview-title').textContent = nameOf(file);
+  $('[name=edit]', preview).hidden = !editable;
+  $('[name=save]', preview).hidden = true;
+  $('[name=close]', preview).textContent = 'Close';
+  $('#content').replaceChildren(picture ? pictureOf(picture, nameOf(file)) : textOf(file, text));
+}
+
+function pictureOf(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const picture = element('img', { alt: name });
+  const done = () => URL.revokeObjectURL(url);
+  picture.addEventListener('load', done);
+  picture.addEventListener('error', () => {
+    done();
+    picture.replaceWith('The browser cannot show this picture.');
+  });
+  picture.src = url;
+  return picture;
+}
+
+const textOf = (file, text) =>
+  MARKDOWN.has(typeOf(file)) && file.size <= MAX_EDIT
+    ? element('div', { className: 'markdown', tabIndex: 0 }, ...renderMarkdown(text.replace(/^\uFEFF/, '')))
+    : element('pre', { textContent: text, tabIndex: 0 });
+
+function startEditing() {
+  const editor = element('textarea', { value: opened.text, spellcheck: false });
+  editor.setAttribute('aria-labelledby', 'preview-title');
+  opened.editor = editor;
+  $('.sent', preview).textContent = '';
+  $('[name=edit]', preview).hidden = true;
+  $('[name=save]', preview).hidden = false;
+  $('[name=close]', preview).textContent = 'Cancel';
+  $('#content').replaceChildren(editor);
+  editor.setSelectionRange(0, 0);
+  editor.focus();
+  editor.scrollTop = 0;
+}
+
+const isUnsaved = () => opened?.editor !== undefined && opened.editor.value !== opened.text;
+
+async function saveText() {
+  const current = opened;
+  const { file, editor, lineEnd } = current;
+  const text = editor.value;
+  editor.readOnly = true;
+  try {
+    const saved = await storeFile(file, new TextEncoder().encode(text.replaceAll('\n', lineEnd)));
+    openFolder(folder);
+    // Some browsers let the back button of a phone close the page in any case.
+    if (opened !== current) return;
+    Object.assign(opened, { file: saved, text });
+    showOpened();
+    $('.sent', preview).textContent =
+      saved.path === file.path
+        ? 'Saved. Your devices get the change with their next sync.'
+        : `The file was changed elsewhere in the meantime. Your text is next to it, as “${nameOf(saved)}”.`;
+  } finally {
+    editor.readOnly = false;
+  }
+}
+
+/**
+ * Encrypts and uploads a new version of `file`, and returns it. If someone else changed the file since it was opened, both
+ * are kept, as the apps do it.
+ */
+async function storeFile(file, content) {
+  const chunks = [];
+  for (let start = 0; start < content.length; start += CHUNK_SIZE) {
+    const { id, sealed } = await keys.sealChunk(content.subarray(start, start + CHUNK_SIZE));
+    await send('PUT', `/vaults/${vault.vaultId}/chunks/${id}`, sealed);
+    chunks.push(id);
+  }
+  const next = { ...file, size: content.length, modified: Date.now(), chunks, device: 'Browser' };
+  try {
+    return await commit(next);
+  } catch (problem) {
+    if (problem.code !== 'conflict') throw problem;
+  }
+  await refresh(keys);
+  const current = known.get(file.fileId);
+  // The answer to an earlier attempt was lost.
+  if (current && !current.deleted && current.chunks.join() === chunks.join()) return current;
+  // A change beats a deletion.
+  if (current?.deleted) return commit({ ...next, rev: current.rev });
+  const path = conflictPath(file.path);
+  return commit({ ...next, path, fileId: await keys.fileId(path), rev: 0, extra: {} });
+}
+
+/** Stores the version that follows `file.rev`. */
+async function commit(file) {
+  const rev = file.rev + 1;
+  const meta = await keys.sealVersion(file.fileId, rev, file);
+  await send('PUT', `/vaults/${vault.vaultId}/files/${file.fileId}`, { baseRev: file.rev, meta, chunks: file.chunks });
+  const stored = { ...file, rev, deleted: false };
+  known.set(file.fileId, stored);
+  updateFiles();
+  return stored;
+}
+
+function conflictPath(path) {
+  const two = (number) => String(number).padStart(2, '0');
+  const now = new Date();
+  const day = [now.getFullYear(), two(now.getMonth() + 1), two(now.getDate())].join('-');
+  const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map(two).join('-');
+  const [, parent, stem, extension = ''] = /^(.*\/)?([^/]+?)(\.[^./]*)?$/s.exec(path);
+  const end = ` (conflict Browser ${day} ${time})${extension}`;
+  // The devices cannot create longer names.
+  const letters = Array.from(stem);
+  while (letters.length > 1 && new TextEncoder().encode(letters.join('') + end).length > 255) letters.pop();
+  return `${parent ?? ''}${letters.join('')}${end}`;
+}
+
+/** Leaves the editor first, then the file. */
+function leave() {
+  if (isUnsaved() && !confirm('Close without saving your changes?')) return;
+  if (opened?.editor) showOpened();
+  else preview.close();
+}
+
+$('[name=edit]', preview).addEventListener('click', startEditing);
+$('[name=save]', preview).addEventListener('click', () => attempt(preview, saveText));
+$('[name=close]', preview).addEventListener('click', leave);
+preview.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    // Not while saving.
+    if (!$('[name=close]', preview).disabled) leave();
+  } else if (event.key === 's' && (event.ctrlKey || event.metaKey) && opened?.editor) {
+    event.preventDefault();
+    $('[name=save]', preview).click();
+  }
+});
+// The back button of a phone.
+preview.addEventListener('cancel', (event) => {
+  const isSaving = $('[name=close]', preview).disabled;
+  if (!isSaving && !isUnsaved()) return;
+  event.preventDefault();
+  if (!isSaving) leave();
+});
+preview.addEventListener('close', () => {
+  opened = undefined;
+  $('#content').replaceChildren();
+});
+window.addEventListener('beforeunload', (event) => {
+  if (isUnsaved()) event.preventDefault();
+});
 
 async function start() {
   try {

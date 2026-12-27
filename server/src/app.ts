@@ -1,41 +1,36 @@
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
 import { createAccount } from './account.ts';
 import { createAdmin } from './admin.ts';
-import { bad, bearer, HttpError, ID, readBody, readJson, sameSecret, sendChunk, sendJson, VAULT_ID } from './http.ts';
+import {
+  bad,
+  BASE64URL,
+  bearer,
+  counter,
+  HttpError,
+  ID,
+  idList,
+  readJson,
+  receiveChunk,
+  receiveVersion,
+  sameSecret,
+  sendChunk,
+  sendJson,
+  text,
+  VAULT_ID,
+} from './http.ts';
 import { cleanCode } from './invitation.ts';
 import { Mail } from './mail.ts';
 import type { Site } from './site.ts';
 import { DeviceExistsError, QuotaError, UserLimitError, type ChangePage, type Device, type Store } from './store.ts';
 
+export { MAX_CHUNK_BYTES } from './http.ts';
 export const PROTOCOL_VERSION = 1;
-/** 4 MiB plaintext + 12 byte nonce + 16 byte tag. */
-export const MAX_CHUNK_BYTES = 4 * 1024 * 1024 + 28;
-const MAX_META_BYTES = 32 * 1024 * 1024;
 const MAX_IDS_PER_CHECK = 10_000;
 const MAX_WAIT_SECONDS = 50;
 const INVITE_TTL_MS = 15 * 60 * 1000;
 
 const DEVICE_ID = VAULT_ID;
 const EPOCH = /^[0-9a-f]{0,32}$/;
-const BASE64URL = /^[A-Za-z0-9_-]+$/;
-
-function text(body: Record<string, unknown>, key: string, pattern: RegExp, maxLength = 1024): string {
-  const value = body[key];
-  if (typeof value !== 'string' || value.length > maxLength || !pattern.test(value)) throw bad(key);
-  return value;
-}
-
-function idList(body: Record<string, unknown>, key: string): string[] {
-  const value = body[key];
-  if (!Array.isArray(value) || !value.every((id): id is string => typeof id === 'string' && ID.test(id))) throw bad(key);
-  return value;
-}
-
-function counter(value: unknown, name: string): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw bad(name);
-  return value;
-}
-
 export interface App {
   handler: RequestListener;
   /** Ends all waiting change requests, so that the server can shut down. */
@@ -225,11 +220,7 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
     if (collection === 'chunks' && parts.length === 3) {
       if (!ID.test(id)) throw bad('chunkId');
       if (req.method === 'PUT') {
-        const data = await readBody(req, MAX_CHUNK_BYTES);
-        if (data.length <= 28) throw bad('chunk');
-        await store.putChunk(vaultId, id, data);
-        res.writeHead(204).end();
-        return;
+        return receiveChunk(req, res, store, vaultId, id);
       }
       if (req.method === 'GET') {
         return sendChunk(res, store, vaultId, id);
@@ -239,19 +230,9 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
     if (collection === 'files') {
       if (!ID.test(id)) throw bad('fileId');
       if (parts.length === 3 && req.method === 'PUT') {
-        const body = await readJson(req, MAX_META_BYTES);
-        const result = await store.commit(
-          vaultId,
-          id,
-          counter(body['baseRev'], 'baseRev'),
-          text(body, 'meta', BASE64URL, MAX_META_BYTES),
-          idList(body, 'chunks'),
-        );
-        if (result.status === 'no-vault') throw new HttpError(401, 'unauthorized');
-        if (result.status === 'conflict') throw new HttpError(409, 'conflict', { rev: result.rev });
-        if (result.status === 'missing-chunks') throw new HttpError(422, 'missing-chunks', { missing: result.missing });
+        await receiveVersion(req, res, store, vaultId, id);
         notify(vaultId);
-        return sendJson(res, 200, { rev: result.rev, seq: result.seq });
+        return;
       }
       if (parts.length === 3 && req.method === 'GET') {
         const current = await store.current(vaultId, id);
