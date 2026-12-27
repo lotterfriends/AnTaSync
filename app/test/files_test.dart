@@ -6,6 +6,7 @@ import 'package:antasync/main.dart';
 import 'package:antasync_core/antasync_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 void main() {
   testWidgets('the file view browses, renames and deletes, and the appearance can be set', (tester) async {
@@ -182,7 +183,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete').last);
     await tester.pumpAndSettle();
-    expect(Directory('${home.path}/files').listSync().map((e) => e.path.split('/').last), ['Work']);
+    expect(Directory('${home.path}/files').listSync().map((entry) => p.basename(entry.path)), ['Work']);
     expect(find.text('AnTaSync'), findsOneWidget);
 
     await tester.tap(find.text('Work'));
