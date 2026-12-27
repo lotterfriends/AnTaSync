@@ -325,6 +325,7 @@ String _describe(SyncStatus status) => switch (status.problem) {
     'The server is behind its earlier state, for example after a restored backup. "antasync reset" compares again.',
   SyncProblem.damagedData => 'Unexpected data from the server: ${status.detail}',
   SyncProblem.serverError => switch (status.detail) {
+    '507 user-limit' => 'The server takes no more users. Please ask its operator.',
     '403 invalid-invite' => 'The invite has expired, was already used or belongs to another vault.',
     '200 protocol-mismatch' => 'AnTaSync and the server do not match. Please update both.',
     '200 not-antasync' => 'There is no AnTaSync server at this address.',
