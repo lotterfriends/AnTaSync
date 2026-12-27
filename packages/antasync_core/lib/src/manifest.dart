@@ -31,6 +31,16 @@ class Manifest {
   /// Fields of a newer version of the protocol. They are kept when this device changes the file.
   final Map<String, Object?> extra;
 
+  Manifest withPath(String path) => Manifest(
+    path: path,
+    size: size,
+    modifiedMs: modifiedMs,
+    chunks: chunks,
+    device: device,
+    deleted: deleted,
+    extra: extra,
+  );
+
   static const _known = {'path', 'size', 'modified', 'chunks', 'device', 'deleted'};
 
   /// Equal for equal content, because chunk ids are content hashes.
@@ -74,6 +84,9 @@ class Manifest {
 const reservedPrefix = '.antasync';
 
 const _ignoredNames = {'.DS_Store', 'Thumbs.db', 'desktop.ini', '.directory'};
+
+/// Marks a shared folder, and contains its id. So it is found again after it was moved or renamed.
+const folderMarker = '$reservedPrefix-folder';
 
 bool isIgnoredName(String name) => name.startsWith(reservedPrefix) || _ignoredNames.contains(name);
 

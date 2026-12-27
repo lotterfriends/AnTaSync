@@ -54,14 +54,14 @@ const isAlwaysShown = (path: string): boolean =>
 export function loadSite(legalDir: string, show = { homepage: true, admin: false, account: false }): Site {
   const contents = new Map<string, Buffer>();
   for (const [path, base64] of Object.entries(readSiteFiles())) {
-    // People who were invited come to /join/.
+    // People who were invited come to /join/, and those a folder was shared with to /folder/.
     const shown =
       isAlwaysShown(path) ||
       (path.startsWith('/admin/') || path.startsWith('/join/')
         ? show.admin
         : path.startsWith('/account/')
           ? show.account
-          : show.homepage);
+          : show.homepage || (path.startsWith('/folder/') && (show.admin || show.account)));
     if (shown) contents.set(path, Buffer.from(base64, 'base64'));
   }
   if (show.homepage) {

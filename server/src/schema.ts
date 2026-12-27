@@ -1,7 +1,7 @@
 import type { Database } from './database.ts';
 
 /** Raise it with every change of the tables, and add the step from the version before to `createSchema`. */
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 9;
 
 const DIALECTS = {
   sqlite: { id: 'TEXT', hash: 'BLOB', int: 'INTEGER', text: 'TEXT', words: 'TEXT', table: 'STRICT', keyed: 'STRICT, WITHOUT ROWID' },
@@ -44,6 +44,8 @@ export async function createSchema(db: Database): Promise<void> {
   if (before < 4 && !(await hasColumn(db, 'vaults', 'email_confirmed'))) {
     await db.run(`ALTER TABLE vaults ADD COLUMN email_confirmed ${int}`);
   }
+  // Version 8: a shared folder is a vault of its own without devices. It belongs to the vault that pays for its room.
+  if (before < 8 && !(await hasColumn(db, 'vaults', 'owner_id'))) await db.run(`ALTER TABLE vaults ADD COLUMN owner_id ${id}`);
   await db.run(`CREATE TABLE IF NOT EXISTS devices (
     id ${id} PRIMARY KEY, vault_id ${id} NOT NULL, token_hash ${hash} NOT NULL UNIQUE, enc_name ${text} NOT NULL,
     created_at ${int} NOT NULL, last_seen ${int} NOT NULL,
@@ -81,7 +83,7 @@ export async function createSchema(db: Database): Promise<void> {
     PRIMARY KEY (vault_id, id),
     FOREIGN KEY (vault_id) REFERENCES vaults (id)
   ) ${keyed}`);
-  // Version 7: links for downloads. `id` is the hash of the token that whoever has the link shows. `content` is only
+  // Version 9: links for downloads. `id` is the hash of the token that whoever has the link shows. `content` is only
   // readable with the link, `info` only for the vault. `expires_at` is NULL for a link without an end.
   await db.run(`CREATE TABLE IF NOT EXISTS shares (
     id ${id} PRIMARY KEY, vault_id ${id} NOT NULL, info ${text} NOT NULL, content ${text} NOT NULL,
@@ -115,6 +117,22 @@ export async function createSchema(db: Database): Promise<void> {
   await db.run(`CREATE TABLE IF NOT EXISTS invitations (
     id ${id} PRIMARY KEY, code_hash ${id} NOT NULL UNIQUE, email ${words} NOT NULL, name ${words} NOT NULL, quota ${int},
     created_at ${int} NOT NULL, expires_at ${int} NOT NULL
+  ) ${table}`);
+  // The vaults that take part in a shared folder, the owner included. `active` is 0 until the owner has let someone in who
+  // was invited by email. Texts that do not apply are empty.
+  await db.run(`CREATE TABLE IF NOT EXISTS folder_members (
+    folder_id ${id} NOT NULL, vault_id ${id} NOT NULL, member_id ${id} NOT NULL UNIQUE, active ${int} NOT NULL,
+    sealed ${text} NOT NULL, enc_name ${text} NOT NULL, public_key ${text} NOT NULL, grant_box ${text} NOT NULL,
+    email ${words} NOT NULL, created_at ${int} NOT NULL,
+    PRIMARY KEY (folder_id, vault_id),
+    FOREIGN KEY (folder_id) REFERENCES vaults (id),
+    FOREIGN KEY (vault_id) REFERENCES vaults (id)
+  ) ${table}`);
+  // Links and emails that let others into a shared folder. `box` is empty for an email.
+  await db.run(`CREATE TABLE IF NOT EXISTS folder_invites (
+    id ${id} PRIMARY KEY, folder_id ${id} NOT NULL, token_hash ${id} NOT NULL UNIQUE, box ${text} NOT NULL,
+    email ${words} NOT NULL, created_at ${int} NOT NULL, expires_at ${int} NOT NULL,
+    FOREIGN KEY (folder_id) REFERENCES vaults (id)
   ) ${table}`);
   // What the operator entered on the admin page, as JSON. It may be longer than a value in `info`.
   await db.run(`CREATE TABLE IF NOT EXISTS settings (name ${id} PRIMARY KEY, value ${words} NOT NULL) ${table}`);

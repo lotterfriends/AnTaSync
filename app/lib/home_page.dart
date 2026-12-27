@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:antasync_core/antasync_core.dart';
@@ -8,15 +9,20 @@ import 'desktop.dart';
 import 'devices_page.dart';
 import 'files_view.dart';
 import 'folder_picker.dart';
+import 'links.dart';
 import 'messages.dart';
 import 'recovery_page.dart';
+import 'sharing_pages.dart';
 import 'versions_page.dart';
 
 /// The app after the setup: files, devices, and the state of the sync with the settings.
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.controller});
+  const HomePage({super.key, required this.controller, this.links});
 
   final AppController controller;
+
+  /// Links that open the app, which can be invitations to shared folders.
+  final AppLinks? links;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -26,6 +32,36 @@ class _HomePageState extends State<HomePage> {
   static const _status = 2;
   int _selected = 0;
   final _files = GlobalKey<FilesViewState>();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.links?.addListener(_openLink);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openLink());
+  }
+
+  @override
+  void dispose() {
+    widget.links?.removeListener(_openLink);
+    super.dispose();
+  }
+
+  void _openLink() {
+    if (!mounted) return;
+    final link = widget.links?.take(FolderLink.tryParse);
+    if (link == null) return;
+    unawaited(
+      Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => AcceptPage(controller: widget.controller, link: link),
+        ),
+      ),
+    );
+  }
+
+  /// What waits for the user on the page with the state of the sync.
+  int get _news => widget.controller.status.issues.length + widget.controller.status.requests.length;
 
   @override
   Widget build(BuildContext context) {
@@ -57,8 +93,8 @@ class _HomePageState extends State<HomePage> {
                         for (final (i, (icon, label)) in destinations.indexed)
                           NavigationDestination(
                             icon: Badge.count(
-                              count: controller.status.issues.length,
-                              isLabelVisible: i == _status && controller.status.issues.isNotEmpty,
+                              count: _news,
+                              isLabelVisible: i == _status && _news > 0,
                               child: Icon(icon),
                             ),
                             label: label,
@@ -244,6 +280,14 @@ class StatusView extends StatelessWidget {
       body: PageBody(
         children: [
           _StatusCard(controller: controller),
+          for (final path in status.requests)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.person_add_alt),
+                title: Text('Someone wants to get into “$path”'),
+                onTap: () => openSharedFolder(context, controller, path),
+              ),
+            ),
           if (status.issues.isNotEmpty) _IssuesCard(status.issues),
           const SizedBox(height: 8),
           ListTile(
@@ -257,6 +301,12 @@ class StatusView extends StatelessWidget {
             title: const Text('Versions'),
             subtitle: const Text('Bring back older and deleted files'),
             onTap: () => _open(context, FilesPage(controller: controller)),
+          ),
+          ListTile(
+            leading: const Icon(Icons.folder_shared_outlined),
+            title: const Text('Shared folders'),
+            subtitle: const Text('Work on files together with others'),
+            onTap: () => _open(context, SharedFoldersPage(controller: controller)),
           ),
           _StorageTile(vault: vault, lastSync: status.lastSync, onRoomMade: controller.syncNow),
           const Divider(),
@@ -345,7 +395,8 @@ class _DeleteServerDataDialogState extends State<_DeleteServerDataDialog> {
           const Text(
             'All files, older versions, deleted files and devices of your vault are erased on the server at once. '
             'This cannot be undone, not even with the recovery key.\n\n'
-            'The files in the synced folders stay on every device, but are no longer synced.',
+            'The files in the synced folders stay on every device, but are no longer synced. That also goes for the '
+            'folders you share with others.',
           ),
           TextField(
             autofocus: true,

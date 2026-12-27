@@ -202,6 +202,10 @@ test('the browser decrypts what docs/PROTOCOL.md describes', async () => {
   assert.deepEqual(await keys.openVersion({ fileId: v.fileId, rev: 8, meta }), next);
   await assert.rejects(keys.openVersion({ fileId: v.fileId, rev: 9, meta }));
 
+  const shared = await keys.openFolder({ folderId: v.folder.id, sealed: v.folder.place.sealed });
+  assert.deepEqual([shared.path, shared.keys.vaultId], ['Reisen/Rom', v.folder.id]);
+  await assert.rejects(keys.openFolder({ folderId: hex(), sealed: v.folder.place.sealed }));
+
   assert.equal(await keys.openDeviceName(v.deviceName.deviceId, v.deviceName.sealed), v.deviceName.name);
   assert.equal(await keys.openDeviceName(hex(), v.deviceName.sealed), undefined);
 });

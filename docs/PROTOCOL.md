@@ -28,6 +28,10 @@ All keys are derived from the master key with HKDF-SHA256, with `salt = "antasyn
 | `metadata`    | 32     | AES-256-GCM for metadata                               |
 | `device-name` | 32     | AES-256-GCM for device names                           |
 | `share-info`  | 32     | AES-256-GCM for what the vault notes about its links   |
+| `folder`      | 32     | AES-256-GCM for the entries of shared folders          |
+
+A [shared folder](#shared-folders) has a master key of its own, with the same labels, and `folder-member` (32 bytes,
+AES-256-GCM) for the names of its members.
 
 ## Encryption
 
@@ -143,6 +147,8 @@ Clients should only make a link if their files match the current versions on the
 All paths start with `/v1`. Except for `health`, `join` and `shared`, requests carry the header
 `Authorization: Bearer <token>`. Bodies are JSON, except for chunks. Clients only use HTTPS (exceptions: the
 local machine, or explicit consent of the user) and do not follow redirects.
+
+The requests for shared folders are described [below](#shared-folders).
 
 | Request                               | Body                                   | Response                                                           |
 | ------------------------------------- | -------------------------------------- | ------------------------------------------------------------------ |
@@ -269,3 +275,100 @@ A deleted file keeps its revisions. If it is created again, `baseRev` continues 
 No client may overwrite a change it did not know about. When both sides changed, the AnTaSync clients keep the
 server's version under the old name and put their own next to it as `name (conflict <device> <time>).ext`. A
 change beats a deletion.
+
+## Shared folders
+
+Several vaults can take part in the same folder, and all of them can change it. A shared folder is like a vault of its own:
+it has a random master key, all keys above are derived from it, and its id is its `vault-id`. The paths of its files start at
+the folder. It has no devices. Instead, the devices of every vault that takes part, its members, use it with their own token.
+
+The vault that created a folder owns it. What the folder takes up counts towards the storage limit of the owner. When the
+owner is deleted, so is the folder.
+
+The files of a folder are read and written with the same requests as those of a vault, below `/v1/folders/:folderId`: `GET
+/changes`, and everything below `/files` and `/chunks`. In addition, `DELETE /files/:fileId/history` deletes the older versions
+of one file, also the last content of a deleted one. It exists for vaults, too.
+
+| Request                                        | Body                                   | Response                                      |
+| ---------------------------------------------- | -------------------------------------- | --------------------------------------------- |
+| `GET /folders`                                 |                                        | `{folders: [{folderId, memberId, owner, active, sealed, grant, waiting}], tag}`. `waiting` counts those who want to get in |
+| `POST /folders`                                | `{folderId, memberId, sealed, encName}` | 201. Creates a folder that belongs to the vault |
+| `PUT /folders/:folderId`                       | `{before, sealed, encName}`            | 204. Replaces the own entry if it is still `before` |
+| `DELETE /folders/:folderId`                    |                                        | 204. Leaves the folder. If it is the owner, deletes it for everyone |
+| `GET /folders/:folderId/members`               |                                        | `{members: [{memberId, encName, owner, active, email, publicKey}], invites: [{id, email, createdAt, expiresAt}]}` |
+| `POST /folders/:folderId/invites`              | `{token, box, days}`                   | 201. Creates a link for 1 to 365 days         |
+| `POST /folders/:folderId/invites`              | `{email, server}`                      | 201. Sends an email with a link to the address `server`, for 14 days and one use |
+| `DELETE /folders/:folderId/invites/:id`        |                                        | 204                                           |
+| `PUT /folders/:folderId/members/:memberId`     | `{publicKey, grant}`                   | 204. Lets someone in who accepted an email    |
+| `DELETE /folders/:folderId/members/:memberId`  |                                        | 204. Also withdraws all links to the folder   |
+| `POST /folder-invites`                         | `{token}`                              | `{folderId, box}`. Looks at an invitation     |
+| `PUT /folder-invites`                          | `{token, memberId, sealed, encName}`   | 201 `{folderId}`. Accepts a link              |
+| `PUT /folder-invites`                          | `{token, memberId, sealed, publicKey}` | 201 `{folderId}`. Accepts an email. The member is not `active` until the owner lets them in |
+
+Only the owner may invite, let in and remove. Nobody else gets to see `email`, `publicKey`, the invitations, and who is not
+active yet.
+
+| Status | Code                | Meaning                                               |
+| ------ | ------------------- | ----------------------------------------------------- |
+| 403    | `no-access`         | The vault does not take part in the folder (any more) |
+| 403    | `not-owner`         |                                                       |
+| 404    | `invalid-invite`    | The invitation is unknown, expired, withdrawn or used |
+| 409    | `already-member`    | The vault already takes part, or waits                |
+| 409    | `folder-exists`     |                                                       |
+| 409    | `too-many`          | Too many folders, members or invitations              |
+| 429    | `too-many-requests` | Too many emails within an hour                        |
+| 502    | `mail-failed`       |                                                       |
+| 503    | `mail-off`          | The server cannot send email                          |
+| 503    | `unknown-address`   | The server was not reached under the name in `server`, so it does not put it into an email |
+
+A client that knows shared folders adds `folders=<tag>` to `GET /changes` of the vault, with the `tag` of its last `GET
+/folders`. The response then contains the current `folders` tag, and comes at once if it is another one.
+
+**The own entry** in a folder is for the devices of the vault only. It is encrypted with the key `folder` of the vault:
+
+    sealed = b64u(seal(folder, json, aad = "antasync/v1/folder" ‖ 0x00 ‖ folderId))
+
+- `{"me": name, "key": b64u(master key of the folder), "path": "Holidays/Rome"}` says where the folder is among the files of the
+  vault. The client must check that `key` leads to the id of the folder, and that `path` is safe, as for a file.
+- `"converted": true` in it means that the folder was there before it was shared, see below.
+- `{"me": name, "privateKey": b64u(PKCS #8), "publicKey": b64u(point)}` means that the vault waits for the owner.
+
+**The name of a member** is encrypted with a key of the folder. The client chooses the `memberId`, 32 lowercase hex characters:
+
+    encName = b64u(seal(folder-member, name, aad = "antasync/v1/folder-member" ‖ 0x00 ‖ memberId))
+
+**A link** is `<server>/folder/#<b64u(secret)>` with 32 random bytes. `HKDF` is the one above, with `secret` as the key:
+
+    token = b64u(HKDF(secret, "folder-access"))
+    json  = {"key": b64u(master key of the folder), "name": "Rome"}
+    box   = b64u(seal(HKDF(secret, "folder-key"), json, aad = "antasync/v1/folder-link" ‖ 0x00 ‖ folderId))
+
+The server only gets `token` and `box`. The client checks that `key` leads to `folderId`, and that a folder can have this name.
+
+**An email** contains the link `<server>/folder/#m.<token>`. The server knows this token, so it does not open anything. Whoever
+accepts creates a P-256 key pair and sends the public key, an uncompressed point of 65 bytes. The owner creates another key pair
+and answers:
+
+    info  = "folder-grant" ‖ 0x00 ‖ folderId ‖ 0x00 ‖ b64u(owner's public key) ‖ 0x00 ‖ b64u(member's public key)
+    box   = b64u(seal(HKDF(ECDH, info), json as in a link, aad = "antasync/v1/folder-grant" ‖ 0x00 ‖ folderId))
+    grant = b64u({"publicKey": b64u(owner's public key), "box": box})
+
+The server could pass on a public key of its own instead. So both sides show a number, and the owner compares them first: the
+first 8 bytes of `SHA-256("antasync/v1/folder-code" ‖ 0x00 ‖ folderId ‖ 0x00 ‖ member's public key)`, as a decimal number of 20
+digits. The member computes it from the key pair in the own entry, not from what the server says. The grant then comes with
+`GET /folders`, and the client replaces its entry with one that has the key.
+
+**Where a folder is** is up to each vault. A device that notices that the folder was moved changes `path`, and the others
+follow. The folder is only put where the vault has no other files. If the place is taken, the client finds another name.
+Otherwise private files would be shared by accident. A device that has never synced a `converted` folder,
+but has something else in its place, gives that another name. The AnTaSync clients recognize the folder by a file `.antasync-folder` in it, which
+is not synced.
+
+**A folder with files in it** is shared as `converted`. The devices of the vault upload what they have below `path` to the shared folder.
+Once a file of the vault is there, too, they delete it from the vault as usual, and then its history, so that it does not count twice. A file
+that only the vault has is copied to the shared folder first. A client that does not know shared folders sees these files being
+deleted. When `path` changes, `converted` is dropped.
+
+**The end:** when a folder is gone from `GET /folders`, or not `active`, the client keeps its files where they are. They are
+normal files of the vault from then on. The other way round, a client must not delete the files of a shared folder on the
+server because the whole folder is missing on the device.
