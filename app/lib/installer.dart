@@ -296,9 +296,12 @@ class Installer {
         'Start-Process -FilePath \$env:$setupPath '
         "-ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait; "
         'Start-Process -FilePath \$env:$programPath';
+    // PowerShell ends at once without a console, which a detached process does not have. `start` gives it one of its own.
+    const start = ['/c', 'start', '/min', 'powershell.exe'];
+    const options = ['-WindowStyle', 'Hidden', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass'];
     return Process.start(
-      'powershell.exe',
-      ['-WindowStyle', 'Hidden', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+      'cmd.exe',
+      [...start, ...options, '-Command', script],
       environment: {setupPath: setup, programPath: program},
       mode: ProcessStartMode.detached,
     );
