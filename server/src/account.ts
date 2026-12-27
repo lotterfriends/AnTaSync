@@ -17,6 +17,8 @@ import {
   SessionCookie,
   text,
   VAULT_ID,
+  waitSeconds,
+  type Watch,
 } from './http.ts';
 import { followers } from './folders.ts';
 import type { Mailer } from './mail.ts';
@@ -85,7 +87,7 @@ export type Account = (req: IncomingMessage, res: ServerResponse, parts: string[
  * and their recovery key, and in a second step with a code sent by email, a code from an authenticator app, or a passkey.
  * The recovery key itself stays in the browser, which sends a login key that is derived from it. So files stay encrypted.
  */
-export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: string) => void): Account {
+export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: string) => void, watch: Watch): Account {
   const cookie = new SessionCookie('antasync-account', '/v1/account');
   const passkeys = new PasskeyRequests();
   const codes = new OtpChecker();
@@ -305,6 +307,7 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
     if (part === 'otp' || part === 'passkeys') return handleSecurity(req, res, parts.slice(2), user);
     if (!vault.approved) throw new HttpError(403, 'not-approved', { vaultId });
     if (part === 'shares') return handleShares(req, res, store, vaultId, parts.slice(3));
+    if (part === 'state' && parts.length === 3 && req.method === 'GET') return waitForNews(req, res, query, vaultId);
     if (part !== 'folders') return handleFiles(req, res, parts.slice(2), query, vaultId);
     if (parts.length === 3 && req.method === 'GET') {
       const active = (await store.listFolders(vaultId)).filter((folder) => folder.active);
@@ -313,6 +316,32 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
     if (!(await store.folderRole(vaultId, id))) throw new HttpError(404, 'not-found');
     return handleFiles(req, res, parts.slice(4), query, id);
   };
+
+  /**
+   * Answers once the files are not as in the `state` that the browser knows, in the vault or in a shared folder, or else after
+   * `wait` seconds. It is one request for all of them, because a browser only has a few connections.
+   */
+  async function waitForNews(req: IncomingMessage, res: ServerResponse, query: URLSearchParams, vaultId: string): Promise<void> {
+    const wait = waitSeconds(query);
+    const folders = (await store.listFolders(vaultId)).filter(({ active }) => active);
+    // Watching starts before looking, so that no commit slips through in between.
+    const news = watch([vaultId, ...folders.map(({ folderId }) => folderId)], wait, res);
+    try {
+      let state = await store.filesTag(vaultId);
+      if (state === query.get('state') && wait > 0) {
+        await news.changed;
+        if (res.destroyed) return;
+        // The browser may have been signed out, or the vault removed or locked, while waiting.
+        const user = await signedIn(req);
+        if (user?.vault.vaultId !== vaultId) throw new HttpError(401, 'unauthorized');
+        if (!user.vault.approved) throw new HttpError(403, 'not-approved', { vaultId });
+        state = await store.filesTag(vaultId);
+      }
+      sendJson(res, 200, { state });
+    } finally {
+      news.stop();
+    }
+  }
 
   /** The second factors of a user. */
   async function handleSecurity(

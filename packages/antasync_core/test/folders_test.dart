@@ -209,6 +209,10 @@ void main() {
     expect((await anna.vault.history('Trip/plan.txt')).versions, hasLength(1));
 
     expect([for (final f in anna.vault.knownFiles()) f.path], ['Trip/pictures/a.txt', 'Trip/plan.txt', 'private.txt']);
+    expect((await anna.vault.loadKnownFiles()).length, 3);
+    expect(anna.vault.knownFile('Trip/pictures/a.txt')?.path, 'pictures/a.txt');
+    expect(anna.vault.knownFile('private.txt')?.path, 'private.txt');
+    expect(anna.vault.knownFile('Trip'), isNull);
     final entries = anna.vault.files.list('');
     expect([for (final e in entries) (e.path, e.shared)], [('Trip', true), ('private.txt', false)]);
     final inside = anna.vault.files.list('Trip');
