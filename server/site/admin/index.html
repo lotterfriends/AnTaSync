@@ -13,7 +13,7 @@
 <body>
 <header>
   <p class="brand"><img src="/icon.svg" alt="" width="36" height="36">AnTaSync</p>
-  <div id="menu" hidden><button id="open-mail" type="button">Email</button><button id="open-security" type="button">Sign-in options</button><button id="sign-out" type="button">Sign out</button></div>
+  <div id="menu" hidden><button id="open-mail" type="button">Email</button><button id="open-limits" type="button">Limits</button><button id="open-security" type="button">Security</button><button id="sign-out" type="button">Sign out</button></div>
 </header>
 
 <main>
@@ -121,6 +121,20 @@
   </form>
 </dialog>
 
+<dialog id="limits" aria-labelledby="limits-title">
+  <form class="fields">
+    <h2 id="limits-title">Limits for this server</h2>
+    <p>For all users together, in addition to the storage of each user. Leave a field empty for no limit.</p>
+    <label>Number of users <input type="number" name="users" min="1" max="1000000" step="1" placeholder="No limit"></label>
+    <p class="hint">Users without approval and open invitations count as well.</p>
+    <label>Storage in GB <input type="number" name="storage" min="0.001" max="1000000000" step="any" placeholder="No limit"></label>
+    <p class="hint">When it is used up, new content stays on the devices until there is room again.</p>
+    <p>A lower limit deletes nothing.</p>
+    <p class="error" role="alert"></p>
+    <div class="buttons"><button type="button" name="cancel">Cancel</button><button class="primary">Save</button></div>
+  </form>
+</dialog>
+
 <dialog id="delete" aria-labelledby="delete-title">
   <form class="fields">
     <h2 id="delete-title">Delete this user?</h2>
@@ -174,7 +188,7 @@
 
 <dialog id="security" aria-labelledby="security-title">
   <div class="fields">
-    <h2 id="security-title">Sign-in options</h2>
+    <h2 id="security-title">Security</h2>
     <p class="error" role="alert"></p>
 
     <section class="fields">

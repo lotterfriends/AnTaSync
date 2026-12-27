@@ -72,6 +72,13 @@ function quotaFrom(body: Record<string, unknown>): number | null {
   return quota as number | null;
 }
 
+/** A number of 1 or more, or null for no limit. */
+function limitFrom(body: Record<string, unknown>, field: string): number | null {
+  const limit = body[field];
+  if (limit !== null && !(Number.isSafeInteger(limit) && (limit as number) > 0)) throw bad(field);
+  return limit as number | null;
+}
+
 function emailFrom(body: Record<string, unknown>): string {
   const email = line(body, 'email', MAX_EMAIL);
   if (!EMAIL.test(email)) throw bad('email');
@@ -269,6 +276,7 @@ export function createAdmin(
     if ((await store.listInvitations()).some((other) => normalizeEmail(other.email) === email)) {
       throw new HttpError(409, 'already-invited');
     }
+    if (!(await store.hasPlace())) throw new HttpError(409, 'user-limit');
     const code = newCode();
     await store.addInvitation(invitation, cleanCode(code)!);
     try {
@@ -283,6 +291,8 @@ export function createAdmin(
   async function inviteAgain(req: IncomingMessage, res: ServerResponse, id: string): Promise<void> {
     const known = (await store.listInvitations()).find((invitation) => invitation.id === id);
     if (!known) throw new HttpError(404, 'not-found');
+    // An invitation that has expired has given its place back.
+    if (known.expiresAt <= Date.now() && !(await store.hasPlace())) throw new HttpError(409, 'user-limit');
     const code = newCode();
     const expiresAt = Date.now() + INVITATION_MS;
     // The code of the first message works until this one is on its way.
@@ -354,8 +364,18 @@ export function createAdmin(
     if (route === 'POST /passkeys') return addPasskey(req, res);
 
     if (route === 'GET /vaults') {
-      const [vaults, invitations, ready] = await Promise.all([store.describeVaults(), store.listInvitations(), mail.ready()]);
-      return sendJson(res, 200, { vaults, invitations, defaultQuota: store.defaultQuota, mail: ready });
+      const [vaults, invitations, limits, ready] = await Promise.all([
+        store.describeVaults(),
+        store.listInvitations(),
+        store.serverLimits(),
+        mail.ready(),
+      ]);
+      return sendJson(res, 200, { vaults, invitations, limits, defaultQuota: store.defaultQuota, mail: ready });
+    }
+    if (route === 'PUT /limits') {
+      const body = await readJson(req);
+      await store.setServerLimits({ users: limitFrom(body, 'users'), storage: limitFrom(body, 'storage') });
+      return done(res);
     }
     if (route === 'GET /mail') return sendJson(res, 200, await mail.state());
     if (route === 'PUT /mail') {
