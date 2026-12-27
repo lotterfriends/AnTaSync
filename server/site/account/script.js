@@ -141,6 +141,8 @@ function iconButton(name, label, action, isDisabled = false) {
   return button;
 }
 
+let menuAnchor;
+
 /** Shows `items` next to `anchor`, or on a phone at the bottom. `head` says there what they are for. */
 function showMenu(anchor, head, items) {
   $('#menu-head').replaceChildren(...head);
@@ -155,8 +157,14 @@ function showMenu(anchor, head, items) {
       return element('li', {}, button);
     }),
   );
+  menuAnchor = anchor;
   menu.showModal();
-  const { left, right, top, bottom } = anchor.getBoundingClientRect();
+  placeMenu();
+}
+
+function placeMenu() {
+  if (!menu.open) return;
+  const { left, right, top, bottom } = menuAnchor.getBoundingClientRect();
   const { offsetWidth: width, offsetHeight: height } = menu;
   menu.style.left = `${left + width > innerWidth - 8 ? Math.max(8, right - width) : left}px`;
   menu.style.top = `${bottom + height > innerHeight - 8 ? Math.max(8, top - height) : bottom}px`;
@@ -164,7 +172,8 @@ function showMenu(anchor, head, items) {
 
 // A click next to it.
 menu.addEventListener('click', ({ target }) => target === menu && menu.close());
-window.addEventListener('resize', () => menu.close());
+// Closing it would also do so when the keyboard of a phone disappears.
+window.addEventListener('resize', placeMenu);
 
 /** Whether the user agrees. */
 function agree(title, text, action, isDangerous = true) {
@@ -183,6 +192,8 @@ $('[name=cancel]', question).addEventListener('click', () => question.close());
 
 /** `tab` is where the page belongs in the navigation. */
 function showPage(name, tab = name) {
+  // A file that is still loading does not open on another page.
+  clicks++;
   for (const page of document.querySelectorAll('.page')) page.hidden = page.id !== name;
   for (const button of document.querySelectorAll('#tabs button')) {
     if (button.value === tab) button.setAttribute('aria-current', 'page');
@@ -583,6 +594,8 @@ function rowOf(entry, isFound) {
 /** The finished ones, by content. Null for what the browser cannot show. */
 const thumbnails = new Map();
 const MAX_THUMBNAILS = 300;
+/** Those that are loading, by content. The list may be made anew in the meantime. */
+const loadingContents = new Map();
 /** The size in the grid, on a screen with two pixels for each. */
 const THUMBNAIL_PIXELS = 144;
 /** The icons on the screen that wait for their picture, with the file. */
@@ -633,12 +646,22 @@ function loadThumbnails() {
   }
 }
 
-async function loadThumbnail(target, file) {
-  const picture = await shrink(await fetchFile(file, PICTURES[typeOf(file)], true), typeOf(file));
-  // The user has signed out.
-  if (!spaces.includes(file.space)) return;
+function keepThumbnail(content, picture) {
   if (thumbnails.size >= MAX_THUMBNAILS) thumbnails.delete(thumbnails.keys().next().value);
-  thumbnails.set(contentOf(file), picture);
+  thumbnails.set(content, picture);
+}
+
+async function loadThumbnail(target, file) {
+  const content = contentOf(file);
+  if (!thumbnails.has(content)) {
+    if (!loadingContents.has(content)) {
+      const loading = fetchFile(file, PICTURES[typeOf(file)], true).then((blob) => shrink(blob, typeOf(file)));
+      loadingContents.set(content, loading.finally(() => loadingContents.delete(content)));
+    }
+    const loaded = await loadingContents.get(content);
+    if (spaces.includes(file.space)) keepThumbnail(content, loaded);
+  }
+  const picture = thumbnails.get(content);
   if (picture) target.replaceWith(squareOf(picture, picture.width, picture.height));
 }
 
@@ -728,7 +751,7 @@ async function openFile(chosen) {
   if (file.size > MAX_PREVIEW || !(isText || type in PICTURES)) return save(file);
   const blob = await fetchFile(file, PICTURES[type] ?? 'text/plain');
   const content = isText ? readText(await blob.arrayBuffer()) : {};
-  if (click !== clicks || preview.open) return;
+  if (click !== clicks || $('dialog[open]')) return;
   opened = { file, ...content };
   showOpened(isText ? undefined : blob);
   $('.error', preview).textContent = '';
@@ -970,7 +993,12 @@ shareDialog.addEventListener('close', () => {
   else $('#made-link code').textContent = '';
 });
 
+const copied = new Set();
+
 async function copy(link, button) {
+  // Still shows the result of the last time.
+  if (copied.has(button)) return;
+  copied.add(button);
   const before = [...button.childNodes];
   try {
     await navigator.clipboard.writeText(link);
@@ -978,7 +1006,10 @@ async function copy(link, button) {
   } catch {
     button.textContent = 'Not possible';
   }
-  setTimeout(() => button.replaceChildren(...before), 2000);
+  setTimeout(() => {
+    button.replaceChildren(...before);
+    copied.delete(button);
+  }, 2000);
 }
 
 async function showLinks() {
