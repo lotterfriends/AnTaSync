@@ -1,19 +1,5 @@
-// The icons of the app. `icons.svg` has the drawings.
-const NAMESPACE = 'http://www.w3.org/2000/svg';
-
-function node(tag, attributes) {
-  const result = document.createElementNS(NAMESPACE, tag);
-  for (const [name, value] of Object.entries(attributes)) result.setAttribute(name, value);
-  return result;
-}
-
-const use = (name, attributes) => node('use', { href: `/account/icons.svg#${name}`, ...attributes });
-
-export function icon(name) {
-  const result = node('svg', { class: 'icon', 'aria-hidden': 'true' });
-  result.append(use(name));
-  return result;
-}
+// The icons for files and folders.
+import { drawing, use } from '../ui/page.js';
 
 /** As in app/lib/file_icons.dart. */
 const KINDS = [
@@ -33,7 +19,7 @@ const KINDS = [
 const KIND_OF = new Map(KINDS.flatMap(([name, color, types]) => types.split(' ').map((type) => [type, [name, color]])));
 
 function entryIcon(shape, sign, color, top) {
-  const result = node('svg', { class: 'entry-icon', viewBox: '0 0 48 48', 'aria-hidden': 'true' });
+  const result = drawing('svg', { class: 'entry-icon', viewBox: '0 0 48 48', 'aria-hidden': 'true' });
   result.append(use(shape));
   if (sign) result.append(use(`${sign}-filled`, { x: 13.9, y: top, width: 20.2, height: 20.2, fill: color }));
   return result;

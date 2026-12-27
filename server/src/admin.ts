@@ -18,7 +18,7 @@ import {
 import { cleanCode, newCode } from './invitation.ts';
 import { LEGAL_PAGES, type LegalPage, type LegalPages } from './legal.ts';
 import type { Log } from './log.ts';
-import { Mail, MailOffError, MailPasswordError, type MailServer } from './mail.ts';
+import { Mail, MailOffError, MailPasswordError, MailProblem, type MailServer } from './mail.ts';
 import { checkOtpSetup, newOtpSetup, OtpChecker } from './otp.ts';
 import type { Passkey } from './passkey.ts';
 import { PasskeyRequests } from './passkey-requests.ts';
@@ -200,7 +200,9 @@ export function createAdmin(
     } catch (error) {
       if (error instanceof MailOffError) throw new HttpError(409, 'mail-off');
       if (error instanceof MailPasswordError) throw bad('password');
-      throw new HttpError(502, 'mail-failed', { detail: (error as Error).message });
+      const { message } = error as Error;
+      const problem = error instanceof MailProblem ? { text: error.text, values: error.values } : undefined;
+      throw new HttpError(502, 'mail-failed', { detail: message, problem });
     }
   }
 
