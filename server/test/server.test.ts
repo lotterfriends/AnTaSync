@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
 import { createApp, MAX_CHUNK_BYTES } from '../src/app.ts';
-import { QuotaError, Store } from '../src/store.ts';
+import { QuotaError, Store, UserLimitError } from '../src/store.ts';
 
 const SETUP = 'setup-token-for-the-tests';
 const id = (): string => randomBytes(32).toString('base64url');
@@ -411,6 +411,50 @@ test('a full vault takes no more content until something is deleted', async () =
   assert.equal(await store.hasChunk(vaultId, second), false, 'unless it was given up');
   await store.setQuota(vaultId, null);
   assert.equal((await usage()).limit, null);
+});
+
+test('all vaults together stay within the limit of the server', async () => {
+  const [a, b] = [await newVault(), await newVault()];
+  let before = 0;
+  for (const { used } of await store.describeVaults()) before += used;
+  await store.setServerLimits({ users: null, storage: before + 1000 });
+  try {
+    // At the same time, from both.
+    let refused = 0;
+    const uploads = Array.from({ length: 10 }, (_, i) =>
+      store.putChunk((i % 2 ? a : b).vaultId, id(), randomBytes(300)).catch((error: unknown) => {
+        assert.ok(error instanceof QuotaError);
+        refused++;
+      }),
+    );
+    await Promise.all(uploads);
+    assert.equal(refused, 7);
+    assert.equal((await call('POST', '/chunks/missing', a.token, { ids: [] })).json.free, 100);
+    const { status, json } = await call('PUT', `/chunks/${id()}`, a.token, randomBytes(101));
+    assert.deepEqual([status, json.error], [507, 'quota-exceeded']);
+
+    // Deleting has to work on a full server, and makes room for others.
+    await store.setServerLimits({ users: null, storage: 1 });
+    assert.equal((await store.commit(a.vaultId, id(), 0, 'eA', [])).status, 'ok');
+    assert.equal(await store.free(b.vaultId), 0);
+    await store.setServerLimits({ users: null, storage: before + 1000 });
+    await store.deleteVault(a.vaultId);
+    assert.ok((await store.free(b.vaultId))! >= 100);
+  } finally {
+    await store.setServerLimits({ users: null, storage: null });
+  }
+});
+
+test('new users at the same time do not share the last place', async () => {
+  const taken = (await store.listVaults()).length + (await store.listInvitations()).filter((i) => i.expiresAt > Date.now()).length;
+  await store.setServerLimits({ users: taken + 1, storage: null });
+  try {
+    const results = await Promise.allSettled(Array.from({ length: 5 }, () => store.createVault(vault(), vault(), 'eA')));
+    assert.equal(results.filter(({ status }) => status === 'fulfilled').length, 1);
+    for (const result of results) assert.ok(result.status === 'fulfilled' || result.reason instanceof UserLimitError, String((result as any).reason));
+  } finally {
+    await store.setServerLimits({ users: null, storage: null });
+  }
 });
 
 test('versions cannot be used to get around the limit', async () => {
