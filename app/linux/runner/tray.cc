@@ -112,6 +112,11 @@ const gchar* string_argument(FlValue* arguments, const gchar* key) {
 
 void on_method_call(FlMethodChannel* channel, FlMethodCall* call, gpointer user_data) {
   const gchar* method = fl_method_call_get_name(call);
+  if (g_strcmp0(method, "showWindow") == 0) {
+    gtk_window_present(tray.window);
+    fl_method_call_respond_success(call, nullptr, nullptr);
+    return;
+  }
   if (g_strcmp0(method, "setTray") != 0) {
     fl_method_call_respond_not_implemented(call, nullptr);
     return;

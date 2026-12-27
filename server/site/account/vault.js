@@ -1,4 +1,4 @@
-// Decrypts a vault in the browser, as described in docs/PROTOCOL.md. The key never leaves this page.
+// Decrypts and encrypts the files of a vault in the browser, as described in docs/PROTOCOL.md. The key never leaves this page.
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const text = new TextEncoder();
@@ -33,9 +33,17 @@ const shareContext = (shareId) => text.encode(`antasync/v1/share-info\0${shareId
 
 export async function seal(key, content, additionalData) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData }, key, content);
-  return new Uint8Array(await new Blob([iv, sealed]).arrayBuffer());
+  const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData }, key, content));
+  const result = new Uint8Array(iv.length + sealed.length);
+  result.set(iv);
+  result.set(sealed, iv.length);
+  return result;
 }
+
+/** Files are split into parts of this size. */
+export const CHUNK_SIZE = 4 * 1024 * 1024;
+
+const metaContext = (fileId, rev) => text.encode(`antasync/v1/meta\0${fileId}\0${rev}`);
 
 export class VaultKeys {
   static async derive(masterKey) {
@@ -43,14 +51,12 @@ export class VaultKeys {
     const hkdf = (label) => ({ name: 'HKDF', hash: 'SHA-256', salt: text.encode('antasync/v1'), info: text.encode(label) });
     const hmac = (label) =>
       crypto.subtle.deriveKey(hkdf(label), master, { name: 'HMAC', hash: 'SHA-256', length: 256 }, false, ['sign']);
-    const aes = (label) => crypto.subtle.deriveKey(hkdf(label), master, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    const aes = (label) => crypto.subtle.deriveKey(hkdf(label), master, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
     const keys = new VaultKeys();
     const id = new Uint8Array(await crypto.subtle.deriveBits(hkdf('vault-id'), master, 128));
     keys.vaultId = Array.from(id, (byte) => byte.toString(16).padStart(2, '0')).join('');
     [keys.pathId, keys.chunkId, keys.chunkKey] = await Promise.all(['path-id', 'chunk-id', 'chunk-key'].map(hmac));
-    [keys.metadata, keys.deviceName] = await Promise.all(['metadata', 'device-name'].map(aes));
-    const usages = ['encrypt', 'decrypt'];
-    keys.shareInfo = await crypto.subtle.deriveKey(hkdf('share-info'), master, { name: 'AES-GCM', length: 256 }, false, usages);
+    [keys.metadata, keys.deviceName, keys.shareInfo] = await Promise.all(['metadata', 'device-name', 'share-info'].map(aes));
     return keys;
   }
 
@@ -59,31 +65,48 @@ export class VaultKeys {
     return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData }, key, sealed.subarray(12)));
   }
 
-  /** Throws if the version is damaged or does not belong to this file. */
+  async #hmac(key, content) {
+    return new Uint8Array(await crypto.subtle.sign('HMAC', key, content));
+  }
+
+  async fileId(path) {
+    return toBase64url(await this.#hmac(this.pathId, text.encode(path)));
+  }
+
+  async #keyOfChunk(id) {
+    return crypto.subtle.importKey('raw', await this.#hmac(this.chunkKey, id), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  }
+
+  /**
+   * Throws if the version is damaged or does not belong to this file. `extra` has the fields of newer clients, which have
+   * to be kept when the file is changed.
+   */
   async openVersion({ fileId, rev, meta }) {
-    const context = text.encode(`antasync/v1/meta\0${fileId}\0${rev}`);
-    const version = JSON.parse(new TextDecoder().decode(await this.#open(this.metadata, fromBase64url(meta), context)));
-    const { path, size, modified, chunks } = version;
+    const content = await this.#open(this.metadata, fromBase64url(meta), metaContext(fileId, rev));
+    const { path, size, modified, chunks, device, deleted, ...extra } = JSON.parse(new TextDecoder().decode(content));
     if (typeof path !== 'string' || !Number.isSafeInteger(size) || !Number.isFinite(modified) || !Array.isArray(chunks)) {
       throw new Error('Incomplete metadata');
     }
-    const id = toBase64url(await crypto.subtle.sign('HMAC', this.pathId, text.encode(path)));
-    if (id !== fileId || isBadPath(path)) throw new Error('Metadata of another file');
-    return { path, size, modified, chunks, device: version.device, deleted: version.deleted === true };
+    if ((await this.fileId(path)) !== fileId || isBadPath(path)) throw new Error('Metadata of another file');
+    return { fileId, rev, path, size, modified, chunks, device, deleted: deleted === true, extra };
+  }
+
+  /** The metadata of a new version, for `openVersion`. */
+  async sealVersion(fileId, rev, { extra, path, size, modified, chunks, device }) {
+    const json = JSON.stringify({ ...extra, path, size, modified, chunks, device });
+    return toBase64url(await seal(this.metadata, text.encode(json), metaContext(fileId, rev)));
   }
 
   async openChunk(chunkId, sealed) {
     const id = fromBase64url(chunkId);
-    const raw = await crypto.subtle.sign('HMAC', this.chunkKey, id);
-    const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
-    const content = await this.#open(key, sealed, id);
-    if (toBase64url(await crypto.subtle.sign('HMAC', this.chunkId, content)) !== chunkId) throw new Error('Another chunk');
+    const content = await this.#open(await this.#keyOfChunk(id), sealed, id);
+    if (toBase64url(await this.#hmac(this.chunkId, content)) !== chunkId) throw new Error('Another chunk');
     return content;
   }
 
   /** Opens this one chunk, and nothing else. For links. */
   async exportChunkKey(chunkId) {
-    return toBase64url(await crypto.subtle.sign('HMAC', this.chunkKey, fromBase64url(chunkId)));
+    return toBase64url(await this.#hmac(this.chunkKey, fromBase64url(chunkId)));
   }
 
   async sealShareInfo(shareId, info) {
@@ -92,6 +115,11 @@ export class VaultKeys {
 
   async openShareInfo(shareId, sealed) {
     return JSON.parse(new TextDecoder().decode(await this.#open(this.shareInfo, fromBase64url(sealed), shareContext(shareId))));
+  }
+
+  async sealChunk(content) {
+    const id = await this.#hmac(this.chunkId, content);
+    return { id: toBase64url(id), sealed: await seal(await this.#keyOfChunk(id), content, id) };
   }
 
   /** Returns undefined for a name that does not decrypt. */

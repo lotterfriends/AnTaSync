@@ -9,8 +9,9 @@ import {
   HttpError,
   ID,
   idList,
-  readBody,
   readJson,
+  receiveChunk,
+  receiveVersion,
   sameSecret,
   sendChunk,
   sendJson,
@@ -23,10 +24,8 @@ import { handleShares } from './shares.ts';
 import type { Site } from './site.ts';
 import { DeviceExistsError, QuotaError, UserLimitError, type ChangePage, type Device, type Store } from './store.ts';
 
+export { MAX_CHUNK_BYTES } from './http.ts';
 export const PROTOCOL_VERSION = 1;
-/** 4 MiB plaintext + 12 byte nonce + 16 byte tag. */
-export const MAX_CHUNK_BYTES = 4 * 1024 * 1024 + 28;
-const MAX_META_BYTES = 32 * 1024 * 1024;
 const MAX_IDS_PER_CHECK = 10_000;
 const MAX_WAIT_SECONDS = 50;
 const INVITE_TTL_MS = 15 * 60 * 1000;
@@ -243,11 +242,7 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
     if (collection === 'chunks' && parts.length === 3) {
       if (!ID.test(id)) throw bad('chunkId');
       if (req.method === 'PUT') {
-        const data = await readBody(req, MAX_CHUNK_BYTES);
-        if (data.length <= 28) throw bad('chunk');
-        await store.putChunk(vaultId, id, data);
-        res.writeHead(204).end();
-        return;
+        return receiveChunk(req, res, store, vaultId, id);
       }
       if (req.method === 'GET') {
         return sendChunk(res, store, vaultId, id);
@@ -257,19 +252,9 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
     if (collection === 'files') {
       if (!ID.test(id)) throw bad('fileId');
       if (parts.length === 3 && req.method === 'PUT') {
-        const body = await readJson(req, MAX_META_BYTES);
-        const result = await store.commit(
-          vaultId,
-          id,
-          counter(body['baseRev'], 'baseRev'),
-          text(body, 'meta', BASE64URL, MAX_META_BYTES),
-          idList(body, 'chunks'),
-        );
-        if (result.status === 'no-vault') throw new HttpError(401, 'unauthorized');
-        if (result.status === 'conflict') throw new HttpError(409, 'conflict', { rev: result.rev });
-        if (result.status === 'missing-chunks') throw new HttpError(422, 'missing-chunks', { missing: result.missing });
+        await receiveVersion(req, res, store, vaultId, id);
         notify(vaultId);
-        return sendJson(res, 200, { rev: result.rev, seq: result.seq });
+        return;
       }
       if (parts.length === 3 && req.method === 'GET') {
         const current = await store.current(vaultId, id);

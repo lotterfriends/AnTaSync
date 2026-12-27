@@ -139,7 +139,23 @@ test('a user gets at the own vault, and at no other', async () => {
   assert.equal(await status('DELETE', `/vaults/${b.vaultId}`), 404);
   assert.ok(await store.authenticate(b.token));
 
+  const file = id();
+  const other = id();
+  const put = (vaultId: string, path: string, body: object) => call('PUT', `/vaults/${vaultId}${path}`, body, cookie);
+  const version = (baseRev: number) => ({ baseRev, meta: 'eA', chunks: [other] });
+  assert.equal((await put(b.vaultId, `/chunks/${other}`, { sealed: 'by the browser, long enough' })).status, 404);
+  assert.equal((await put(b.vaultId, `/files/${file}`, version(0))).status, 404);
+  assert.equal((await put(a.vaultId, `/files/${file}`, version(0))).status, 422);
+  assert.equal((await put(a.vaultId, '/chunks/x', { sealed: 'by the browser, long enough' })).status, 400);
+  assert.equal((await put(a.vaultId, `/chunks/${other}`, { sealed: 'by the browser, long enough' })).status, 204);
+  assert.equal((await put(a.vaultId, '/files/x', version(0))).status, 400);
+  const waiting = fetch(`${base}/v1/changes?since=1&wait=20`, { headers: { authorization: `Bearer ${a.token}` } });
+  assert.equal((await (await put(a.vaultId, `/files/${file}`, version(0))).json() as { rev: number }).rev, 1);
+  assert.equal(((await (await waiting).json()) as { changes: object[] }).changes.length, 1, 'the devices learn about it');
+  assert.equal((await put(a.vaultId, `/files/${file}`, version(0))).status, 409);
+
   await store.updateVault(a.vaultId, { approved: false });
+  assert.equal((await put(a.vaultId, `/files/${file}`, version(1))).status, 403);
   assert.equal(await status('GET', `/vaults/${a.vaultId}/changes`), 403);
   assert.equal(await status('GET', `/vaults/${a.vaultId}/chunks/${chunk}`), 403);
   assert.equal(await status('DELETE', `/vaults/${a.vaultId}/devices/${a.deviceId}`), 204);
@@ -169,11 +185,23 @@ test('the browser decrypts what docs/PROTOCOL.md describes', async () => {
   const keys = await VaultKeys.derive(master);
   assert.equal(keys.vaultId, v.vaultId);
   const version = { fileId: v.fileId, rev: v.meta.rev, meta: v.meta.sealed };
-  assert.deepEqual(await keys.openVersion(version), { ...JSON.parse(v.meta.json), deleted: false });
+  const opened = await keys.openVersion(version);
+  assert.deepEqual(opened, { ...JSON.parse(v.meta.json), fileId: v.fileId, rev: v.meta.rev, deleted: false, extra: {} });
   await assert.rejects(keys.openVersion({ ...version, rev: 8 }));
   await assert.rejects(keys.openVersion({ ...version, fileId: id() }));
   assert.equal(toBase64url(await keys.openChunk(v.chunk.id, fromBase64url(v.chunk.sealed))), v.chunk.plaintext);
   await assert.rejects(keys.openChunk(id(), fromBase64url(v.chunk.sealed)));
+
+  // What the browser writes itself. The apps read it the same way.
+  assert.equal(await keys.fileId(v.path), v.fileId);
+  const chunk = await keys.sealChunk(fromBase64url(v.chunk.plaintext));
+  assert.equal(chunk.id, v.chunk.id);
+  assert.equal(toBase64url(await keys.openChunk(chunk.id, chunk.sealed)), v.chunk.plaintext);
+  const next = { ...opened, rev: 8, size: 0, chunks: [], extra: { later: [1] } };
+  const meta = await keys.sealVersion(v.fileId, 8, next);
+  assert.deepEqual(await keys.openVersion({ fileId: v.fileId, rev: 8, meta }), next);
+  await assert.rejects(keys.openVersion({ fileId: v.fileId, rev: 9, meta }));
+
   assert.equal(await keys.openDeviceName(v.deviceName.deviceId, v.deviceName.sealed), v.deviceName.name);
   assert.equal(await keys.openDeviceName(hex(), v.deviceName.sealed), undefined);
 });
