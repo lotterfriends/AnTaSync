@@ -11,6 +11,7 @@ The server can read neither contents nor file names.
 | Server                     | [`server`](server)                                   | Node.js 26; SQLite, PostgreSQL or MySQL  |
 | App for Linux, Windows, macOS and Android | [`app`](app)                          | Flutter                                  |
 | Sync engine and command line | [`packages/antasync_core`](packages/antasync_core) | Dart                                     |
+| Backups of Home Assistant  | [`custom_components/antasync`](custom_components/antasync) | Python                             |
 
 ## What it does
 
@@ -267,6 +268,32 @@ The command `antasync` without the app, and the server, are not updated this way
 
 Version 0.3.0 and earlier cannot do this yet, so install the next version by hand once.
 
+### Home Assistant
+
+The integration for Home Assistant (2026.10 or later) makes AnTaSync a location for its backups. They are encrypted before they
+leave Home Assistant.
+
+1. In Home Assistant, open **Settings**, “Marketplace”, choose “Add from link” and enter `lotterfriends/AnTaSync`. Then
+   download AnTaSync there. Or copy the folder `custom_components/antasync` of this repository into the folder
+   `custom_components` next to your `configuration.yaml`, and restart Home Assistant.
+2. Under **Settings**, “Devices & services”, add the integration AnTaSync, and choose where the backups go:
+   - **Storage only for backups** creates a vault of its own, with an invitation link or the setup token. The backups do not end up on
+     your other devices, and Home Assistant cannot read your other files. Store the recovery key it shows outside of Home Assistant.
+   - **Your existing files** puts them into a folder of your vault, with a pairing code. **Every connected device then
+     downloads all backups**, also phones, and Home Assistant gets the key to all your files.
+3. Turn on AnTaSync under **Settings**, “System”, “Backups”, as a location for automatic backups.
+
+A vault has room for 1 GB unless the operator changes that, which a few backups can fill. Raise the limit on the
+admin page or with `antasync-server quota`, or let Home Assistant keep fewer copies. A backup that Home Assistant deletes frees its room at once.
+
+**If Home Assistant is lost,** set it up anew, add the integration as above and choose “Recover earlier backups”. You need the recovery key
+and an invite (`node antasync-server.cjs invite`, with the id of the vault if there are several). If the server has a page for users,
+you can also sign in there with the recovery key, download the backup from the folder “Home Assistant”, and upload it while you set up Home
+Assistant. Either way, you need the encryption key of Home Assistant as well, which its page for backups shows.
+
+Removing the integration keeps the backups. A backup that you rename in the app stays a backup, but one that you move out of its folder, or
+that is in a [shared folder](#sharing-a-folder), is no longer listed.
+
 ### On a PC
 
 - **Files** shows the synced folder and what is still on its way. Open, add, rename, move and delete files there, or
@@ -363,6 +390,7 @@ You need Node.js 26 and Flutter 3.50. In addition
     packaging/macos/build.sh                      # the .dmg, on a Mac
     cd app && flutter build apk --release
     app/tool/test_android.sh                      # on a running emulator
+    cd home-assistant && uv venv --python 3.14 && uv pip install -r requirements.txt && uv run --no-project pytest
 
 Creating a release with a tag such as `v0.1.0` on GitHub builds the server and the packages for Linux, Windows, macOS and
 Android and attaches them. They get their version from the tag. If you only push the tag, a draft release is created.

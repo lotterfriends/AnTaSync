@@ -1,0 +1,117 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "This vault is already connected.",
+      "reauth_successful": "Home Assistant is connected again."
+    },
+    "error": {
+      "cannot_connect": "The server cannot be reached. Check the address, and whether the server is running.",
+      "invalid_code": "This is not a complete pairing code.",
+      "invalid_folder": "A folder cannot have this name.",
+      "invalid_invite": "The code is wrong, was already used, or has expired. Create a new one.",
+      "invalid_recovery_key": "The recovery key contains a typo.",
+      "invalid_server": "This is not a valid server address.",
+      "invalid_token": "The setup token is wrong. The link of an invitation works only once, and for 14 days.",
+      "not_antasync": "There is no AnTaSync server at this address.",
+      "not_saved": "Store the recovery key first. Without it, you cannot get at your backups when Home Assistant is lost.",
+      "other_vault": "This code belongs to another vault.",
+      "plain_http": "The connection to this server is not protected by TLS. Your backups stay encrypted, but anyone listening on the network can steal the access and delete them. Tick the box if you want to connect anyway.",
+      "server_full": "The server takes no more users.",
+      "unknown": "The server refused the request."
+    },
+    "step": {
+      "create": {
+        "data": {
+          "allow_http": "Connect without TLS",
+          "server": "Server address or invitation link",
+          "setup_token": "Setup token"
+        },
+        "data_description": {
+          "server": "For example https://sync.example.org, or the whole link from the email if you were invited.",
+          "setup_token": "Not needed with an invitation link."
+        },
+        "title": "Storage only for backups"
+      },
+      "pair": {
+        "data": {
+          "allow_http": "Connect without TLS",
+          "code": "Pairing code",
+          "folder": "Folder for the backups"
+        },
+        "data_description": {
+          "code": "Open “Pair a device” in the app and copy the code. It is valid for 15 minutes.",
+          "folder": "Change it if several installations of Home Assistant use this vault."
+        },
+        "description": "The backups go to a folder among your files, and **are downloaded to every connected device**, also to phones. Home Assistant gets the key to all your files.",
+        "title": "Your existing files"
+      },
+      "reauth_confirm": {
+        "data": {
+          "allow_http": "Connect without TLS",
+          "code": "Pairing code or invite"
+        },
+        "data_description": {
+          "code": "A pairing code from another device of the same vault. If there is none, the operator gets an invite with “node antasync-server.cjs invite {vault_id}”."
+        },
+        "description": "Home Assistant was removed from the devices of the vault. The backups are still there.",
+        "title": "Connect again"
+      },
+      "recover": {
+        "data": {
+          "allow_http": "Connect without TLS",
+          "folder": "Folder for the backups",
+          "invite": "Invite",
+          "recovery_key": "Recovery key",
+          "server": "Server address"
+        },
+        "data_description": {
+          "folder": "The same one as before. Otherwise the old backups are not found.",
+          "invite": "The operator of the server gets it with “node antasync-server.cjs invite”, followed by the id of the vault if there are several. It is valid for one hour."
+        },
+        "description": "For when Home Assistant was set up anew and you want to get at its old backups.",
+        "title": "Recover earlier backups"
+      },
+      "recovery_key": {
+        "data": {
+          "saved": "I have stored the recovery key in a safe place"
+        },
+        "description": "Store this recovery key outside of Home Assistant, for example in a password manager:\n\n`{recovery_key}`\n\n**If Home Assistant is lost, this is the only way to your backups.** Nobody else can read them, not even the operator of the server. You also need the encryption key that Home Assistant shows for its backups.\n\nId of the vault, which the operator may need to let you in again: `{vault_id}`",
+        "title": "Recovery key"
+      },
+      "user": {
+        "description": "Where should the backups go?",
+        "menu_option_descriptions": {
+          "create": "Recommended. The backups do not end up on your other devices, and Home Assistant cannot read your other files.",
+          "pair": "In a folder among the files that you sync with the app.",
+          "recover": "With the recovery key, after Home Assistant was set up anew."
+        },
+        "menu_options": {
+          "create": "Storage only for backups",
+          "pair": "Your existing files",
+          "recover": "Recover earlier backups"
+        },
+        "title": "Backups in AnTaSync"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "The AnTaSync server cannot be reached ({error})"
+    },
+    "corrupt_data": {
+      "message": "AnTaSync delivered damaged or altered data ({error})"
+    },
+    "no_room": {
+      "message": "There is not enough room for the backup in AnTaSync ({error}). Keep fewer backups, or have the storage limit raised"
+    },
+    "not_approved": {
+      "message": "The operator of the AnTaSync server has not approved this vault yet, or has locked it"
+    },
+    "request_failed": {
+      "message": "The AnTaSync server cannot be used right now ({error})"
+    },
+    "unauthorized": {
+      "message": "AnTaSync does not know Home Assistant any more. Connect it again"
+    }
+  }
+}

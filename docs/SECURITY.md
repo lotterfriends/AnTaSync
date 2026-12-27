@@ -95,6 +95,14 @@ An operator can turn on a page where users sign in with their email address and 
 - The server sees which encrypted chunks belong to a link, when it ends, and when and from which IP address it is used.
 - Locking out a device does not end the links it made or saw. Withdraw them if you do not trust the device any more.
 
+## Backups of Home Assistant
+
+- The integration encrypts backups like any other file. The server sees their sizes and times, but not what they are.
+- Home Assistant stores the master key and the access token of the vault without encryption in its folder `.storage`, as it does for all
+  integrations. They are also part of its backups, so leave the encryption of backups on for all other locations. Whoever gets into Home
+  Assistant can read and delete everything in the vault. That is why a vault only for backups is recommended.
+- The recovery key is shown once at the setup, and passes through the browser and the connection to Home Assistant.
+
 ## Updates of the app
 
 - The app asks GitHub for the latest release, about twice a day unless you turn it off. GitHub learns the IP address, but nothing
