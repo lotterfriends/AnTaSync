@@ -45,6 +45,21 @@ export const CHUNK_SIZE = 4 * 1024 * 1024;
 
 const metaContext = (fileId, rev) => text.encode(`antasync/v1/meta\0${fileId}\0${rev}`);
 
+const rememberedKey = (unlockKey, usage) => crypto.subtle.importKey('raw', fromBase64url(unlockKey), 'AES-GCM', false, [usage]);
+const rememberedContext = (browserId) => text.encode(`antasync/v1/remembered-key\0${browserId}`);
+
+/** The master key as a browser keeps it. The server has the `unlockKey`, and forgets it when the browser is signed out. */
+export async function sealMasterKey(unlockKey, browserId, master) {
+  return toBase64url(await seal(await rememberedKey(unlockKey, 'encrypt'), master, rememberedContext(browserId)));
+}
+
+/** Throws if it was sealed for another session. */
+export async function openMasterKey(unlockKey, browserId, sealed) {
+  const bytes = fromBase64url(sealed);
+  const algorithm = { name: 'AES-GCM', iv: bytes.subarray(0, 12), additionalData: rememberedContext(browserId) };
+  return new Uint8Array(await crypto.subtle.decrypt(algorithm, await rememberedKey(unlockKey, 'decrypt'), bytes.subarray(12)));
+}
+
 export class VaultKeys {
   static async derive(masterKey) {
     const master = await crypto.subtle.importKey('raw', masterKey, 'HKDF', false, ['deriveBits', 'deriveKey']);
@@ -55,6 +70,8 @@ export class VaultKeys {
     const keys = new VaultKeys();
     const id = new Uint8Array(await crypto.subtle.deriveBits(hkdf('vault-id'), master, 128));
     keys.vaultId = Array.from(id, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    // Shows the server that the user knows the recovery key, without telling the key.
+    keys.login = toBase64url(await crypto.subtle.deriveBits(hkdf('login'), master, 256));
     [keys.pathId, keys.chunkId, keys.chunkKey] = await Promise.all(['path-id', 'chunk-id', 'chunk-key'].map(hmac));
     [keys.metadata, keys.deviceName, keys.shareInfo, keys.folder] = await Promise.all(['metadata', 'device-name', 'share-info', 'folder'].map(aes));
     return keys;
@@ -133,6 +150,10 @@ export class VaultKeys {
     const keys = await VaultKeys.derive(fromBase64url(key));
     if (keys.vaultId !== folderId || typeof path !== 'string' || isBadPath(path)) throw new Error('Another folder');
     return { path, keys };
+  }
+
+  async sealDeviceName(deviceId, name) {
+    return toBase64url(await seal(this.deviceName, text.encode(name), text.encode(`antasync/v1/device-name\0${deviceId}`)));
   }
 
   /** Returns undefined for a name that does not decrypt. */

@@ -1,9 +1,10 @@
 import { fileIcon, folderIcon, icon } from './icons.js';
 import { makeLink, openLink } from './links.js';
 import { renderMarkdown } from './markdown.js';
+import { canUsePasskeys, makePasskey, usePasskey } from './passkey.js';
 import { search } from './search.js';
-import { CHUNK_SIZE, decodeRecoveryKey, VaultKeys } from './vault.js';
-import { formatAge, formatSize, formatTime, ORDERS, sortEntries } from './view.js';
+import { CHUNK_SIZE, decodeRecoveryKey, openMasterKey, sealMasterKey, VaultKeys } from './vault.js';
+import { browserName, formatAge, formatSize, formatTime, ORDERS, sortEntries } from './view.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const ask = $('#ask');
@@ -17,6 +18,9 @@ const menu = $('#menu');
 const question = $('#question');
 const shareDialog = $('#share');
 const newLink = $('#new-link');
+const security = $('#security');
+const otpDialog = $('#new-otp');
+const passkeyDialog = $('#new-passkey');
 /** What the dialog is about to share. */
 let sharing;
 
@@ -32,7 +36,10 @@ const MAX_THUMBNAIL = 5e6;
 const MAX_PIXELS = 25e6;
 const MAX_EDIT = 1e6;
 
-/** The code that was asked for. Kept in the tab, because a phone may drop the page while the user looks at the email. */
+/**
+ * The second step of signing in: `ticket` from the first one, `ways` to go on, the `way` that is shown, and `request` for the
+ * code that was sent. Kept in the tab, because a phone may drop the page while the user looks at the email. The key is not.
+ */
 const pending = {
   get: () => JSON.parse(sessionStorage.getItem('pending') ?? 'null'),
   set: (value) => sessionStorage.setItem('pending', JSON.stringify(value)),
@@ -40,10 +47,16 @@ const pending = {
 };
 /** More would only make the page slow. Another word leads there faster than scrolling. */
 const MAX_FOUND = 200;
-const CODE_MS = 15 * 60 * 1000;
+const TICKET_MS = 15 * 60 * 1000;
 
-let vaults = [];
 let vault;
+let email;
+/** What the server knows about this browser: `browserId`, `unlockKey` and `isNamed`. */
+let session;
+/** Of the recovery key that was entered for signing in, until the second step is done. */
+let entered;
+/** The secret for the authenticator app that is being set up. */
+let secret;
 /** Only here for as long as the page is open. */
 let keys;
 let files = [];
@@ -70,9 +83,15 @@ let clicks = 0;
 class Failure extends Error {}
 
 const MESSAGES = {
-  'wrong-code': 'The code is wrong, too old, or was tried too often. Go back to ask for a new one.',
-  'too-many-requests': 'You asked for too many codes. Please wait an hour.',
-  'mail-off': 'This server cannot send email at the moment, so nobody can sign in here. Please ask its operator.',
+  'wrong-login': 'Email address or recovery key do not match. The operator of this server has to note down your address first.',
+  'login-expired': 'This took too long, or something has changed. Please go back and start again.',
+  'wrong-code': 'The code is wrong, too old, or was used or tried too often.',
+  'too-many-codes': 'Too many wrong codes. Please wait 15 minutes, or use another way.',
+  'wrong-passkey': 'This passkey does not work here.',
+  'passkey-exists': 'This passkey was already added.',
+  'too-many-requests': 'Too many codes were sent. Please wait an hour.',
+  'mail-off': 'This server cannot send email at the moment. Please ask its operator.',
+  'mail-failed': 'The email could not be sent. Please try again later, or ask the operator of this server.',
   'not-approved': 'The operator of this server has to approve you first.',
   'missing-chunks': 'The files were changed in the meantime. Please try again.',
   'too-large': 'These are too many files for one link.',
@@ -96,7 +115,7 @@ async function send(method, path, body, isInBackground = false) {
   if (res.status === 401 && !isInBackground) {
     // Signing in would close the file, and the text would be lost.
     if (isUnsaved()) throw new Failure('You are not signed in any more. Copy your text, then reload the page and sign in again.');
-    showLogin();
+    endSession();
     throw new Failure('Please sign in again.');
   }
   throw new Failure(res.status === 404 ? 'This no longer exists. Please reload the page.' : `The server reports an error (${res.status}).`);
@@ -218,7 +237,7 @@ $('#leave-links').addEventListener('click', () => showPage(linksFrom));
 // --- Signing in ---
 
 function forget() {
-  keys = sharing = undefined;
+  keys = entered = secret = sharing = undefined;
   clicks++;
   files = [];
   spaces = [];
@@ -226,54 +245,141 @@ function forget() {
   searchField.value = '';
   thumbnails.clear();
   stopThumbnails();
-  for (const dialog of [preview, shareDialog, menu, question]) dialog.close();
+  for (const dialog of [preview, shareDialog, otpDialog, passkeyDialog, menu, question]) dialog.close();
   unlock.reset();
+  ask.elements.key.value = '';
+  forgetSecret();
   $('#files h1').textContent = 'AnTaSync';
   $('#up').hidden = true;
   // Nothing that was decrypted stays in the page. The buttons to copy hold the links, with their secrets.
   for (const node of ['#trail', '#found', '#entries', '#damaged', '#device-list', '#shares', '#share-title', '#made-link h2', '#preview-title', '#menu-head', '#question p', '#question-title']) $(node).replaceChildren();
 }
 
+/**
+ * The master key, encrypted with a key that only the server has. So it is of no use any more once this browser was signed
+ * out, also from elsewhere, and the server cannot read it either.
+ */
+const remembered = {
+  get: () => localStorage.getItem('antasync-key'),
+  set: (sealed) => localStorage.setItem('antasync-key', sealed),
+  clear: () => localStorage.removeItem('antasync-key'),
+};
+
+function endSession() {
+  remembered.clear();
+  showLogin();
+}
+
 function showLogin() {
   forget();
-  vaults = [];
-  vault = undefined;
-  account.hidden = enter.hidden = true;
+  vault = email = session = undefined;
+  account.hidden = enter.hidden = $('#deleted').hidden = true;
   $('#login').hidden = ask.hidden = false;
   ask.elements.email.focus();
 }
 
-function showEnter(email) {
-  $('strong', enter).textContent = email;
-  enter.reset();
-  $('.error', enter).textContent = '';
-  ask.hidden = true;
-  enter.hidden = false;
-  enter.elements.code.focus();
+async function readKey(form) {
+  if (!crypto.subtle) throw new Failure('The browser can only decrypt files on a page with HTTPS.');
+  const master = await decodeRecoveryKey(form.elements.key.value);
+  if (!master) throw new Failure('There is a typing mistake in the recovery key.');
+  return { master, derived: await VaultKeys.derive(master) };
 }
+
+/** The ways to confirm a sign-in. `length` is that of the code. */
+const WAYS = {
+  passkey: { label: 'Use a passkey', action: 'Use passkey', text: () => 'Use the passkey that you added for this page.' },
+  otp: { label: 'Use the authenticator app', action: 'Sign in', length: 6, text: () => 'Enter the code that your authenticator app shows for AnTaSync.' },
+  mail: {
+    label: 'Get a code by email',
+    action: 'Sign in',
+    length: 8,
+    text: (address) => `A message with a code is on its way to ${address}. It can take a minute. Look in the spam folder too.`,
+  },
+};
 
 ask.addEventListener('submit', (event) => {
   event.preventDefault();
   attempt(ask, async () => {
-    const email = ask.elements.email.value.trim();
-    const { request } = await (await send('POST', '/code', { email })).json();
-    pending.set({ email, request, until: Date.now() + CODE_MS });
-    showEnter(email);
+    const address = ask.elements.email.value.trim();
+    const opened = await readKey(ask);
+    const { derived } = opened;
+    const answer = await (await send('POST', '/login', { email: address, vaultId: derived.vaultId, loginKey: derived.login })).json();
+    const { ticket, passkeys } = answer;
+    const ways = [passkeys.length > 0 && canUsePasskeys && 'passkey', answer.otp && 'otp', answer.email && 'mail'].filter(Boolean);
+    if (!ways.length) throw new Failure(MESSAGES['mail-off']);
+    pending.set({ email: address, ticket, passkeys, ways, until: Date.now() + TICKET_MS });
+    entered = opened;
+    await chooseWay(ways[0]);
   });
 });
+
+/** Shows one way for the second step. For an email, it has to be sent first. */
+async function chooseWay(way) {
+  if (way === 'mail') {
+    const { request } = await (await send('POST', '/code', { ticket: pending.get()?.ticket })).json();
+    pending.set({ ...pending.get(), request });
+  }
+  pending.set({ ...pending.get(), way });
+  showEnter();
+}
+
+function showEnter() {
+  const { email: address, way, ways } = pending.get();
+  const { action, length, text } = WAYS[way];
+  const { code } = enter.elements;
+  $('#how').textContent = text(address);
+  code.value = '';
+  $('#code').hidden = code.disabled = !length;
+  if (length) {
+    code.pattern = `\\s*[0-9]{${length / 2}}\\s?[0-9]{${length / 2}}\\s*`;
+    code.title = `${length} digits`;
+  }
+  $('.primary', enter).textContent = action;
+  $('#other-ways').replaceChildren(
+    // Another email can be sent, in case the first one got lost.
+    ...ways
+      .filter((other) => other !== way || way === 'mail')
+      .map((other) => {
+        const button = element('button', { type: 'button', textContent: other === way ? 'Send another code' : WAYS[other].label });
+        button.addEventListener('click', () => attempt(enter, () => chooseWay(other)));
+        return button;
+      }),
+  );
+  updateButtons();
+  $('.error', enter).textContent = '';
+  ask.hidden = true;
+  enter.hidden = false;
+  (length ? code : $('.primary', enter)).focus();
+}
 
 enter.elements.back.addEventListener('click', () => {
   pending.clear();
   showLogin();
 });
 
+/** Runs a dialog of the browser about a passkey. */
+async function withPasskey(work) {
+  const { challenge } = await get('/challenge');
+  try {
+    return await work(challenge);
+  } catch (problem) {
+    if (problem.name === 'InvalidStateError') throw new Failure(MESSAGES['passkey-exists']);
+    if (problem.name === 'NotAllowedError' || problem.name === 'AbortError') throw new Failure('That was cancelled or took too long.');
+    throw problem;
+  }
+}
+
+const digitsOf = (field) => field.value.replace(/\s/g, '');
+
 enter.addEventListener('submit', (event) => {
   event.preventDefault();
   attempt(enter, async () => {
-    const code = enter.elements.code.value.replace(/\s/g, '');
-    const { email, request } = pending.get() ?? {};
-    if (!request) throw new Failure(MESSAGES['wrong-code']);
-    await send('POST', '/session', { email, request, code });
+    const { ticket, request, passkeys, way } = pending.get() ?? {};
+    if (!ticket) throw new Failure(MESSAGES['login-expired']);
+    const code = digitsOf(enter.elements.code);
+    const proof =
+      way === 'passkey' ? await withPasskey((challenge) => usePasskey(challenge, passkeys)) : way === 'otp' ? { otp: code } : { request, code };
+    await send('POST', '/session', { ticket, ...proof, remember: enter.elements.remember.checked });
     pending.clear();
     await start();
   });
@@ -282,29 +388,20 @@ enter.addEventListener('submit', (event) => {
 $('#sign-out').addEventListener('click', () =>
   attempt(account, async () => {
     await send('DELETE', '/session');
-    showLogin();
+    endSession();
   }),
 );
 
 // --- The account ---
 
+const visit = async () => (await send('POST', '/visit')).json();
+
 async function load() {
-  ({ vaults } = await get('/vaults'));
-  $('#choice').hidden = vaults.length < 2;
-  $('#choice select').replaceChildren(
-    ...vaults.map((v) => element('option', { value: v.vaultId, textContent: `${v.vaultId.slice(0, 8)}, since ${formatTime(v.createdAt)}` })),
-  );
-  await show(vaults.find((v) => v.vaultId === vault?.vaultId) ?? vaults[0]);
+  vault = await get(`/vaults/${session.vaultId}`);
+  await show();
 }
 
-async function show(chosen) {
-  if (keys && keys.vaultId !== chosen?.vaultId) forget();
-  vault = chosen;
-  $('#none').hidden = vault !== undefined;
-  $('#tabs').hidden = !vault;
-  for (const tile of document.querySelectorAll('.of-vault')) tile.hidden = !vault;
-  if (!vault) return showPage('settings');
-  $('#choice select').value = vault.vaultId;
+async function show() {
   if (!vault.approved && !$('#links').hidden) showPage('files');
   $('#waiting').hidden = vault.approved;
   unlock.hidden = !vault.approved || keys !== undefined;
@@ -323,28 +420,30 @@ async function show(chosen) {
   const names = await Promise.all(vault.devices.map((d) => keys?.openDeviceName(d.deviceId, d.encName)));
   $('#device-list').replaceChildren(
     ...vault.devices.map((device, i) => {
-      const name = names[i] ?? (keys ? 'Unknown device' : `Device ${i + 1}, name encrypted`);
-      const remove = iconButton('block', 'Lock out', async () => {
-        const text = 'From now on the device cannot load or change anything. It keeps the files and keys it already has.';
-        if (!(await agree(`Lock out ${name}?`, text, 'Lock out'))) return;
+      const kind = device.browser ? 'browser' : 'device';
+      const name = names[i] ?? (keys ? `Unknown ${kind}` : `${device.browser ? 'Browser' : 'Device'} ${i + 1}, name encrypted`);
+      const details = `Last connected ${formatTime(device.lastSeen)}`;
+      if (device.deviceId === session.browserId) return tile('language', `${name} (this browser)`, details);
+      const [action, text] = device.browser
+        ? ['Sign out', 'This browser has to sign in again before it can load or change anything. Files that were downloaded there stay.']
+        : ['Lock out', 'From now on the device cannot load or change anything. It keeps the files and keys it already has.'];
+      const remove = iconButton('block', action, async () => {
+        if (!(await agree(`${action} ${name}?`, text, action))) return;
         attempt(account, async () => {
           await send('DELETE', `/vaults/${vault.vaultId}/devices/${device.deviceId}`);
           await load();
         });
       });
-      return tile('devices', name, `Last connected ${formatTime(device.lastSeen)}`, remove);
+      return tile(device.browser ? 'language' : 'devices', name, details, remove);
     }),
   );
   $('#no-devices').hidden = vault.devices.length > 0;
   await showLinks();
+  showSecurity();
 }
 
 const tile = (name, title, details, ...buttons) =>
   element('li', {}, icon(name), element('div', {}, element('p', { textContent: title }), element('p', { className: 'hint', textContent: details })), ...buttons);
-
-$('#choice select').addEventListener('change', (event) =>
-  attempt(account, () => show(vaults.find((v) => v.vaultId === event.target.value))),
-);
 
 $('#delete').addEventListener('click', async () => {
   const text =
@@ -353,31 +452,124 @@ $('#delete').addEventListener('click', async () => {
   if (!(await agree('Delete all data on the server?', text, 'Delete everything'))) return;
   attempt(account, async () => {
     await send('DELETE', `/vaults/${vault.vaultId}`);
+    endSession();
+    $('#deleted').hidden = false;
+  });
+});
+
+// --- The second step when signing in ---
+
+$('#security-tile button').addEventListener('click', () => showPage('security', 'settings'));
+$('#leave-security').addEventListener('click', () => showPage('settings'));
+
+function showSecurity() {
+  const { otp, passkeys } = vault.security;
+  const count = passkeys.length;
+  $('#security-state').textContent = ['Email', otp && 'authenticator app', count && (count === 1 ? '1 passkey' : `${count} passkeys`)].filter(Boolean).join(', ');
+  $('#otp-state').textContent = otp ? 'On. Click to turn it off.' : 'Off. Click to set it up.';
+  $('#add-passkey').hidden = !canUsePasskeys;
+  $('#no-passkeys').hidden = canUsePasskeys;
+  $('#passkeys').replaceChildren(
+    ...passkeys.map(({ id, name, createdAt, lastUsed }) => {
+      const remove = iconButton('close', 'Remove', async () => {
+        if (!(await agree(`Remove the passkey “${name}”?`, 'You cannot confirm a sign-in with it any more.', 'Remove'))) return;
+        attempt(security, async () => {
+          await send('DELETE', `/vaults/${vault.vaultId}/passkeys/${id}`);
+          await load();
+        });
+      });
+      return tile('fingerprint', name, lastUsed ? `Last used ${formatTime(lastUsed)}` : `Added ${formatTime(createdAt)}`, remove);
+    }),
+  );
+}
+
+$('#otp').addEventListener('click', async () => {
+  if (vault.security.otp) {
+    if (!(await agree('Turn off the authenticator app?', 'You cannot confirm a sign-in with its codes any more.', 'Turn off'))) return;
+    return attempt(security, async () => {
+      await send('DELETE', `/vaults/${vault.vaultId}/otp`);
+      await load();
+    });
+  }
+  attempt(security, async () => {
+    const setup = await (await send('POST', `/vaults/${vault.vaultId}/otp`)).json();
+    secret = setup.secret;
+    drawQr(setup.qr);
+    $('a', otpDialog).href = setup.link;
+    $('code', otpDialog).textContent = secret.match(/.{4}/g).join(' ');
+    $('.error', otpDialog).textContent = '';
+    otpDialog.showModal();
+  });
+});
+
+function drawQr(rows) {
+  const svg = $('svg', otpDialog);
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', rows.flatMap((row, y) => [...row].map((dark, x) => (dark === '1' ? `M${x} ${y}h1v1h-1z` : ''))).join(''));
+  svg.setAttribute('viewBox', `-4 -4 ${rows.length + 8} ${rows.length + 8}`);
+  svg.setAttribute('shape-rendering', 'crispEdges');
+  svg.replaceChildren(path);
+}
+
+/** Nothing of a setup stays in the page. */
+function forgetSecret() {
+  secret = undefined;
+  $('form', otpDialog).reset();
+  $('a', otpDialog).removeAttribute('href');
+  $('code', otpDialog).textContent = '';
+  $('svg', otpDialog).replaceChildren();
+}
+
+otpDialog.addEventListener('close', forgetSecret);
+
+$('form', otpDialog).addEventListener('submit', (event) => {
+  event.preventDefault();
+  attempt(otpDialog, async () => {
+    await send('PUT', `/vaults/${vault.vaultId}/otp`, { secret, code: digitsOf(event.target.elements.code) });
+    otpDialog.close();
     await load();
   });
 });
+
+$('#add-passkey button').addEventListener('click', () => {
+  $('form', passkeyDialog).reset();
+  $('.error', passkeyDialog).textContent = '';
+  passkeyDialog.showModal();
+});
+
+$('form', passkeyDialog).addEventListener('submit', (event) => {
+  event.preventDefault();
+  attempt(passkeyDialog, async () => {
+    const known = vault.security.passkeys.map(({ credentialId }) => credentialId);
+    const made = await withPasskey((challenge) => makePasskey(challenge, vault.vaultId, email, known));
+    await send('POST', `/vaults/${vault.vaultId}/passkeys`, { name: event.target.elements.name.value, ...made });
+    passkeyDialog.close();
+    await load();
+  });
+});
+
+for (const dialog of [otpDialog, passkeyDialog]) $('[name=cancel]', dialog).addEventListener('click', () => dialog.close());
 
 // --- Files ---
 
 unlock.addEventListener('submit', (event) => {
   event.preventDefault();
   attempt(unlock, async () => {
-    if (!crypto.subtle) throw new Failure('The browser can only decrypt files on a page with HTTPS.');
-    const master = await decodeRecoveryKey(unlock.elements.key.value);
-    if (!master) throw new Failure('There is a typing mistake in the recovery key.');
-    const derived = await VaultKeys.derive(master);
-    const match = vaults.find((v) => v.vaultId === derived.vaultId);
-    if (!match) throw new Failure('This is the recovery key of another vault.');
-    if (match !== vault) await show(match);
-    if (!vault.approved) throw new Failure(MESSAGES['not-approved']);
-    spaces = [newSpace(`/vaults/${derived.vaultId}`, '', derived)];
-    await refresh();
-    keys = derived;
-    unlock.reset();
-    await show(vault);
-    openFolder('');
+    const opened = await readKey(unlock);
+    if (opened.derived.vaultId !== vault.vaultId) throw new Failure('This is the recovery key of another vault.');
+    await openVault(opened);
   });
 });
+
+async function openVault({ master, derived }) {
+  await introduceBrowser(master, derived);
+  spaces = [newSpace(`/vaults/${derived.vaultId}`, '', derived)];
+  await refresh();
+  keys = derived;
+  unlock.reset();
+  await show();
+  openFolder('');
+}
 
 let refreshing = Promise.resolve();
 
@@ -1047,13 +1239,14 @@ async function showLinks() {
 
 async function start() {
   try {
-    const { email } = await get('/session');
-    if (!email) {
-      showLogin();
+    session = await visit();
+    if (!session.email) {
+      endSession();
       const waiting = pending.get();
-      if (waiting?.until > Date.now()) showEnter(waiting.email);
+      if (waiting?.way && waiting.until > Date.now()) showEnter();
       return;
     }
+    ({ email } = session);
     $('#email').textContent = email;
     showPage('files');
     await load();
@@ -1062,7 +1255,46 @@ async function start() {
   } catch (problem) {
     showLogin();
     $('.error', ask).textContent = problem instanceof Failure ? problem.message : 'Something went wrong.';
+    return;
+  }
+  // The recovery key was entered just now, or this browser is remembered.
+  const opened = entered ?? (await recallKey());
+  entered = undefined;
+  ask.elements.key.value = '';
+  if (opened && vault.approved) await attempt(unlock, () => openVault(opened));
+}
+
+/** The key as `introduceBrowser` left it, or undefined. */
+async function recallKey() {
+  const { browserId, unlockKey } = session;
+  if (!remembered.get() || !unlockKey) return undefined;
+  try {
+    const master = await openMasterKey(unlockKey, browserId, remembered.get());
+    const derived = await VaultKeys.derive(master);
+    return derived.vaultId === vault.vaultId ? { master, derived } : undefined;
+  } catch {
+    // The user can still enter it.
+    return undefined;
   }
 }
+
+/** Keeps the key for the next visit if the user wants that, and gives this browser a name in the list of devices. */
+async function introduceBrowser(master, derived) {
+  const { browserId, unlockKey, isNamed } = session;
+  if (unlockKey) remembered.set(await sealMasterKey(unlockKey, browserId, master));
+  if (isNamed) return;
+  await send('PUT', `/vaults/${vault.vaultId}/devices/${browserId}`, { encName: await derived.sealDeviceName(browserId, browserName()) });
+  session.isNamed = true;
+  vault = await get(`/vaults/${session.vaultId}`);
+}
+
+// Someone may have signed this browser out from elsewhere, or signed in as another user in another tab.
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || !vault || busy.length || isUnsaved()) return;
+  const now = await visit().catch(() => session);
+  if (!vault || isUnsaved()) return;
+  if (!now.email) endSession();
+  else if (now.browserId !== session?.browserId) location.reload();
+});
 
 void start();
