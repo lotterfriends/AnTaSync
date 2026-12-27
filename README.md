@@ -132,7 +132,7 @@ Enter the mail server on the admin page, or without that page in the environment
   The first code by email also confirms the address. A code by email is always possible, so nobody is locked out by a lost phone.
   If the right recovery key is refused, “Reset sign-in” on the admin page lets the user start over.
 - A browser stays signed in until it has not been used for 90 days, and opens the files without asking for the key again, unless the
-  user chooses not to have it remembered. It is listed with the devices, on the page and in the apps, and can be signed out there.
+  user chooses not to have it remembered. Then it is signed out when it is closed, and after 24 hours at the latest. It is listed with the devices, on the page and in the apps, and can be signed out there.
 - Files are encrypted for the server as before, and the browser decrypts them with the recovery key.
   The key is not sent to the server, only a value derived from it that the server can check. Still, whoever controls the server also controls this page, and could change it to
   steal the key. The apps do not have this risk. See [docs/SECURITY.md](docs/SECURITY.md).

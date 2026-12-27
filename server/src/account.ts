@@ -27,7 +27,7 @@ import type { Browser, Login, Store, VaultInfo } from './store.ts';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
-/** How long a browser stays signed in: after the last visit if it is remembered, and otherwise after signing in. */
+/** How long a browser stays signed in: after the last visit if it is remembered, and otherwise after signing in, or until it is closed. */
 const REMEMBERED_MS = 90 * 24 * HOUR;
 const SESSION_MS = 24 * HOUR;
 /** How long the second step may take. */
@@ -143,7 +143,7 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
     const user = await findUser(text(body, 'vaultId', VAULT_ID));
     const keyHash = createHash('sha256').update(text(body, 'loginKey', ID)).digest('hex');
     // The answer does not tell what is wrong, so nobody learns who uses this server.
-    if (!user || user.email !== normalizeEmail(email) || (user.login && !sameSecret(user.login.keyHash, keyHash))) {
+    if (!user || user.email !== normalizeEmail(email) || (user.login?.keyHash && !sameSecret(user.login.keyHash, keyHash))) {
       throw new HttpError(401, 'wrong-login');
     }
     const expires = String(Date.now() + TICKET_MS);
@@ -176,8 +176,8 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
     requests.push({ client, time: now });
   }
 
-  const signTicket = ({ vault, email }: User, keyHash: string, expires: string): Promise<string> =>
-    sign(['ticket', vault.vaultId, email, keyHash, expires].join('\n'));
+  const signTicket = ({ vault, email, login }: User, keyHash: string, expires: string): Promise<string> =>
+    sign(['ticket', vault.vaultId, email, login?.round ?? 0, keyHash, expires].join('\n'));
 
   async function sendCode(request: string, email: string): Promise<void> {
     const now = Date.now();
@@ -259,10 +259,17 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
       const { user, keyHash } = await readTicket(body);
       await checkSecondFactor(body, user);
       const { vaultId } = user.vault;
-      if (!(await store.startLogin(vaultId, keyHash))) throw new HttpError(401, 'login-expired');
       const isRemembered = body['remember'] === true;
-      const validMs = isRemembered ? REMEMBERED_MS : SESSION_MS;
-      cookie.write(req, res, await store.addBrowser(vaultId, isRemembered, validMs), validMs / 1000);
+      const token = await store.signIn(vaultId, {
+        keyHash,
+        email: user.email,
+        round: user.login?.round ?? 0,
+        isRemembered,
+        ttlMs: isRemembered ? REMEMBERED_MS : SESSION_MS,
+        before: cookie.read(req),
+      });
+      if (!token) throw new HttpError(401, 'login-expired');
+      cookie.write(req, res, token, isRemembered ? REMEMBERED_MS / 1000 : undefined);
       return done();
     }
     if (route === 'DELETE /session') {

@@ -165,10 +165,11 @@ export class SessionCookie {
     return cookies.find(([name]) => name === this.#name)?.[1] ?? '';
   }
 
-  write(req: IncomingMessage, res: ServerResponse, value: string, seconds: number): void {
+  /** Without `seconds`, the browser forgets the cookie when it is closed. */
+  write(req: IncomingMessage, res: ServerResponse, value: string, seconds?: number): void {
     // Behind a proxy, only the browser knows whether the connection is encrypted.
     const secure = req.headers.origin?.startsWith('https:') ? '; Secure' : '';
-    const limits = `Path=${this.#path}; Max-Age=${seconds}; HttpOnly; SameSite=Strict${secure}`;
+    const limits = `Path=${this.#path}${seconds === undefined ? '' : `; Max-Age=${seconds}`}; HttpOnly; SameSite=Strict${secure}`;
     res.setHeader('set-cookie', `${this.#name}=${value}; ${limits}`);
   }
 }
