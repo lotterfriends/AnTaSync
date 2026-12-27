@@ -10,6 +10,8 @@ const browser = $('#browser');
 const preview = $('#preview');
 const shareDialog = $('#share');
 const newLink = $('#new-link');
+/** What the dialog is about to share. */
+let sharing;
 
 /** Other kinds of files could run scripts with the rights of this page, so they are only downloaded. */
 const PICTURES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif' };
@@ -97,13 +99,14 @@ function element(tag, properties = {}, ...children) {
 // --- Signing in ---
 
 function forget() {
-  keys = undefined;
+  keys = sharing = undefined;
   files = [];
   folder = '';
   preview.close();
   shareDialog.close();
   unlock.reset();
-  $('#entries').replaceChildren();
+  // The buttons to copy hold the links, with their secrets.
+  for (const node of ['#entries', '#shares', '#share-title', '#made-link h2']) $(node).replaceChildren();
 }
 
 function showLogin() {
@@ -359,9 +362,6 @@ preview.addEventListener('close', () => $('#content').replaceChildren());
 
 // --- Links for downloads ---
 
-/** What the dialog is about to share. */
-let sharing;
-
 function shareButton(path, isFolder) {
   const button = element('button', { type: 'button', textContent: 'Share' });
   button.setAttribute('aria-label', `Share ${path}`);
@@ -392,6 +392,9 @@ newLink.addEventListener('submit', (event) => {
     const expiresAt = days ? Date.now() + days * 24 * 60 * 60 * 1000 : null;
     const { link, request } = await makeLink(keys, path, isFolder, chosen, expiresAt);
     await send('POST', `/vaults/${vault.vaultId}/shares`, request);
+    // Signed out in the meantime.
+    if (!sharing) return;
+    $('#made-link h2').textContent = `The link to ${path.split('/').at(-1)} is ready`;
     $('#made-link code').textContent = link;
     newLink.hidden = true;
     $('#made-link').hidden = false;
@@ -403,24 +406,30 @@ newLink.addEventListener('submit', (event) => {
   });
 });
 
-/** Closing the dialog does not stop the server from making the link, which nobody would know of. */
+/**
+ * Closing the dialog does not stop the server from making the link, so it stays open until then. Browsers close it at
+ * the second press of Escape even so.
+ */
+const isMaking = () => sharing && newLink.elements.cancel.disabled;
 shareDialog.addEventListener('cancel', (event) => {
-  if (newLink.elements.cancel.disabled) event.preventDefault();
+  if (isMaking()) event.preventDefault();
 });
 newLink.elements.cancel.addEventListener('click', () => shareDialog.close());
 $('[name=close]', shareDialog).addEventListener('click', () => shareDialog.close());
 $('[name=copy]', shareDialog).addEventListener('click', ({ target }) => copy($('#made-link code').textContent, target));
-shareDialog.addEventListener('close', () => ($('#made-link code').textContent = ''));
+shareDialog.addEventListener('close', () => {
+  if (isMaking()) shareDialog.showModal();
+  else $('#made-link code').textContent = '';
+});
 
 async function copy(link, button) {
-  const label = button.textContent;
   try {
     await navigator.clipboard.writeText(link);
     button.textContent = 'Copied';
   } catch {
     button.textContent = 'Not possible';
   }
-  setTimeout(() => (button.textContent = label), 2000);
+  setTimeout(() => (button.textContent = 'Copy link'), 2000);
 }
 
 async function showLinks() {
