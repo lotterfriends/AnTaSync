@@ -17,6 +17,9 @@ String describeError(Object error) => switch (error) {
   ApiException(code: 'no-access') => 'You have no access to this folder (any more).',
   ApiException(code: 'not-owner') => 'Only the owner of the folder can do that.',
   ApiException(code: 'mail-off') => 'This server does not send emails. Please create a link instead.',
+  ApiException(code: 'unknown-address') =>
+    'The server does not know its own address, so it cannot send invitations. Please create a link instead, or ask its '
+        'operator to set ANTASYNC_URL.',
   ApiException(code: 'mail-failed') => 'The server could not send the email.',
   ApiException(code: 'too-many-requests') => 'Too many invitations in a short time. Please try again later.',
   ApiException(code: 'invalid-invite') => 'The invite has expired, was already used or belongs to another vault.',
@@ -39,6 +42,7 @@ String describeError(Object error) => switch (error) {
     SharingProblem.nested => 'A shared folder cannot be in another one.',
     SharingProblem.noFolder => 'This folder is not on this device.',
     SharingProblem.otherServer => 'This invitation is for another server than yours.',
+    SharingProblem.incomplete => 'Not all files of the folder are on this device yet.',
     SharingProblem.unsupported =>
       'The server does not support shared folders yet. Please ask its operator to update it.',
   },

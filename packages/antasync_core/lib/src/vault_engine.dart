@@ -37,6 +37,11 @@ class VaultEngine {
   /// The folder where so many files were missing that the user has to decide. Empty for the vault itself.
   String? _asked;
 
+  final _complete = <String>{};
+
+  /// Whether everything in a shared folder was on this device after the last sync.
+  bool isComplete(String folderId) => _complete.contains(folderId);
+
   DateTime? get lastSync => _main.lastSync;
 
   /// See [SyncEngine.sync]. A deletion that was allowed only counts for the folder the user was asked about.
@@ -63,6 +68,7 @@ class VaultEngine {
     report.issues.addAll(folders.issues);
     report.requests.addAll(folders.requests);
     _dropEngines(folders);
+    _complete.clear();
 
     for (final MapEntry(key: id, value: keys) in folders.keys.entries) {
       if (_cancelled) throw SyncCancelledException();
@@ -86,6 +92,8 @@ class VaultEngine {
         // Access may have just ended. The next look at the server tells.
         if ((e.status != 403 && e.status != 404) || e is NotApprovedException) rethrow;
         report.issues.add((kind: IssueKind.sharedFolderRefused, path: path, detail: e.code));
+        // Waiting for news from it would only be refused as well.
+        _shared.remove(id)?.engine.close();
       }
     }
     _asked = asked;
@@ -116,15 +124,18 @@ class VaultEngine {
       ),
     )).engine;
     for (var round = 1; ; round++) {
+      final taken = SyncReport();
       final part = await engine.sync(allowMassDeletion: allowMassDeletion);
       report.uploaded += part.uploaded;
       report.downloaded += part.downloaded;
       report.deleted += part.deleted;
       report.conflicts.addAll(part.conflicts.map((name) => '$path/$name'));
-      final moved = converted ? await _main.handOver(path, engine.livePaths) : (added: 0, removed: 0);
+      final moved = converted ? await _main.handOver(path, engine.livePaths, taken) : (added: 0, removed: 0);
       // What did not fit may do so, now that the same files are gone from the vault.
       final roomMade = moved.removed > 0 && part.issues.any((issue) => issue.kind == IssueKind.quota);
       if ((moved.added == 0 && !roomMade) || round == _maxRounds) {
+        report.issues.addAll(taken.issues);
+        if (part.issues.isEmpty && taken.issues.isEmpty) _complete.add(id);
         for (final issue in part.issues) {
           final full = issue.path.isEmpty ? path : '$path/${issue.path}';
           report.issues.add((kind: issue.kind, path: full, detail: issue.detail));

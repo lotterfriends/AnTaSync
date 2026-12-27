@@ -172,6 +172,7 @@ class FolderPlacer {
         if (moved == null) return false;
         (folder, target) = (moved, free);
       }
+      if (place.converted) _makeWay(target, id);
       _closeState(id);
       _store.deleteFolderState(id);
       Directory(_root.absolute(target)).createSync(recursive: true);
@@ -201,8 +202,8 @@ class FolderPlacer {
         if (moved == null) return true;
         (folder, target) = (moved, free);
       }
-    } else if (_isTaken(target, id)) {
-      final free = _freePath(target, id);
+    } else if (_isTaken(target, id, from: here)) {
+      final free = _freePath(target, id, from: here);
       final moved = await _place(folder, place, free);
       if (moved == null) return true;
       (folder, target) = (moved, free);
@@ -225,6 +226,23 @@ class FolderPlacer {
     _store.saveFolders(_here);
   }
 
+  /// This device has never synced a folder that was shared with the files in it, but may have a private one with the same
+  /// name. That one gets another name, because its files are not meant for the others.
+  void _makeWay(String path, String id) {
+    final folder = Directory(_root.absolute(path));
+    if (!folder.existsSync() || _marker(path) == id || _state.basesBelow('$path/').isNotEmpty) return;
+    if (folder.listSync().isNotEmpty) folder.renameSync(_root.absolute(_freePath(path, id)));
+  }
+
+  static String _movingName(String id) => '$reservedPrefix-moving-$id';
+
+  /// Deletes a folder that has nothing but empty folders in it.
+  static void _deleteEmpty(Directory folder) {
+    if (!folder.existsSync()) return;
+    folder.listSync(followLinks: false).whereType<Directory>().forEach(_deleteEmpty);
+    folder.deleteSync();
+  }
+
   /// False if it is being synced right now.
   bool _move(String id, String from, String to) {
     _closeState(id);
@@ -233,11 +251,18 @@ class FolderPlacer {
       final lease = state.acquireLease();
       if (lease == null) return false;
       try {
-        Directory(_root.absolute(to)).parent.createSync(recursive: true);
-        final target = Directory(_root.absolute(to));
-        // Empty, or it would be taken.
-        if (from.toLowerCase() != to.toLowerCase() && target.existsSync()) target.deleteSync();
-        Directory(_root.absolute(from)).renameSync(target.path);
+        // By way of another name, because one place may be inside the other, or differ only in case.
+        final moving = Directory(_root.absolute(from)).renameSync(_root.absolute(_movingName(id)));
+        try {
+          final target = Directory(_root.absolute(to));
+          _deleteEmpty(target);
+          target.parent.createSync(recursive: true);
+          moving.renameSync(target.path);
+        } on FileSystemException {
+          Directory(_root.absolute(from)).parent.createSync(recursive: true);
+          moving.renameSync(_root.absolute(from));
+          rethrow;
+        }
       } finally {
         lease.release();
       }
@@ -263,6 +288,12 @@ class FolderPlacer {
 
   /// Where the folder is now, or null if it is gone.
   String? _locate(MountedFolder folder) {
+    final moving = Directory(_root.absolute(_movingName(folder.id)));
+    if (moving.existsSync() && !_isFolder(folder.path)) {
+      // The app was ended while it moved the folder.
+      Directory(_root.absolute(folder.path)).parent.createSync(recursive: true);
+      moving.renameSync(_root.absolute(folder.path));
+    }
     if (_isFolder(folder.path)) {
       if (_marker(folder.path) == folder.id) return folder.path;
       if (_looksLike(folder)) {
@@ -307,28 +338,51 @@ class FolderPlacer {
     return null;
   }
 
-  /// Whether something else has the place, on this device or in the vault.
-  bool _isTaken(String path, String id) {
+  /// Whether something else has the place, on this device or in the vault. [from] is where the folder is now.
+  bool _isTaken(String path, String id, {String? from}) {
+    if (_isBlocked(p.posix.dirname(path), id) || _state.isLive(path)) return true;
     for (final other in _here.values) {
-      if (other.id != id && (_contains(other.path, path) || _contains(path, other.path))) return true;
+      if (other.id != id && _contains(path, other.path)) return true;
     }
-    // Also a file in place of a folder above.
-    if (withParents(path).any(_state.isLive) || _state.livePathsBelow('$path/').isNotEmpty) return true;
+    if (_state.livePathsBelow('$path/').isNotEmpty) return true;
+    // That goes along with the folder.
+    if (from != null && from != path && _contains(from, path)) return false;
     final full = _root.absolute(path);
     return switch (FileSystemEntity.typeSync(full, followLinks: false)) {
       FileSystemEntityType.notFound => false,
-      FileSystemEntityType.directory => _marker(path) != id && Directory(full).listSync().isNotEmpty,
+      FileSystemEntityType.directory => _marker(path) != id && _hasFiles(path, from),
       _ => true,
     };
   }
 
+  /// Whether no shared folder can be put into [dir], which may be `.`.
+  bool _isBlocked(String dir, String id) => withParents(dir).any(
+    (part) =>
+        _state.isLive(part) ||
+        _here.values.any((other) => other.id != id && other.path == part) ||
+        !const {
+          FileSystemEntityType.notFound,
+          FileSystemEntityType.directory,
+        }.contains(FileSystemEntity.typeSync(_root.absolute(part), followLinks: false)),
+  );
+
+  /// Whether there is anything in [dir] but empty folders and the folder at [except].
+  bool _hasFiles(String dir, String? except) =>
+      Directory(_root.absolute(dir)).listSync(followLinks: false).any((entry) {
+        final path = '$dir/${p.basename(entry.path)}';
+        if (path == except) return false;
+        return entry is! Directory || _hasFiles(path, except);
+      });
+
   static bool _contains(String folder, String path) => withParents(path).contains(folder);
 
-  String _freePath(String path, String id) {
-    if (!_isTaken(path, id)) return path;
+  String _freePath(String path, String id, {String? from}) {
+    // Next to it, all other names would be taken as well.
+    final base = _isBlocked(p.posix.dirname(path), id) ? p.posix.basename(path) : path;
+    if (!_isTaken(base, id, from: from)) return base;
     for (var i = 2; ; i++) {
-      final candidate = '$path ($i)';
-      if (!_isTaken(candidate, id)) return candidate;
+      final candidate = '$base ($i)';
+      if (!_isTaken(candidate, id, from: from)) return candidate;
     }
   }
 }

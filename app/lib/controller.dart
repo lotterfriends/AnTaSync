@@ -121,7 +121,19 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   });
 
   /// Leaves a shared folder, or ends the sharing. See [Vault.leaveFolder].
-  Future<void> leaveFolder(String id) => _paused(() => vault!.leaveFolder(id));
+  Future<void> leaveFolder(String id, {bool force = false}) async {
+    if (!leaving.add(id)) return;
+    notifyListeners();
+    try {
+      await _paused(() => vault!.leaveFolder(id, force: force));
+    } finally {
+      leaving.remove(id);
+      notifyListeners();
+    }
+  }
+
+  /// The shared folders that are synced a last time before they are left.
+  final leaving = <String>{};
 
   /// Downloads a shared folder again that was deleted on this device.
   Future<void> restoreFolder(String id) => _paused(() => vault!.sharing.restoreHere(id));

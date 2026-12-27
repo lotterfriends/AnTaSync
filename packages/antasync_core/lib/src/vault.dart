@@ -146,14 +146,17 @@ class Vault {
   Future<void> removeDevice(String id) => _api.removeDevice(id);
 
   /// Leaves a shared folder, or ends the sharing if it belongs to this vault. Its files stay on all devices. No other sync
-  /// may be running.
-  Future<void> leaveFolder(String folderId) async {
-    // Otherwise the latest changes of the others would be missing here.
-    final syncing = engine();
-    try {
-      await syncing.sync();
-    } finally {
-      syncing.close();
+  /// may be running. Throws a [SharingException] if this device does not have all of the files, because they could not be
+  /// fetched afterwards. With [force], it does not look.
+  Future<void> leaveFolder(String folderId, {bool force = false}) async {
+    if (!force && !(await sharing.list()).any((folder) => folder.id == folderId && folder.code != null)) {
+      final syncing = engine();
+      try {
+        await syncing.sync();
+        if (!syncing.isComplete(folderId)) throw SharingException(SharingProblem.incomplete);
+      } finally {
+        syncing.close();
+      }
     }
     await sharing.leave(folderId);
   }
@@ -248,11 +251,7 @@ class Vault {
       Directory(to).createSync(recursive: true);
       // Compared with the old state, everything missing in the new folder would look deleted.
       resetState();
-      // What is already there under the same name is merged, like everything else.
-      final root = LocalFolder(to);
-      for (final shared in _store.loadFolders().values) {
-        if (Directory(root.absolute(shared.path)).existsSync()) markFolder(root, shared.path, shared.id);
-      }
+      // They are put into the new folder as if this device had just joined. What is there under the same name is private.
       _store.saveFolders({});
     }
     final changed = config.withFolder(to);

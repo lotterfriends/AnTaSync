@@ -54,6 +54,7 @@ Future<void> main(List<String> arguments) async {
     ..addOption('name', help: 'Name of this device', defaultsTo: Platform.localHostname)
     ..addOption('as', help: 'Your name, for the others in a shared folder')
     ..addOption('days', help: 'How long a link to a shared folder is valid', defaultsTo: '7')
+    ..addFlag('force', negatable: false, help: 'Leave a shared folder even if files are missing here')
     ..addFlag('allow-http', negatable: false, help: 'Allow a connection without TLS')
     ..addFlag('allow-mass-deletion', negatable: false, help: 'Delete even if very many files are missing')
     ..addFlag('move', negatable: false, help: 'Move the files along when changing the folder')
@@ -89,6 +90,8 @@ Future<void> main(List<String> arguments) async {
       SharingProblem.nested => 'A shared folder cannot be in another one.',
       SharingProblem.noFolder => 'There is no such folder in the synced folder.',
       SharingProblem.otherServer => 'This invitation is for another server than yours.',
+      SharingProblem.incomplete =>
+        'Not all files of the folder are on this device, see "antasync sync". To leave anyway, add --force.',
       SharingProblem.unsupported => 'The server does not support shared folders yet. Please update it.',
     });
   } on Exception catch (e) {
@@ -193,7 +196,7 @@ Future<void> _run(ArgResults args) async {
           if (m.isThis) 'you',
           if (m.owner) 'owner',
           if (m.email.isNotEmpty) m.email,
-          if (m.code case final code?) 'waiting to be let in, number $code',
+          if (!m.active) 'waiting to be let in, ${m.code == null ? 'but the number is missing' : 'number ${m.code}'}',
         ];
         stdout.writeln('${m.id}  ${m.name}${notes.isEmpty ? '' : ' (${notes.join(', ')})'}');
       }
@@ -228,7 +231,9 @@ Future<void> _run(ArgResults args) async {
     case 'admit':
       final id = await _shared(vault, rest);
       final member = _argument(rest, 1, 'member ID');
-      final found = (await vault.sharing.members(id)).members.where((m) => m.id == member && !m.active).firstOrNull;
+      final found = (await vault.sharing.members(id)).members
+          .where((m) => m.id == member && m.code != null)
+          .firstOrNull;
       if (found == null) throw _UserError('Nobody with this ID is waiting.');
       stdout.write(
         'The number of ${found.email} has to be ${found.code}. Ask them, not by email. If it is different, someone '
@@ -242,7 +247,7 @@ Future<void> _run(ArgResults args) async {
       stdout.writeln('They keep the files they already have. All links to this folder are no longer valid.');
     case 'unshare':
       final id = await _shared(vault, rest);
-      await vault.leaveFolder(id);
+      await vault.leaveFolder(id, force: args.flag('force'));
       stdout.writeln('The files stay here, as normal files of your vault.');
     case 'restore-shared':
       vault.sharing.restoreHere(await _shared(vault, rest));
@@ -281,7 +286,7 @@ Future<void> _run(ArgResults args) async {
   }
 }
 
-String _path(List<String> rest) => _argument(rest, 0, 'path').replaceAll(RegExp(r'/+$'), '');
+String _path(List<String> rest) => p.split(p.normalize(_argument(rest, 0, 'path'))).join('/');
 
 String _me(ArgResults args) => switch (args.option('as')?.trim()) {
   final name? when name.isNotEmpty => name,
@@ -459,6 +464,8 @@ String _describe(SyncStatus status) => switch (status.problem) {
     '403 no-access' => 'You have no access to this folder (any more).',
     '403 not-owner' => 'Only the owner of the folder can do that.',
     '503 mail-off' => 'This server does not send emails. Make a link instead.',
+    '503 unknown-address' =>
+      'The server does not know its own address, so it sends no invitations. Make a link, or set ANTASYNC_URL there.',
     '502 mail-failed' => 'The server could not send the email.',
     '429 too-many-requests' => 'Too many invitations in a short time. Try again later.',
     '200 protocol-mismatch' => 'AnTaSync and the server do not match. Please update both.',

@@ -13,7 +13,8 @@ const MAX_LINK_DAYS = 365;
 const MAX_MAILS_PER_VAULT = 20;
 const MAX_MAILS_PER_HOUR = 100;
 const MAX_BOX = 16 * 1024;
-const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])(:|$)/;
+/** An uncompressed point of P-256: 65 bytes, the first of them 4. */
+const PUBLIC_KEY = /^B[A-P][A-Za-z0-9_-]{85}$/;
 
 /** Whether a request below `/v1/folders/:id/` is about its files. These are answered like those for the files of a vault. */
 export const isFileRequest = (part: string | undefined): boolean => part === 'changes' || part === 'chunks' || part === 'files';
@@ -34,7 +35,12 @@ const membershipFrom = (body: Record<string, unknown>, named = true): Membership
 export type Folders = (req: IncomingMessage, res: ServerResponse, parts: string[], vaultId: string) => Promise<void>;
 
 /** Lets several users edit the same folder. Keys pass through here only encrypted. See docs/PROTOCOL.md. */
-export function createFolders(store: Store, mailer: Mailer | undefined, changed: (vaultId: string) => void): Folders {
+export function createFolders(
+  store: Store,
+  mailer: Mailer | undefined,
+  publicUrl: string | undefined,
+  changed: (vaultId: string) => void,
+): Folders {
   let mails: { vaultId: string; time: number }[] = [];
 
   const changedFor = (...vaultIds: string[]): void => {
@@ -50,13 +56,15 @@ export function createFolders(store: Store, mailer: Mailer | undefined, changed:
     mails.push({ vaultId, time: now });
   }
 
-  /** The address of this server as the client knows it. Nobody shall be able to send other addresses with this server. */
+  /**
+   * The address of this server for the link in an email: what its operator has set, or else what the client uses, if the
+   * request came in under that name. Nobody shall be able to send other addresses with this server.
+   */
   function serverFrom(req: IncomingMessage, body: Record<string, unknown>): string {
+    if (publicUrl) return publicUrl;
     const url = typeof body['server'] === 'string' ? URL.parse(body['server']) : null;
     if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash) throw bad('server');
-    const host = req.headers.host ?? '';
-    // A proxy on the same computer may leave out the name that was asked for.
-    if (url.host !== host.toLowerCase() && !LOCAL.test(host)) throw bad('server');
+    if (url.host !== req.headers.host?.toLowerCase()) throw new HttpError(503, 'unknown-address');
     return url.href.replace(/\/+$/, '');
   }
 
@@ -104,7 +112,7 @@ export function createFolders(store: Store, mailer: Mailer | undefined, changed:
         return sendJson(res, 200, found);
       }
       if (req.method !== 'PUT') throw new HttpError(404, 'not-found');
-      const publicKey = body['publicKey'] === undefined ? '' : text(body, 'publicKey', BASE64URL, 200);
+      const publicKey = body['publicKey'] === undefined ? '' : text(body, 'publicKey', PUBLIC_KEY);
       const joined = await store.joinFolder(token, vaultId, membershipFrom(body, publicKey === ''), publicKey);
       if (joined.status === 'invalid') throw new HttpError(404, 'invalid-invite');
       if (joined.status === 'member') throw new HttpError(409, 'already-member');
@@ -170,7 +178,7 @@ export function createFolders(store: Store, mailer: Mailer | undefined, changed:
     if (id && !VAULT_ID.test(id)) throw bad('id');
     if (route === 'PUT members/:id') {
       const body = await readJson(req);
-      const publicKey = text(body, 'publicKey', BASE64URL, 200);
+      const publicKey = text(body, 'publicKey', PUBLIC_KEY);
       if (!(await store.admitMember(folderId, id, publicKey, text(body, 'grant', BASE64URL, MAX_BOX)))) {
         throw new HttpError(404, 'not-found');
       }

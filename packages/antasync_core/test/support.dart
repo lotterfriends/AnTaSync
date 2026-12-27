@@ -61,14 +61,29 @@ class TestServer {
   /// What the server does before it sends an invitation to a shared folder by email.
   Future<void> addEmailInvite(String folderId, String token, String email) async {
     final hash = encodeHex(await Hash.sha256.digestBytes(utf8.encode(token)));
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _change(
+      'INSERT INTO folder_invites (id, folder_id, token_hash, box, email, created_at, expires_at) '
+      "VALUES (lower(hex(randomblob(16))), ?, ?, '', ?, ?, ?)",
+      [folderId, hash, email, now, now + 1000 * 60],
+    );
+  }
+
+  /// Someone whose client sends no real public key.
+  void addBrokenMember(String folderId, String vaultId) => _change(
+    'INSERT INTO folder_members (folder_id, vault_id, member_id, active, sealed, enc_name, public_key, grant_box, email, '
+    "created_at) VALUES (?, ?, '${'b' * 32}', 0, 'A', '', 'A', '', 'eve@example.org', 1)",
+    [folderId, vaultId],
+  );
+
+  /// Lets a vault in or locks it, as the operator would.
+  void setApproved(String vaultId, bool approved) =>
+      _change('UPDATE vaults SET approved = ? WHERE id = ?', [approved ? 1 : 0, vaultId]);
+
+  void _change(String sql, List<Object?> values) {
     final db = sqlite3.open(p.join(dataDir.path, 'antasync.db'));
     try {
-      final now = DateTime.now().millisecondsSinceEpoch;
-      db.execute(
-        'INSERT INTO folder_invites (id, folder_id, token_hash, box, email, created_at, expires_at) '
-        "VALUES (lower(hex(randomblob(16))), ?, ?, '', ?, ?, ?)",
-        [folderId, hash, email, now, now + 1000 * 60],
-      );
+      db.execute(sql, values);
     } finally {
       db.close();
     }

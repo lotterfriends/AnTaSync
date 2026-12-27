@@ -110,6 +110,9 @@ class SyncEngine {
   /// The folders in this one that are shared, and have an engine of their own. This one does not touch them.
   Set<String> _shared = const {};
 
+  /// The same as they are really spelled.
+  Set<String> _sharedPaths = const {};
+
   bool _isShared(String path) =>
       _shared.isNotEmpty &&
       withParents(path).any((part) => _shared.contains(_caseInsensitive ? part.toLowerCase() : part));
@@ -151,7 +154,8 @@ class SyncEngine {
         _lastPass = pass == _maxPasses;
         await _pull();
         if (pass == 1 && findShared != null) {
-          _shared = {for (final path in await findShared(_state)) _caseInsensitive ? path.toLowerCase() : path};
+          _sharedPaths = {...await findShared(_state)};
+          _shared = {for (final path in _sharedPaths) _caseInsensitive ? path.toLowerCase() : path};
         }
         if (pass == 1) await _retryUnreadable();
         final settled = await _pass(report, allowMassDeletion);
@@ -280,7 +284,14 @@ class SyncEngine {
         // Should the folder be a normal one again some day, its files must not look as if they were deleted elsewhere.
         if (remotes[path]?.manifest.deleted ?? true) _state.removeBase(path);
       }
-      remotes.removeWhere((path, _) => _isShared(path));
+      remotes.removeWhere((path, remote) {
+        if (!_isShared(path)) return false;
+        // Another folder, where the case makes a difference.
+        if (!remote.manifest.deleted && !withParents(path).any(_sharedPaths.contains)) {
+          report.issues.add((kind: IssueKind.caseCollision, path: path, detail: ''));
+        }
+        return true;
+      });
     }
     for (final dir in scan.unreadable) {
       report.issues.add((kind: IssueKind.unreadable, path: dir, detail: ''));
@@ -625,7 +636,8 @@ class SyncEngine {
 
   /// The folder at [folder] is shared now. Takes its files out of the vault, as far as they are in [arrived], which has
   /// their paths in the shared folder. What this device never had is put into the folder first, to be synced from there.
-  Future<({int added, int removed})> handOver(String folder, Set<String> arrived) async {
+  /// Says in [report] what cannot be taken over.
+  Future<({int added, int removed})> handOver(String folder, Set<String> arrived, SyncReport report) async {
     final live = _state.livePathsBelow('$folder/');
     var added = 0, removed = 0;
     if (live.isEmpty) return (added: 0, removed: 0);
@@ -636,6 +648,11 @@ class SyncEngine {
       for (final path in live) {
         _checkCancelled();
         final remote = _state.remote(path)!;
+        // The vault has the only copy: a link in its place does not mean that the file was deleted.
+        if (withParents(path).any(_folder.isLink)) {
+          report.issues.add((kind: IssueKind.link, path: path, detail: ''));
+          continue;
+        }
         try {
           if ((bases[path]?.rev ?? 0) < remote.rev) {
             await _addToShared(remote);
