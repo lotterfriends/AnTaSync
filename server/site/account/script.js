@@ -33,6 +33,7 @@ const MAX_PREVIEW = 20e6;
 /** What the list shows a small version of. Each has to be loaded as a whole for that, so large ones only get an icon. */
 const THUMBNAILS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp']);
 const MAX_THUMBNAIL = 5e6;
+const MAX_PIXELS = 25e6;
 const MAX_EDIT = 1e6;
 
 /**
@@ -251,7 +252,7 @@ function forget() {
   $('#files h1').textContent = 'AnTaSync';
   $('#up').hidden = true;
   // Nothing that was decrypted stays in the page. The buttons to copy hold the links, with their secrets.
-  for (const node of ['#trail', '#found', '#entries', '#damaged', '#device-list', '#shares', '#share-title', '#made-link h2', '#menu-head', '#question p', '#question-title']) $(node).replaceChildren();
+  for (const node of ['#trail', '#found', '#entries', '#damaged', '#device-list', '#shares', '#share-title', '#made-link h2', '#preview-title', '#menu-head', '#question p', '#question-title']) $(node).replaceChildren();
 }
 
 /**
@@ -401,6 +402,7 @@ async function load() {
 }
 
 async function show() {
+  if (!vault.approved && !$('#links').hidden) showPage('files');
   $('#waiting').hidden = vault.approved;
   unlock.hidden = !vault.approved || keys !== undefined;
   browser.hidden = !vault.approved || keys === undefined;
@@ -720,6 +722,8 @@ function showRows(entries, isFound = false) {
 
 /** Opens a folder because the user wants to see it. */
 function goTo(path) {
+  // A file that is still loading does not open over another folder.
+  clicks++;
   searchField.value = '';
   $('.error', browser).textContent = '';
   openFolder(path);
@@ -847,7 +851,7 @@ async function loadThumbnail(target, file) {
   const content = contentOf(file);
   if (!thumbnails.has(content)) {
     if (!loadingContents.has(content)) {
-      const loading = fetchFile(file, PICTURES[typeOf(file)], true).then((blob) => shrink(blob, typeOf(file)));
+      const loading = fetchFile(file, PICTURES[typeOf(file)], true).then(shrink);
       loadingContents.set(content, loading.finally(() => loadingContents.delete(content)));
     }
     const loaded = await loadingContents.get(content);
@@ -869,7 +873,7 @@ function squareOf(source, width, height) {
 }
 
 /** A small version of a picture. Null if the browser cannot show it. */
-async function shrink(blob, type) {
+async function shrink(blob) {
   const url = URL.createObjectURL(blob);
   try {
     const picture = new Image();
@@ -879,8 +883,8 @@ async function shrink(blob, type) {
       picture.src = url;
     });
     const { naturalWidth: width, naturalHeight: height } = picture;
-    // A small file can hold a picture that does not fit into the memory. As in app/lib/file_icons.dart.
-    if (width * height > (type === 'jpg' || type === 'jpeg' ? 200e6 : 25e6)) return null;
+    // A small file can hold a picture that does not fit into the memory: it takes four bytes for each pixel.
+    if (width * height > MAX_PIXELS) return null;
     return squareOf(picture, width, height);
   } catch {
     return null;
