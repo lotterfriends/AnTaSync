@@ -35,10 +35,15 @@ let vault;
 /** Only here for as long as the page is open. */
 let keys;
 let files = [];
+/** How many shared folders do not decrypt. */
+let unreadable = 0;
 let folder = '';
-/** The latest version by file id, undefined if it is damaged, and how far the changes of the server are known. */
-let known = new Map();
-let cursor = 0;
+/**
+ * The vault, followed by the shared folders in it. Each has keys of its own, and `route` is where its files are on the
+ * server. `known` has the latest version by file id, undefined if it is damaged, and `cursor` is how far the changes of
+ * the server are known.
+ */
+let spaces = [];
 /** What the preview shows: the version `file` and, for a text, `text`, `lineEnd`, `editable` and, while editing, `editor`. */
 let opened;
 /** Counts the files that were clicked, so that one that loads slowly does not take the place of a later one. */
@@ -117,8 +122,7 @@ function forget() {
   keys = sharing = undefined;
   clicks++;
   files = [];
-  known = new Map();
-  cursor = 0;
+  spaces = [];
   folder = '';
   preview.close();
   shareDialog.close();
@@ -256,9 +260,8 @@ unlock.addEventListener('submit', (event) => {
     if (!match) throw new Failure('This is the recovery key of another vault.');
     if (match !== vault) await show(match);
     if (!vault.approved) throw new Failure(MESSAGES['not-approved']);
-    known = new Map();
-    cursor = 0;
-    await refresh(derived);
+    spaces = [newSpace(`/vaults/${derived.vaultId}`, '', derived)];
+    await refresh();
     keys = derived;
     unlock.reset();
     await show(vault);
@@ -267,27 +270,68 @@ unlock.addEventListener('submit', (event) => {
 });
 
 /** Fetches what has changed since the last time. Returns whether there was anything. */
-async function refresh(derived) {
-  const before = cursor;
+async function refresh() {
+  const before = JSON.stringify(spaces.map(({ route, path, cursor }) => [route, path, cursor]));
+  const [main, ...shared] = spaces;
+  const { folders } = await get(`${main.route}/folders`);
+  const found = await Promise.allSettled(
+    folders.map(async (folder) => {
+      const opened = await main.keys.openFolder(folder);
+      if (!opened) return undefined;
+      const route = `${main.route}/folders/${folder.folderId}`;
+      const space = shared.find((other) => other.route === route) ?? newSpace(route, '', opened.keys);
+      space.path = opened.path;
+      try {
+        await refreshSpace(space);
+        space.problem = undefined;
+      } catch (problem) {
+        // The others are still there, for example if the owner of this one is locked.
+        if (!(problem instanceof Failure)) throw problem;
+        space.problem = problem;
+      }
+      return space;
+    }),
+  );
+  await refreshSpace(main);
+  spaces = [main, ...found.flatMap(({ value }) => value ?? [])];
+  unreadable = found.filter(({ status }) => status === 'rejected').length;
+  updateFiles();
+  return JSON.stringify(spaces.map(({ route, path, cursor }) => [route, path, cursor])) !== before;
+}
+
+const newSpace = (route, path, keys) => ({ route, path, keys, known: new Map(), cursor: 0 });
+
+async function refreshSpace(space) {
   for (let more = true; more; ) {
-    const page = await get(`/vaults/${derived.vaultId}/changes?since=${cursor}`);
-    const versions = await Promise.allSettled(page.changes.map((change) => derived.openVersion(change)));
+    const page = await get(`${space.route}/changes?since=${space.cursor}`);
+    const versions = await Promise.allSettled(page.changes.map((change) => space.keys.openVersion(change)));
     versions.forEach(({ value }, i) => {
       const { fileId } = page.changes[i];
       // An older version than before must come from the server, not from a device.
-      known.set(fileId, value?.rev < known.get(fileId)?.rev ? undefined : value);
+      space.known.set(fileId, value?.rev < space.known.get(fileId)?.rev ? undefined : value);
     });
-    ({ cursor, more } = page);
+    ({ cursor: space.cursor, more } = page);
   }
-  updateFiles();
-  return cursor !== before;
 }
 
+/** The path of a file in a shared folder starts at that folder, but the user sees where the folder is. */
+const inSpace = (space, file) => ({ ...file, space, inner: file.path, path: space.path ? `${space.path}/${file.path}` : file.path });
+
 function updateFiles() {
-  const versions = [...known.values()];
-  files = versions.filter((file) => file && !file.deleted);
-  const damaged = versions.filter((file) => !file).length;
-  $('#damaged').textContent = damaged ? `${damaged} files are damaged or were altered on the server, and are not shown.` : '';
+  const shared = spaces.slice(1);
+  // Until every device has noticed that a folder is shared, some of its files may be in the vault as well.
+  const isHidden = (space, path) => !space.path && shared.some((other) => path.startsWith(`${other.path}/`));
+  files = spaces.flatMap((space) =>
+    [...space.known.values()].filter((file) => file && !file.deleted && !isHidden(space, file.path)).map((file) => inSpace(space, file)),
+  );
+  const damaged = spaces.flatMap((space) => [...space.known.values()]).filter((file) => !file).length;
+  $('#damaged').textContent = [
+    damaged && `${damaged} files are damaged or were altered on the server, and are not shown.`,
+    unreadable && `${unreadable} shared folders are damaged or were altered on the server, and are not shown.`,
+    ...shared.filter((space) => space.problem).map((space) => `The shared folder “${space.path}” is not up to date: ${space.problem.message}`),
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 const nameOf = (file) => file.path.split('/').at(-1);
@@ -332,19 +376,19 @@ function openFolder(path) {
 
 function fileRow(file, name) {
   const open = element('button', { type: 'button', className: 'entry', textContent: name });
-  open.addEventListener('click', () => attempt(browser, () => openFile(file.fileId)));
+  open.addEventListener('click', () => attempt(browser, () => openFile(file)));
   const download = element('button', { type: 'button', textContent: 'Download' });
-  download.addEventListener('click', () => attempt(browser, async () => save(await latest(file.fileId))));
+  download.addEventListener('click', () => attempt(browser, async () => save(await latest(file))));
   const details = element('p', { className: 'seen', textContent: `${formatSize(file.size)}, ${formatTime(file.modified)}` });
   return element('li', {}, element('div', {}, open, details), element('div', { className: 'buttons' }, shareButton(file.path, false), download));
 }
 
 /** The file as it is on the server now. It may have changed since the list was loaded. */
-async function latest(fileId) {
-  if (await refresh(keys)) openFolder(folder);
-  const file = known.get(fileId);
+async function latest({ space, fileId }) {
+  if (await refresh()) openFolder(folder);
+  const file = spaces.includes(space) ? space.known.get(fileId) : undefined;
   if (!file || file.deleted) throw new Failure('This file no longer exists.');
-  return file;
+  return inSpace(space, file);
 }
 
 /** Fetches and decrypts a file. Each part is checked, so what comes out is what a device of the user put in. */
@@ -355,9 +399,9 @@ async function fetchFile(file, type) {
   try {
     for (const [i, id] of file.chunks.entries()) {
       state.textContent = `Loading ${file.path}: ${Math.round((i / file.chunks.length) * 100)} %`;
-      const res = await send('GET', `/vaults/${vault.vaultId}/chunks/${id}`);
+      const res = await send('GET', `${file.space.route}/chunks/${id}`);
       const sealed = new Uint8Array(await res.arrayBuffer());
-      const content = await keys.openChunk(id, sealed).catch(() => {
+      const content = await file.space.keys.openChunk(id, sealed).catch(() => {
         throw new Failure('This file is damaged or was altered on the server.');
       });
       size += content.length;
@@ -380,9 +424,9 @@ async function save(file) {
 // --- Looking at files and editing them ---
 
 /** Shows what the browser can show, and downloads everything else. */
-async function openFile(fileId) {
+async function openFile(chosen) {
   const click = ++clicks;
-  const file = await latest(fileId);
+  const file = await latest(chosen);
   const type = typeOf(file);
   const isText = TEXTS.has(type) || MARKDOWN.has(type);
   if (file.size > MAX_PREVIEW || !(isText || type in PICTURES)) return save(file);
@@ -485,10 +529,11 @@ async function saveText() {
  * are kept, as the apps do it.
  */
 async function storeFile(file, content) {
+  const { space } = file;
   const chunks = [];
   for (let start = 0; start < content.length; start += CHUNK_SIZE) {
-    const { id, sealed } = await keys.sealChunk(content.subarray(start, start + CHUNK_SIZE));
-    await send('PUT', `/vaults/${vault.vaultId}/chunks/${id}`, sealed);
+    const { id, sealed } = await space.keys.sealChunk(content.subarray(start, start + CHUNK_SIZE));
+    await send('PUT', `${space.route}/chunks/${id}`, sealed);
     chunks.push(id);
   }
   const next = { ...file, size: content.length, modified: Date.now(), chunks, device: 'Browser' };
@@ -497,25 +542,25 @@ async function storeFile(file, content) {
   } catch (problem) {
     if (problem.code !== 'conflict') throw problem;
   }
-  await refresh(keys);
-  const current = known.get(file.fileId);
+  await refresh();
+  const current = space.known.get(file.fileId);
   // The answer to an earlier attempt was lost.
-  if (current && !current.deleted && current.chunks.join() === chunks.join()) return current;
+  if (current && !current.deleted && current.chunks.join() === chunks.join()) return inSpace(space, current);
   // A change beats a deletion.
   if (current?.deleted) return commit({ ...next, rev: current.rev });
-  const path = conflictPath(file.path);
-  return commit({ ...next, path, fileId: await keys.fileId(path), rev: 0, extra: {} });
+  const inner = conflictPath(file.inner);
+  return commit({ ...next, inner, fileId: await space.keys.fileId(inner), rev: 0, extra: {} });
 }
 
 /** Stores the version that follows `file.rev`. */
-async function commit(file) {
+async function commit({ space, inner, ...file }) {
   const rev = file.rev + 1;
-  const meta = await keys.sealVersion(file.fileId, rev, file);
-  await send('PUT', `/vaults/${vault.vaultId}/files/${file.fileId}`, { baseRev: file.rev, meta, chunks: file.chunks });
-  const stored = { ...file, rev, deleted: false };
-  known.set(file.fileId, stored);
+  const stored = { ...file, path: inner, rev, deleted: false };
+  const meta = await space.keys.sealVersion(file.fileId, rev, stored);
+  await send('PUT', `${space.route}/files/${file.fileId}`, { baseRev: file.rev, meta, chunks: file.chunks });
+  space.known.set(file.fileId, stored);
   updateFiles();
-  return stored;
+  return inSpace(space, stored);
 }
 
 function conflictPath(path) {
@@ -568,9 +613,14 @@ window.addEventListener('beforeunload', (event) => {
 
 // --- Links for downloads ---
 
+/** A link leads to files of the vault. Those in shared folders have other keys. */
+const canShare = (path) =>
+  !spaces.slice(1).some((shared) => `${path}/`.startsWith(`${shared.path}/`) || `${shared.path}/`.startsWith(`${path}/`));
+
 function shareButton(path, isFolder) {
   const button = element('button', { type: 'button', textContent: 'Share' });
   button.setAttribute('aria-label', `Share ${path}`);
+  button.hidden = !canShare(path);
   button.addEventListener('click', () => {
     sharing = { path, isFolder };
     newLink.reset();
@@ -591,7 +641,8 @@ newLink.addEventListener('submit', (event) => {
   attempt(newLink, async () => {
     const { path, isFolder } = sharing;
     // The link should not lead to something that a device has deleted since the list was loaded.
-    await refresh(keys);
+    await refresh();
+    if (!canShare(path)) throw new Failure('Links do not work with shared folders yet.');
     const chosen = files.filter((file) => (isFolder ? file.path.startsWith(`${path}/`) : file.path === path));
     if (chosen.length === 0) throw new Failure('This no longer exists.');
     const days = Number(newLink.elements.days.value);

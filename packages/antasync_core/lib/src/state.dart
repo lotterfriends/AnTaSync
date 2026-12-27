@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:sqlite3/sqlite3.dart';
 
@@ -14,14 +15,15 @@ typedef Remote = ({String fileId, int rev, Manifest manifest});
 /// What this device remembers between syncs. Holds file names, but no file content or keys.
 class SyncState {
   SyncState(String path) : _db = path.isEmpty ? sqlite3.openInMemory() : sqlite3.open(path) {
+    // First of all, because another isolate or program may be closing the database, which locks it for a moment.
+    _db.execute('PRAGMA busy_timeout = 5000');
     final version = _db.userVersion;
     if (version > _schemaVersion) {
       _db.close();
       throw StateError('A newer version of AnTaSync was used here before. Please update this one.');
     }
+    _useWal();
     _db.execute('''
-      PRAGMA busy_timeout = 5000;
-      PRAGMA journal_mode = WAL;
       PRAGMA synchronous = NORMAL;
       CREATE TABLE IF NOT EXISTS info (key TEXT PRIMARY KEY, value) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS remote (
@@ -38,6 +40,20 @@ class SyncState {
       CREATE TABLE IF NOT EXISTS unreadable (file_id TEXT PRIMARY KEY, rev INTEGER NOT NULL) WITHOUT ROWID;
     ''');
     if (version < _schemaVersion) _db.userVersion = _schemaVersion;
+  }
+
+  /// Readers and the sync do not lock each other out. While the database changes to this mode, SQLite does not wait for
+  /// others, whatever the timeout says.
+  void _useWal() {
+    for (var left = 100; ; left--) {
+      try {
+        _db.execute('PRAGMA journal_mode = WAL');
+        return;
+      } on SqliteException catch (e) {
+        if (e.resultCode != SqlError.SQLITE_BUSY || left == 0) rethrow;
+        sleep(const Duration(milliseconds: 20));
+      }
+    }
   }
 
   /// Raise it with every change of the tables, and add the step from the version before to the constructor.
@@ -102,6 +118,8 @@ class SyncState {
       manifest: Manifest.fromJson(rows.first['manifest'] as String),
     );
   }
+
+  bool isLive(String path) => !(remote(path)?.manifest.deleted ?? true);
 
   void setRemote(Remote remote) {
     _db.execute(

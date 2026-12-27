@@ -10,12 +10,18 @@ import 'crypto.dart';
 import 'engine.dart';
 import 'file_manager.dart';
 import 'files.dart';
+import 'folder_keys.dart';
+import 'folder_sharing.dart';
 import 'manifest.dart';
 import 'pairing.dart';
+import 'shared_folders.dart';
 import 'state.dart';
+import 'vault_engine.dart';
 
 typedef VaultDevice = ({String id, String name, DateTime createdAt, DateTime lastSeen, bool isThis});
-typedef FileVersion = ({int rev, Manifest manifest, DateTime createdAt});
+
+/// [path] is where the file is in the synced folder. The manifest of a file in a shared folder only knows the path from there.
+typedef FileVersion = ({int rev, Manifest manifest, DateTime createdAt, String path});
 
 /// The versions of a file, newest first. [versioned] tells whether older ones are kept, or is null if the server is too old
 /// for a choice.
@@ -34,6 +40,9 @@ class NotSyncedException implements Exception {
 
 /// The server has never had this file.
 class NotOnServerException implements Exception {}
+
+/// It is in a shared folder, or contains one. Those have keys of their own, for which there are no links yet.
+class LinkToSharedException implements Exception {}
 
 /// Everything around a vault except the sync itself: setting up, devices, older versions.
 class Vault {
@@ -117,8 +126,10 @@ class Vault {
 
   void close() => _api.close();
 
-  SyncEngine engine({void Function(SyncProgress)? onProgress}) =>
-      SyncEngine(config: config, keys: keys, statePath: _store.statePath, onProgress: onProgress);
+  VaultEngine engine({void Function(SyncProgress)? onProgress}) =>
+      VaultEngine(config: config, keys: keys, store: _store, onProgress: onProgress);
+
+  late final FolderSharing sharing = FolderSharing(config, keys, _store, _api);
 
   Future<({PairingCode code, DateTime expiresAt})> createPairingCode() async {
     final invite = await _api.createInvite();
@@ -150,6 +161,22 @@ class Vault {
   /// Also withdraws all open pairing codes.
   Future<void> removeDevice(String id) => _api.removeDevice(id);
 
+  /// Leaves a shared folder, or ends the sharing if it belongs to this vault. Its files stay on all devices. No other sync
+  /// may be running. Throws a [SharingException] if this device does not have all of the files, because they could not be
+  /// fetched afterwards. With [force], it does not look.
+  Future<void> leaveFolder(String folderId, {bool force = false}) async {
+    if (!force && !(await sharing.list()).any((folder) => folder.id == folderId && folder.code != null)) {
+      final syncing = engine();
+      try {
+        await syncing.sync();
+        if (!syncing.isComplete(folderId)) throw SharingException(SharingProblem.incomplete);
+      } finally {
+        syncing.close();
+      }
+    }
+    await sharing.leave(folderId);
+  }
+
   /// Signs this device off and forgets the vault. The synced files stay where they are.
   Future<void> leave() async {
     try {
@@ -175,15 +202,42 @@ class Vault {
 
   /// Forgets what was synced so far. The next sync compares everything again and deletes nothing.
   void resetState() {
-    final state = SyncState(_store.statePath);
-    try {
-      state.reset();
-    } finally {
-      state.close();
+    for (final path in [_store.statePath, ..._store.loadFolders().keys.map(_store.folderStatePath)]) {
+      final state = SyncState(path);
+      try {
+        state.reset();
+      } finally {
+        state.close();
+      }
     }
   }
 
-  FileManager get files => FileManager(config.folder, _store.statePath);
+  FileManager get files => FileManager(config.folder, _store.statePath, [
+    for (final folder in _store.loadFolders().values) (path: folder.path, statePath: _store.folderStatePath(folder.id)),
+  ]);
+
+  /// Does [work] with what a file belongs to: the vault, or the shared folder it is in. `path` is the one from there.
+  Future<T> _at<T>(
+    String path,
+    Future<T> Function(({Api api, VaultKeys keys, LocalFolder folder, String path})) work,
+  ) async {
+    for (final shared in _store.loadFolders().values) {
+      if (!path.startsWith('${shared.path}/')) continue;
+      final place = await FolderPlace.open(keys, shared.id, shared.sealed);
+      final api = Api(config.server, config.token, shared.id);
+      try {
+        return await work((
+          api: api,
+          keys: await VaultKeys.derive(place.key!),
+          folder: LocalFolder(LocalFolder(config.folder).absolute(shared.path)),
+          path: path.substring(shared.path.length + 1),
+        ));
+      } finally {
+        api.close();
+      }
+    }
+    return work((api: _api, keys: keys, folder: LocalFolder(config.folder), path: path));
+  }
 
   /// Syncs another folder from now on. No sync may be running.
   ///
@@ -213,6 +267,8 @@ class Vault {
       Directory(to).createSync(recursive: true);
       // Compared with the old state, everything missing in the new folder would look deleted.
       resetState();
+      // They are put into the new folder as if this device had just joined. What is there under the same name is private.
+      _store.saveFolders({});
     }
     final changed = config.withFolder(to);
     _store.save(changed);
@@ -224,12 +280,23 @@ class Vault {
 
   /// All files known to the vault, deleted ones included.
   List<Manifest> knownFiles() {
-    final state = SyncState(_store.statePath);
-    try {
-      return [for (final remote in state.remotes().values) remote.manifest]..sort((a, b) => a.path.compareTo(b.path));
-    } finally {
-      state.close();
+    final shared = {for (final f in _store.loadFolders().values) f.path: _store.folderStatePath(f.id)};
+    final files = <Manifest>[];
+    void add(String statePath, Manifest? Function(Manifest) convert) {
+      final state = SyncState(statePath);
+      try {
+        files.addAll(state.remotes().values.map((remote) => convert(remote.manifest)).nonNulls);
+      } finally {
+        state.close();
+      }
     }
+
+    // Files from before a folder was shared are in both.
+    add(_store.statePath, (file) => withParents(file.path).any(shared.containsKey) ? null : file);
+    for (final MapEntry(key: path, value: statePath) in shared.entries) {
+      add(statePath, (file) => file.withPath('$path/${file.path}'));
+    }
+    return files..sort((a, b) => a.path.compareTo(b.path));
   }
 
   Future<StorageUsage> usage() => _api.usage();
@@ -238,25 +305,26 @@ class Vault {
   Future<void> deleteOldVersions() => _api.deleteOldVersions();
 
   /// The versions the server still holds.
-  Future<FileHistory> history(String path) async {
-    final fileId = await keys.fileId(path);
+  Future<FileHistory> history(String path) => _at(path, (at) async {
+    final fileId = await at.keys.fileId(at.path);
     final versions = <FileVersion>[];
-    final answer = await _api.history(fileId);
+    final answer = await at.api.history(fileId);
     for (final v in answer.versions) {
       try {
-        versions.add((rev: v.rev, manifest: await keys.openManifest(fileId, v.rev, v.meta), createdAt: v.createdAt));
+        final manifest = await at.keys.openManifest(fileId, v.rev, v.meta);
+        versions.add((rev: v.rev, manifest: manifest, createdAt: v.createdAt, path: path));
       } on DecryptionException {
         // The others can still be restored.
       }
     }
     return (versions: versions, versioned: answer.versioned);
-  }
+  });
 
   /// Decides, for all devices, whether the server keeps older versions of a file. If not, it deletes those it has. Only
   /// the last content before a deletion is still kept for a while.
   Future<void> setVersioned(String path, bool versioned) async {
     try {
-      await _api.setVersioned(await keys.fileId(path), versioned);
+      await _at(path, (at) async => at.api.setVersioned(await at.keys.fileId(at.path), versioned));
     } on ApiException catch (e) {
       if (e.code == 'unknown-file') throw NotOnServerException();
       // An older server does not know the request.
@@ -316,6 +384,7 @@ class Vault {
 
   /// The file at [path], or all files in the folder there, if the server has them just like this device.
   Future<({bool isFolder, Map<String, Manifest> files})> _syncedFiles(String path) async {
+    if (!files.canLink(path)) throw LinkToSharedException();
     final folder = LocalFolder(config.folder);
     if (!folder.exists) throw FolderMissingException();
     final state = SyncState(_store.statePath);
@@ -411,20 +480,20 @@ class Vault {
   }
 
   /// Puts an older version back into the folder. The next sync sends it to the other devices.
-  Future<void> restore(FileVersion version) async {
-    final path = version.manifest.path;
+  Future<void> restore(FileVersion version) => _at(version.path, (at) async {
+    final path = at.path;
     if (version.manifest.deleted) throw ArgumentError('A deletion cannot be restored.');
     if (!isValidPath(path, windows: Platform.isWindows)) throw FormatException('Unsafe path', path);
-    final folder = LocalFolder(config.folder);
+    final folder = at.folder;
     if (!folder.exists) throw FolderMissingException();
     final before = folder.stat(path);
     final tmp = File(folder.absolute('$reservedPrefix-restore-${encodeBase64Url(randomBytes(9))}'));
     try {
       if (before != null) folder.copyMode(path, tmp..createSync());
-      await fetchTo(tmp, version.manifest, _api, keys);
+      await fetchTo(tmp, version.manifest, at.api, at.keys);
       folder.replace(path, tmp, before);
     } finally {
       if (tmp.existsSync()) tmp.deleteSync();
     }
-  }
+  });
 }

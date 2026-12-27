@@ -80,16 +80,48 @@ class ConfigStore {
   void save(DeviceConfig config) {
     Directory(directory).createSync(recursive: true);
     setMode(directory, 7 << 6);
-    final tmp = File('${_file.path}.tmp')..writeAsStringSync('');
+    write(_file, config.toJson());
+  }
+
+  /// Replaces a file in this directory as a whole.
+  static void write(File file, Object json) {
+    final tmp = File('${file.path}.tmp')..writeAsStringSync('');
     // Closed to others before the keys go in. Android and Windows keep the whole directory private.
     setMode(tmp.path, 6 << 6);
-    tmp.writeAsStringSync(jsonEncode(config.toJson()), flush: true);
-    tmp.renameSync(_file.path);
+    tmp.writeAsStringSync(jsonEncode(json), flush: true);
+    tmp.renameSync(file.path);
   }
+
+  /// Where the shared folders are on this device.
+  File get foldersFile => File(p.join(directory, 'folders.json'));
+
+  /// The sync state of a shared folder.
+  String folderStatePath(String folderId) => p.join(directory, 'folder-$folderId.db');
 
   /// Forgets the vault on this device. The synced files stay.
   void delete() {
-    for (final path in [_file.path, statePath, '$statePath-wal', '$statePath-shm']) {
+    _deleteAll([_file.path, statePath, '$statePath-wal', '$statePath-shm']);
+    deleteFolders();
+  }
+
+  /// Forgets the shared folders on this device.
+  void deleteFolders() {
+    if (!Directory(directory).existsSync()) return;
+    final state = RegExp(r'^folder-[0-9a-f]{32}\.db(-wal|-shm)?$');
+    _deleteAll([
+      foldersFile.path,
+      for (final file in Directory(directory).listSync())
+        if (state.hasMatch(p.basename(file.path))) file.path,
+    ]);
+  }
+
+  void deleteFolderState(String folderId) {
+    final path = folderStatePath(folderId);
+    _deleteAll([path, '$path-wal', '$path-shm']);
+  }
+
+  static void _deleteAll(List<String> paths) {
+    for (final path in paths) {
       final file = File(path);
       if (file.existsSync()) file.deleteSync();
     }

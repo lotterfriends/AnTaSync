@@ -39,7 +39,19 @@ class EntryIcon extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     if (entry.isFolder) {
-      return CustomPaint(size: Size.square(size), painter: _FolderPainter(colors.primary));
+      return CustomPaint(
+        size: Size.square(size),
+        painter: _FolderPainter(colors.primary),
+        child: SizedBox.square(
+          dimension: size,
+          child: entry.shared
+              ? Padding(
+                  padding: EdgeInsets.only(top: size * 0.2),
+                  child: Icon(Icons.group, size: size * 0.42, color: colors.onPrimary),
+                )
+              : null,
+        ),
+      );
     }
     final type = p.posix.extension(entry.path).toLowerCase().replaceFirst('.', '');
     final (icon, color) = _kinds[type] ?? (Icons.insert_drive_file, const Color(0xFF5B6B73));
