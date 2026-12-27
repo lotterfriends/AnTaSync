@@ -58,7 +58,11 @@ class FileManager {
     try {
       final bases = state.basesBelow(prefix);
       final folder = Directory(absolute(dir));
-      final entities = folder.existsSync() ? folder.listSync(followLinks: false) : const <FileSystemEntity>[];
+      // What is behind a link is not synced, even if the server has a folder of the same name.
+      final isOutside = dir.isNotEmpty && withParents(dir).any((part) => FileSystemEntity.isLinkSync(absolute(part)));
+      final entities = !isOutside && folder.existsSync()
+          ? folder.listSync(followLinks: false)
+          : const <FileSystemEntity>[];
       for (final entity in entities) {
         final name = p.basename(entity.path);
         if (isIgnoredName(name) || entity is Link) continue;
@@ -67,16 +71,7 @@ class FileManager {
           entries[name] = (path: path, isFolder: true, size: 0, modified: null, state: EntryState.synced);
           continue;
         }
-        final info = _folder.stat(path);
-        if (info == null) continue;
-        final base = bases[path];
-        entries[name] = (
-          path: path,
-          isFolder: false,
-          size: info.size,
-          modified: DateTime.fromMicrosecondsSinceEpoch(info.modifiedUs),
-          state: base != null && info.matches(base) ? EntryState.synced : EntryState.pending,
-        );
+        if (_fileEntry(path, bases[path]) case final entry?) entries[name] = entry;
       }
       for (final path in state.livePathsBelow(prefix)) {
         final parts = path.substring(prefix.length).split('/');
@@ -99,6 +94,18 @@ class FileManager {
     return entries.values.toList()..sort(_compare);
   }
 
+  FolderEntry? _fileEntry(String path, Base? base) {
+    final info = _folder.stat(path);
+    if (info == null) return null;
+    return (
+      path: path,
+      isFolder: false,
+      size: info.size,
+      modified: DateTime.fromMicrosecondsSinceEpoch(info.modifiedUs),
+      state: base != null && info.matches(base) ? EntryState.synced : EntryState.pending,
+    );
+  }
+
   static int _compare(FolderEntry a, FolderEntry b) {
     if (a.isFolder != b.isFolder) return a.isFolder ? -1 : 1;
     return a.path.toLowerCase().compareTo(b.path.toLowerCase());
@@ -116,21 +123,57 @@ class FileManager {
   /// Some systems write `ü` as two characters, others as one.
   static String _searchable(String text) => unorm.nfc(text).toLowerCase();
 
+  /// Reads the state once and looks closer only at what matches, unlike [list] for each folder.
   List<FolderEntry> _search(List<String> words) {
+    bool matches(String path) {
+      final whole = _searchable(path);
+      final name = p.posix.basename(whole);
+      return words.every(whole.contains) && words.any(name.contains);
+    }
+
+    final Map<String, Base> bases;
+    final List<String> live;
+    final state = SyncState(_statePath);
+    try {
+      bases = state.bases();
+      live = state.livePathsBelow('');
+    } finally {
+      state.close();
+    }
+
     final found = <FolderEntry>[];
+    final here = <String>{};
     final folders = [''];
     while (folders.isNotEmpty) {
-      final List<FolderEntry> entries;
+      final dir = folders.removeLast();
+      final List<FileSystemEntity> entities;
       try {
-        entries = list(folders.removeLast());
+        entities = Directory(absolute(dir)).listSync(followLinks: false);
       } on FileSystemException {
         continue;
       }
-      for (final entry in entries) {
-        if (entry.isFolder) folders.add(entry.path);
-        final path = _searchable(entry.path);
-        final name = p.posix.basename(path);
-        if (words.every(path.contains) && words.any(name.contains)) found.add(entry);
+      for (final entity in entities) {
+        final name = p.basename(entity.path);
+        if (isIgnoredName(name) || entity is Link) continue;
+        final path = dir.isEmpty ? name : '$dir/$name';
+        here.add(path);
+        if (entity is Directory) {
+          folders.add(path);
+          if (matches(path)) {
+            found.add((path: path, isFolder: true, size: 0, modified: null, state: EntryState.synced));
+          }
+        } else if (matches(path)) {
+          if (_fileEntry(path, bases[path]) case final entry?) found.add(entry);
+        }
+      }
+    }
+    for (final path in live) {
+      // As in [list].
+      if (bases.containsKey(path)) continue;
+      // If a folder is known, those above it are as well.
+      for (final part in withParents(path).takeWhile(here.add)) {
+        if (!matches(part)) continue;
+        found.add((path: part, isFolder: part != path, size: 0, modified: null, state: EntryState.remoteOnly));
       }
     }
     return found..sort(_compare);

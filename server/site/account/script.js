@@ -84,19 +84,28 @@ async function send(method, path, body) {
 
 const get = async (path) => (await send('GET', path)).json();
 
+/** The areas where something is running. One can be here more than once. */
+const busy = [];
+
+/** Also for buttons that were made while something is running. */
+function updateButtons() {
+  for (const button of document.querySelectorAll('button')) button.disabled = busy.some((area) => area.contains(button));
+}
+
 /** Runs `work` with the buttons of `area` turned off, and shows there what went wrong. */
 async function attempt(area, work) {
   const error = $('.error', area);
-  const buttons = [...area.querySelectorAll('button')];
   error.textContent = '';
-  for (const button of buttons) button.disabled = true;
+  busy.push(area);
+  updateButtons();
   try {
     await work();
   } catch (problem) {
     if (!(problem instanceof Failure)) console.error(problem);
     error.textContent = problem instanceof Failure ? problem.message : 'Something went wrong.';
   } finally {
-    for (const button of buttons) button.disabled = false;
+    busy.splice(busy.indexOf(area), 1);
+    updateButtons();
   }
 }
 
@@ -128,8 +137,8 @@ function forget() {
   preview.close();
   shareDialog.close();
   unlock.reset();
-  // The buttons to copy hold the links, with their secrets.
-  for (const node of ['#entries', '#shares', '#share-title', '#made-link h2']) $(node).replaceChildren();
+  // Nothing that was decrypted stays in the page. The buttons to copy hold the links, with their secrets.
+  for (const node of ['#trail', '#found', '#entries', '#devices', '#shares', '#share-title', '#made-link h2']) $(node).replaceChildren();
 }
 
 function showLogin() {
@@ -271,8 +280,17 @@ unlock.addEventListener('submit', (event) => {
   });
 });
 
+let refreshing = Promise.resolve();
+
 /** Fetches what has changed since the last time. Returns whether there was anything. */
-async function refresh(derived) {
+function refresh(derived) {
+  // One after the other, or a late answer would look like an old version from the server.
+  const next = refreshing.then(() => fetchChanges(derived));
+  refreshing = next.catch(() => {});
+  return next;
+}
+
+async function fetchChanges(derived) {
   const before = cursor;
   for (let more = true; more; ) {
     const page = await get(`/vaults/${derived.vaultId}/changes?since=${cursor}`);
@@ -302,6 +320,11 @@ const parentOf = (path) => path.split('/').slice(0, -1).join('/');
 
 /** Shows a folder, or what the user searches for. */
 function openFolder(path) {
+  showEntries(path);
+  updateButtons();
+}
+
+function showEntries(path) {
   // The folder may be gone, together with the ones above it.
   while (path && !files.some((file) => file.path.startsWith(`${path}/`))) path = parentOf(path);
   folder = path;
