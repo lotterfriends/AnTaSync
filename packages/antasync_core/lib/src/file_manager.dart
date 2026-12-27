@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
@@ -97,6 +98,29 @@ class FileManager {
       if (a.isFolder != b.isFolder) return a.isFolder ? -1 : 1;
       return a.path.toLowerCase().compareTo(b.path.toLowerCase());
     });
+  }
+
+  /// Size and times of a file, or null if it is not there.
+  FileInfo? stat(String path) => _folder.stat(path);
+
+  /// Puts [content] at [path], if the file there is still as [expected], or gone. Otherwise someone else has changed it, and
+  /// [content] goes into a copy next to it, named after [device]. Returns where it is now.
+  String write(String path, Uint8List content, {required FileInfo expected, required String device}) {
+    // The folder of the file may be gone, but this one is there as long as anything is synced.
+    final tmp = File(absolute('$reservedPrefix-write-${encodeBase64Url(randomBytes(9))}'));
+    try {
+      tmp.writeAsBytesSync(content, flush: true);
+      try {
+        _folder.replace(path, tmp, _folder.stat(path) == null ? null : expected);
+        return path;
+      } on FileChangedException {
+        final copy = _folder.conflictPath(path, device);
+        _folder.replace(copy, tmp, null);
+        return copy;
+      }
+    } finally {
+      if (tmp.existsSync()) tmp.deleteSync();
+    }
   }
 
   void createFolder(String dir, String name) {
