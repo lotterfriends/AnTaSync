@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download – AnTaSync</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#00696e">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/manage.css">
+<script type="module" src="/share/script.js"></script>
+</head>
+<body>
+<header>
+  <p class="brand"><img src="/icon.svg" alt="" width="36" height="36">AnTaSync</p>
+</header>
+
+<main id="shared">
+<noscript><p>This page needs JavaScript, because your browser decrypts the files.</p></noscript>
+<p id="state" role="status">Opening the link …</p>
+
+<div id="share" hidden>
+  <h1 id="name"></h1>
+  <p id="facts" class="seen"></p>
+  <div class="buttons start"><button id="download" class="primary" type="button">Download</button></div>
+  <p id="progress" role="status"></p>
+  <p class="error" role="alert"></p>
+  <ul class="list" id="files"></ul>
+  <p class="seen">The files are encrypted, and are only decrypted in your browser. The key is in the link, so whoever has the link can download them. Only open files from people you trust.</p>
+</div>
+</main>
+<footer><!-- legal pages --></footer>
+</body>
+</html>

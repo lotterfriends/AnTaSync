@@ -76,7 +76,10 @@ void main() {
     Directory(files.absolute('sub')).deleteSync(recursive: true);
     expect(write('four'), 'sub/note.md', reason: 'a change beats a deletion');
     expect(a.read('sub/note.md'), 'four');
-    expect(Directory(files.absolute('')).listSync().map((e) => p.basename(e.path)), isNot(contains(contains('-write-'))));
+    expect(
+      Directory(files.absolute('')).listSync().map((e) => p.basename(e.path)),
+      isNot(contains(contains('-write-'))),
+    );
   });
 
   test('the name of a copy is not too long for the file system', () {
@@ -100,6 +103,34 @@ void main() {
     b.delete('empty');
     expect(states(b), [('sub', EntryState.remoteOnly), ('empty too', EntryState.synced)]);
     expect(states(b, 'sub').isEmpty, isFalse);
+  });
+
+  test('the search finds files and folders everywhere', () async {
+    final a = await TestDevice.first(server, 'PC');
+    a.write('Holiday/2026/Beach photo.jpg', '1');
+    a.write('Holiday/list.txt', '1');
+    a.write('photos/x', '1');
+    a.write('Gru\u0308\u00dfe.txt', '1');
+    a.write('.antasync-tmp/photo', '1');
+    await a.sync();
+    a.write('new/PHOTO', '1');
+    Future<List<String>> search(TestDevice device, String query) async => [
+      for (final e in await device.vault.files.search(query)) e.path,
+    ];
+    expect(await search(a, 'photo'), ['photos', 'Holiday/2026/Beach photo.jpg', 'new/PHOTO']);
+    expect(await search(a, ' photo  holiday'), ['Holiday/2026/Beach photo.jpg']);
+    expect(await search(a, 'holiday/list'), ['Holiday/list.txt']);
+    expect(await search(a, 'holiday'), ['Holiday'], reason: 'not everything in it');
+    expect(await search(a, 'GR\u00dc\u00dfE'), ['Gru\u0308\u00dfe.txt']);
+    expect(await search(a, 'photo train'), isEmpty);
+    expect(await search(a, ' / '), isEmpty);
+
+    // What has not arrived yet is found as well.
+    final b = await a.pair('Phone');
+    Directory(p.join(server.dataDir.path, 'chunks', a.vault.keys.vaultId)).deleteSync(recursive: true);
+    await b.sync();
+    final found = await b.vault.files.search('beach');
+    expect(found.map((e) => (e.path, e.state)), [('Holiday/2026/Beach photo.jpg', EntryState.remoteOnly)]);
   });
 
   test('file operations reach the other devices', () async {
@@ -168,5 +199,11 @@ void main() {
     expect(File(p.join(moved.config.folder, 'y')).existsSync(), isTrue);
     expect(a.store.load()!.folder, fresh.config.folder);
     expect(() => fresh.changeFolder(moved.config.folder, move: true), refuses(FileOperationError.exists));
+  });
+
+  test('links do not lead into shared folders, or to what contains one', () {
+    final files = FileManager('/synced', '/state', [(path: 'Trips/Rome', statePath: '/other')]);
+    expect(['Trips', 'Trips/Rome', 'Trips/Rome/a.txt'].where(files.canLink), isEmpty);
+    expect(['Trips/Rome2', 'Trips/a.txt', 'Rome'].every(files.canLink), isTrue);
   });
 }

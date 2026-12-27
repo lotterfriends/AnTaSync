@@ -123,3 +123,17 @@ test('unusual request targets are no server errors', async () => {
   assert.equal(await status('*'), 400);
   assert.equal(await status('http://antasync.de/v1/health'), 200);
 });
+
+test('the page for downloads is there even without the homepage', async () => {
+  const base = await start(loadSite(legalDir, { homepage: false, admin: false, account: false }));
+  const page = await fetch(`${base}/share/`);
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get('referrer-policy'), 'no-referrer');
+  const paths = [...(await page.text()).matchAll(/(?:href|src)="(\/[^"]*)"/g)].map((match) => match[1]!);
+  for (const path of [...paths, '/share/share.js', '/share/zip.js', '/account/vault.js']) {
+    assert.equal((await fetch(base + path)).status, 200, path);
+  }
+  for (const path of ['/', '/style.css', '/account/', '/admin/', '/join/']) {
+    assert.equal((await fetch(base + path)).status, 404, path);
+  }
+});

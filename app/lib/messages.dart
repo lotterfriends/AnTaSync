@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:antasync_core/antasync_core.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'desktop.dart';
@@ -11,6 +12,8 @@ String describeError(Object error) => switch (error) {
   AuthException() => 'The server refused access.',
   NotApprovedException(:final shortVaultId) =>
     'The operator of the server has to approve you first. Name them your vault: $shortVaultId.',
+  NotSyncedException(:final path) => 'Not in sync yet: $path. Please try again when it is.',
+  LinkToSharedException() => 'Links do not work with shared folders yet, or with folders that contain one.',
   NotOnServerException() => 'The server does not have this file.',
   ApiException(status: 404, code: 'invalid-invite') => 'The invitation has expired, was withdrawn or already used.',
   ApiException(code: 'already-member') => 'You are already in this folder.',
@@ -25,6 +28,8 @@ String describeError(Object error) => switch (error) {
   ApiException(code: 'invalid-invite') => 'The invite has expired, was already used or belongs to another vault.',
   ApiException(code: 'not-antasync') || ApiException(status: 404) => 'There is no AnTaSync server at this address.',
   ApiException(code: 'protocol-mismatch') => 'The app and the server do not match. Please update both.',
+  ApiException(code: 'quota-exceeded') => 'There is no room left on the server.',
+  ApiException(code: 'too-large') => 'These are too many files at once.',
   ApiException(code: 'user-limit') => 'The server takes no more users. Please ask its operator.',
   ApiException(code: 'storage-full') => 'The server is out of storage.',
   ApiException(:final status, :final code) => 'The server reports an error ($status $code).',
@@ -38,6 +43,7 @@ String describeError(Object error) => switch (error) {
     FileOperationError.shared => 'It is a shared folder, or contains one. Leave the shared folder first.',
     FileOperationError.intoShared => 'A shared folder cannot be in another one.',
   },
+  PlatformException(code: 'unreadable') => 'A file could not be read.',
   SharingException(:final problem) => switch (problem) {
     SharingProblem.nested => 'A shared folder cannot be in another one.',
     SharingProblem.noFolder => 'This folder is not on this device.',
@@ -103,6 +109,19 @@ String formatTime(DateTime time) {
   final now = DateTime.now();
   final today = local.year == now.year && local.month == now.month && local.day == now.day;
   return today ? 'today, $clock' : '${local.year}-${two(local.month)}-${two(local.day)}, $clock';
+}
+
+/// How long ago something was, as roughly as people say it.
+String formatAge(DateTime time) {
+  final age = DateTime.now().difference(time);
+  for (final (days, unit) in [(365, 'year'), (30, 'month'), (7, 'week'), (1, 'day')]) {
+    final count = age.inDays ~/ days;
+    if (count > 0) return '$count $unit${count == 1 ? '' : 's'} ago';
+  }
+  for (final (count, unit) in [(age.inHours, 'hour'), (age.inMinutes, 'minute')]) {
+    if (count > 0) return '$count $unit${count == 1 ? '' : 's'} ago';
+  }
+  return 'just now';
 }
 
 String formatSize(int bytes) {

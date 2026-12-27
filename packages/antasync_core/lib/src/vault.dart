@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
@@ -25,8 +27,22 @@ typedef FileVersion = ({int rev, Manifest manifest, DateTime createdAt, String p
 /// for a choice.
 typedef FileHistory = ({List<FileVersion> versions, bool? versioned});
 
+/// A link for downloads. [path] and [link] are null if the server altered what it keeps about it.
+typedef SharedLink = ({String id, String? path, bool isFolder, Uri? link, DateTime createdAt, DateTime? expiresAt});
+
+/// What should be shared differs from what the server has.
+class NotSyncedException implements Exception {
+  NotSyncedException(this.path);
+
+  /// The first file that is not in sync.
+  final String path;
+}
+
 /// The server has never had this file.
 class NotOnServerException implements Exception {}
+
+/// It is in a shared folder, or contains one. Those have keys of their own, for which there are no links yet.
+class LinkToSharedException implements Exception {}
 
 /// Everything around a vault except the sync itself: setting up, devices, older versions.
 class Vault {
@@ -314,6 +330,152 @@ class Vault {
       // An older server does not know the request.
       if (e.status == 404) throw ApiException(200, 'protocol-mismatch');
       rethrow;
+    }
+  }
+
+  /// Creates a link with which anybody can download the file or folder at [path] as it is now, until [expiresAt] or until
+  /// it is withdrawn. The link contains the key to these files, and the server never sees that part of it.
+  Future<Uri> createShare(String path, {DateTime? expiresAt}) async {
+    final (:isFolder, :files) = await _syncedFiles(path);
+    final share = await ShareKeys.generate();
+    final chunkKeys = <String, String>{};
+    for (final manifest in files.values) {
+      for (final id in manifest.chunks) {
+        chunkKeys[id] ??= await keys.exportChunkKey(id);
+      }
+    }
+    final content = jsonEncode({
+      'name': p.posix.basename(path),
+      if (isFolder) 'folder': true,
+      'expires': expiresAt?.millisecondsSinceEpoch,
+      'files': [
+        for (final MapEntry(key: file, value: manifest) in files.entries)
+          {
+            'path': isFolder ? file.substring(path.length + 1) : p.posix.basename(file),
+            'size': manifest.size,
+            'modified': manifest.modifiedMs,
+            'chunks': [
+              for (final id in manifest.chunks) [id, chunkKeys[id]],
+            ],
+          },
+      ],
+    });
+    final info = {'secret': encodeBase64Url(share.secret), 'path': path, if (isFolder) 'folder': true};
+    try {
+      await _api.createShare(
+        share.shareId,
+        info: await keys.sealShareInfo(share.shareId, jsonEncode(info)),
+        content: await share.sealContent(content),
+        chunks: chunkKeys.keys.toList(),
+        expiresAt: expiresAt,
+      );
+    } on ApiException catch (e) {
+      // Another device changed the file, and its old content is already gone.
+      if (e.code == 'missing-chunks') throw NotSyncedException(path);
+      throw _withoutLinks(e);
+    }
+    return _shareLink(share.secret);
+  }
+
+  Uri _shareLink(Uint8List secret) => Uri.parse('${config.server}/share/#${encodeBase64Url(secret)}');
+
+  /// An older server does not know the requests for links.
+  static ApiException _withoutLinks(ApiException e) => e.status == 404 ? ApiException(200, 'protocol-mismatch') : e;
+
+  /// The file at [path], or all files in the folder there, if the server has them just like this device.
+  Future<({bool isFolder, Map<String, Manifest> files})> _syncedFiles(String path) async {
+    if (!files.canLink(path)) throw LinkToSharedException();
+    final folder = LocalFolder(config.folder);
+    if (!folder.exists) throw FolderMissingException();
+    final state = SyncState(_store.statePath);
+    try {
+      final file = state.remote(path)?.manifest;
+      final isFolder = FileSystemEntity.isDirectorySync(folder.absolute(path)) || file == null || file.deleted;
+      final files = isFolder ? state.liveBelow('$path/') : {path: file};
+      final bases = isFolder ? state.basesBelow('$path/') : {path: ?state.bases()[path]};
+      final local = <String, FileInfo>{};
+      if (!isFolder) {
+        if (folder.stat(path) case final info?) local[path] = info;
+      } else if (Directory(folder.absolute(path)).existsSync()) {
+        final scan = await folder.scan(ignoreCase: false, below: path);
+        if ([...scan.unreadable, ...scan.badNames].firstOrNull case final problem?) throw NotSyncedException(problem);
+        local.addAll(scan.files);
+      } else if (folder.stat(path) != null) {
+        throw NotSyncedException(path);
+      }
+      for (final known in {...local.keys, ...bases.keys}) {
+        final info = local[known], base = bases[known];
+        if (info == null || base == null || !info.matches(base) || files[known]?.content != base.content) {
+          throw NotSyncedException(known);
+        }
+      }
+      await _checkNothingNew(state, path);
+      if (files.isEmpty) throw NotOnServerException();
+      return (isFolder: isFolder, files: files);
+    } finally {
+      state.close();
+    }
+  }
+
+  /// Asks the server whether another device changed something at or below [path] since the last sync. Otherwise a link
+  /// could lead to files that were deleted elsewhere.
+  Future<void> _checkNothingNew(SyncState state, String path) async {
+    for (var since = state.cursor, epoch = state.epoch, more = true; more;) {
+      final page = await _api.changes(since, epoch: epoch);
+      for (final change in page.changes) {
+        final String changed;
+        try {
+          changed = (await keys.openManifest(change.fileId, change.rev, change.meta)).path;
+        } on DecryptionException {
+          // The sync reports it.
+          continue;
+        }
+        if ((changed == path || changed.startsWith('$path/')) && state.remote(changed)?.rev != change.rev) {
+          throw NotSyncedException(changed);
+        }
+      }
+      (cursor: since, :epoch, :more) = (cursor: page.cursor, epoch: page.epoch, more: page.more);
+    }
+  }
+
+  /// The links that still work, newest first.
+  Future<List<SharedLink>> shares() async {
+    final List<RemoteShare> shares;
+    try {
+      shares = await _api.shares();
+    } on ApiException catch (e) {
+      throw _withoutLinks(e);
+    }
+    return [
+      for (final share in shares)
+        await () async {
+          Map<String, Object?> info;
+          try {
+            info = jsonDecode(await keys.openShareInfo(share.shareId, share.info)) as Map<String, Object?>;
+          } on DecryptionException {
+            // It can still be withdrawn.
+            info = const {};
+          }
+          final secret = info['secret'] as String?;
+          return (
+            id: share.shareId,
+            path: info['path'] as String?,
+            isFolder: info['folder'] == true,
+            link: secret == null ? null : _shareLink(decodeBase64Url(secret)),
+            createdAt: share.createdAt,
+            expiresAt: share.expiresAt,
+          );
+        }(),
+    ];
+  }
+
+  /// Makes a link stop working at once. Files that somebody already downloaded stay with them.
+  Future<void> removeShare(String id) async {
+    try {
+      await _api.deleteShare(id);
+    } on ApiException catch (e) {
+      // It expired, or another device was faster.
+      if (e.status != 404) rethrow;
     }
   }
 

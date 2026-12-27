@@ -27,6 +27,7 @@ All keys are derived from the master key with HKDF-SHA256, with `salt = "antasyn
 | `chunk-key`   | 32     | HMAC-SHA256: chunk id → key of the chunk               |
 | `metadata`    | 32     | AES-256-GCM for metadata                               |
 | `device-name` | 32     | AES-256-GCM for device names                           |
+| `share-info`  | 32     | AES-256-GCM for what the vault notes about its links   |
 | `folder`      | 32     | AES-256-GCM for the entries of shared folders          |
 
 A [shared folder](#shared-folders) has a master key of its own, with the same labels, and `folder-member` (32 bytes,
@@ -99,9 +100,51 @@ that themselves.
 **Recovery key:** Base32 (RFC 4648, without `=`) of `master key ‖ first 2 bytes of SHA-256(master key)`, in
 groups of 5 characters separated by `-`.
 
+## Links for downloads
+
+A link lets anybody download a file or folder as it was when the link was made:
+
+    <server address>/share/#b64u(secret)
+
+`secret` is 32 random bytes, made for this link alone. Browsers do not send the part behind the `#` to the server. Two keys
+are derived from the secret with HKDF-SHA256, again with `salt = "antasync/v1"` and the label as `info`:
+
+| Label           | Length | Use                                                                          |
+| --------------- | ------ | ---------------------------------------------------------------------------- |
+| `share-access`  | 32     | The access token of the link is `b64u` of this                               |
+| `share-content` | 32     | AES-256-GCM for the content                                                  |
+
+    shareId = b64u(SHA-256(token))                                      over the text of the token
+    content = b64u(seal(share-content, json, aad = "antasync/v1/share"))
+    info    = b64u(seal(share-info, json, aad = "antasync/v1/share-info" ‖ 0x00 ‖ shareId))
+
+The JSON of `content`, for whoever has the link:
+
+```json
+{
+  "name": "Holiday",
+  "folder": true,
+  "expires": 1767330000000,
+  "files": [{ "path": "Beach/1.jpg", "size": 1234, "modified": 1766725200000, "chunks": [["<chunk id>", "<b64u(key of the chunk)>"]] }]
+}
+```
+
+- `folder` is only present for a folder. Otherwise there is exactly one file, and its `path` is the `name`.
+- `path` is relative to the shared folder. What is above it stays private.
+- `expires` is in milliseconds since 1970, or null. It is only there to be shown: the server decides when the link ends.
+- Each chunk comes with its own key, HMAC(chunk-key, id), which opens this chunk and no other.
+
+After decrypting, the recipient checks `path` like that of a file, and that the chunk lengths add up to `size`. It cannot compute chunk ids. A
+chunk that decrypts with its key and id is genuine, because only devices of the vault and recipients of the same chunk know that key.
+
+The JSON of `info`, for the devices of the vault, so that they can list links and show them again: `{"secret": "<b64u>",
+"path": "Holiday", "folder": true}`, with `path` as in the vault.
+
+Clients should only make a link if their files match the current versions on the server.
+
 ## Server API
 
-All paths start with `/v1`. Except for `health` and `join`, requests carry the header
+All paths start with `/v1`. Except for `health`, `join` and `shared`, requests carry the header
 `Authorization: Bearer <token>`. Bodies are JSON, except for chunks. Clients only use HTTPS (exceptions: the
 local machine, or explicit consent of the user) and do not follow redirects.
 
@@ -123,6 +166,11 @@ The requests for shared folders are described [below](#shared-folders).
 | `PUT /files/:fileId/versioned`        | `{versioned}`                          | 204. Keeps older versions of the file or not, see below            |
 | `DELETE /history`                     |                                        | 204. Deletes all versions but the current ones, see below          |
 | `GET /usage`                          |                                        | `{used, old, limit}` in bytes, see below                           |
+| `GET /shares`                         |                                        | `{shares: [{shareId, info, createdAt, expiresAt}]}`, newest first  |
+| `POST /shares`                        | `{shareId, info, content, chunks, expiresAt}` | 201. `expiresAt` is null for a link without an end          |
+| `DELETE /shares/:shareId`             |                                        | 204. The link stops working at once                                |
+| `GET /shared`                         |                                        | `{content}`. The bearer token is that of the link                  |
+| `GET /shared/chunks/:id`              |                                        | encrypted chunk, if it belongs to the link of the token            |
 | `POST /chunks/missing`                | `{ids}`, at most 10,000                | `{missing: [id], free}`                                            |
 | `PUT /chunks/:id`                     | encrypted chunk                        | 204                                                                |
 | `GET /chunks/:id`                     |                                        | encrypted chunk                                                    |
@@ -140,6 +188,7 @@ Errors have the form `{error: "<code>"}`:
 | 409    | `conflict`       | `baseRev` is not current, `rev` names the current revision       |
 | 409    | `vault-exists`   |                                                                  |
 | 409    | `device-exists`  | The device id is taken. The invite stays valid                   |
+| 409    | `share-exists`   | There is already a link with this id                             |
 | 409    | `rolled-back`    | The cursor comes from a history that the server no longer has    |
 | 413    | `too-large`      |                                                                  |
 | 422    | `missing-chunks` | `missing` names chunks that still have to be uploaded            |
@@ -180,6 +229,15 @@ when it is renamed. It makes no new revision, and clients that do not know about
 /files/:fileId/history` returns it. If `versioned` is missing there, the server is too old for it.
 
 The chunks of an outdated version can disappear during its download. On a 404 the client looks for a newer version.
+
+### Chunks of links
+
+The chunks of a link stay on the server and count towards the storage limit until it ends, also when the files are changed or
+deleted, and `DELETE /history` does not remove them. The entry of a link counts like a version. If there is no room for it, the server answers
+`quota-exceeded`. `missing-chunks` means that the files have changed meanwhile.
+
+`GET /shared` answers with `not-found` whether a link is unknown, expired or withdrawn, or the vault is locked. Links go
+on working when the device that made them is removed. If the server answers `GET /shares` or `POST /shares` with 404, it is too old for links.
 
 ### Following changes
 

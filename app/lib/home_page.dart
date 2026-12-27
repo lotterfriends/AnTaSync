@@ -30,7 +30,8 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   static const _status = 2;
-  int _selected = Platform.isAndroid ? _status : 0;
+  int _selected = 0;
+  final _files = GlobalKey<FilesViewState>();
 
   @override
   void initState() {
@@ -59,12 +60,15 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// What waits for the user on the page with the state of the sync.
+  int get _news => widget.controller.status.issues.length + widget.controller.status.requests.length;
+
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
     void select(int index) => setState(() => _selected = index);
     final page = switch (_selected) {
-      0 => FilesView(controller: controller, onShowStatus: () => select(_status)),
+      0 => FilesView(key: _files, controller: controller, onShowStatus: () => select(_status)),
       1 => DevicesPage(vault: controller.vault!),
       _ => StatusView(controller: controller),
     };
@@ -72,12 +76,51 @@ class _HomePageState extends State<HomePage> {
     if (MediaQuery.sizeOf(context).width < 640) {
       return Scaffold(
         body: page,
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: _selected,
-          onDestinationSelected: select,
-          destinations: [
-            for (final (icon, label) in destinations) NavigationDestination(icon: Icon(icon), label: label),
-          ],
+        bottomNavigationBar: ColoredBox(
+          color: Theme.of(context).colorScheme.surfaceContainer,
+          child: SafeArea(
+            top: false,
+            child: Row(
+              children: [
+                Expanded(
+                  child: ListenableBuilder(
+                    listenable: controller,
+                    builder: (context, _) => NavigationBar(
+                      elevation: 0,
+                      selectedIndex: _selected,
+                      onDestinationSelected: select,
+                      destinations: [
+                        for (final (i, (icon, label)) in destinations.indexed)
+                          NavigationDestination(
+                            icon: Badge.count(
+                              count: _news,
+                              isLabelVisible: i == _status && _news > 0,
+                              child: Icon(icon),
+                            ),
+                            label: label,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(right: 16),
+                  child: FloatingActionButton(
+                    tooltip: 'Add',
+                    elevation: 0,
+                    backgroundColor: Theme.of(context).colorScheme.primary,
+                    foregroundColor: Theme.of(context).colorScheme.onPrimary,
+                    onPressed: () {
+                      select(0);
+                      // The files may only come on the screen now.
+                      WidgetsBinding.instance.addPostFrameCallback((_) => _files.currentState?.add());
+                    },
+                    child: const Icon(Icons.add),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       );
     }

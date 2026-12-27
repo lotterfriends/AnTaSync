@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.view.WindowManager
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
@@ -12,9 +13,15 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.IOException
+import java.util.UUID
+import kotlin.concurrent.thread
+
+private const val PICK_FILES = 0x4154
 
 class MainActivity : FlutterActivity() {
     private var links: MethodChannel? = null
+    private var picking: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -30,6 +37,9 @@ class MainActivity : FlutterActivity() {
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "antasync/open").setMethodCallHandler { call, result ->
             if (call.method == "open") result.success(open(call.arguments as String)) else result.notImplemented()
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "antasync/files").setMethodCallHandler { call, result ->
+            if (call.method == "pick") pick(result) else result.notImplemented()
         }
         links = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "antasync/links").apply {
             setMethodCallHandler { call, result ->
@@ -56,6 +66,70 @@ class MainActivity : FlutterActivity() {
         } catch (_: ActivityNotFoundException) {
             false
         }
+    }
+
+    private fun pick(result: MethodChannel.Result) {
+        picking?.success(emptyList<String>())
+        picking = null
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        try {
+            startActivityForResult(intent, PICK_FILES)
+            picking = result
+        } catch (_: ActivityNotFoundException) {
+            result.success(emptyList<String>())
+        }
+    }
+
+    @Deprecated("The new way needs another kind of activity than Flutter has.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != PICK_FILES) {
+            @Suppress("DEPRECATION")
+            return super.onActivityResult(requestCode, resultCode, data)
+        }
+        val result = picking ?: return
+        picking = null
+        val clip = data?.clipData
+        val files = when {
+            resultCode != RESULT_OK -> emptyList()
+            clip != null -> List(clip.itemCount) { clip.getItemAt(it).uri }
+            else -> listOfNotNull(data?.data)
+        }
+        thread {
+            val copies = mutableListOf<String>()
+            try {
+                files.mapTo(copies, ::copyToCache)
+                runOnUiThread { result.success(copies) }
+            } catch (error: Exception) {
+                // The app the file comes from can fail in any way.
+                copies.forEach { File(it).parentFile?.deleteRecursively() }
+                runOnUiThread { result.error("unreadable", error.message, null) }
+            }
+        }
+    }
+
+    /** Copies a file that another app offers, alone into a new folder, so that it can keep its name. */
+    private fun copyToCache(file: Uri): String {
+        // Otherwise another app could have the private files of this one copied to where it can read them.
+        // Android also takes `<user id>@` in front of the name.
+        val provider = file.authority?.substringAfterLast('@')
+        if (file.scheme != "content" || provider == "$packageName.files") throw IOException("Not a file of another app")
+        val name = contentResolver.query(file, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+        val folder = File(cacheDir, "upload/${UUID.randomUUID()}").apply { mkdirs() }
+        // The other app chooses the name, which must not lead out of the folder.
+        val copy = File(folder, name?.replace('/', '_')?.takeUnless { it.isBlank() || it == "." || it == ".." } ?: "file")
+        try {
+            val input = contentResolver.openInputStream(file) ?: throw IOException("Cannot be read")
+            input.use { from -> copy.outputStream().use { from.copyTo(it) } }
+        } catch (error: Exception) {
+            folder.deleteRecursively()
+            throw error
+        }
+        return copy.path
     }
 
     /** Hands the link that opened the app over, once. Flutter must not take it for a page of the app. */
