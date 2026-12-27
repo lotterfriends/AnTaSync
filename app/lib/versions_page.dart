@@ -16,9 +16,32 @@ class FilesPage extends StatefulWidget {
 }
 
 class _FilesPageState extends State<FilesPage> {
-  late final List<Manifest> _files = widget.controller.vault!.knownFiles();
+  late List<Manifest> _files = widget.controller.vault!.knownFiles();
   String _filter = '';
   late bool _onlyDeleted = widget.onlyDeleted;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onSync);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onSync);
+    super.dispose();
+  }
+
+  /// Counts the times that the files were loaded, so that a slow one does not replace a later one.
+  int _loads = 0;
+
+  Future<void> _onSync() async {
+    final vault = widget.controller.vault;
+    if (vault == null || widget.controller.status.phase != SyncPhase.idle) return;
+    final load = ++_loads;
+    final files = await vault.loadKnownFiles();
+    if (mounted && load == _loads) setState(() => _files = files);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -87,6 +110,29 @@ class HistoryPage extends StatefulWidget {
 class _HistoryPageState extends State<HistoryPage> {
   bool _busy = false;
 
+  /// What this device knows as the current version. The server has a new one when it changes.
+  late final ValueNotifier<String?> _current;
+
+  @override
+  void initState() {
+    super.initState();
+    _current = ValueNotifier(_known());
+    widget.controller.addListener(_onSync);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onSync);
+    _current.dispose();
+    super.dispose();
+  }
+
+  String? _known() => widget.controller.vault!.knownFile(widget.path)?.toJson();
+
+  void _onSync() {
+    if (widget.controller.vault != null && widget.controller.status.phase == SyncPhase.idle) _current.value = _known();
+  }
+
   Future<void> _restore(FileVersion version) async {
     setState(() => _busy = true);
     try {
@@ -129,6 +175,7 @@ class _HistoryPageState extends State<HistoryPage> {
     appBar: AppBar(title: Text(widget.path)),
     body: Loader(
       load: () => widget.controller.vault!.history(widget.path),
+      news: _current,
       builder: (context, history, reload) => PageBody(
         children: [
           if (history.versioned case final versioned? when history.versions.isNotEmpty) ...[

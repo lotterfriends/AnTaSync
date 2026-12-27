@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:antasync_core/antasync_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -176,13 +178,16 @@ class PageBody extends StatelessWidget {
 
 /// Loads something from the server and shows the wait, the error or the result.
 class Loader<T> extends StatefulWidget {
-  const Loader({super.key, required this.load, required this.builder, this.frame});
+  const Loader({super.key, required this.load, required this.builder, this.frame, this.news});
 
   final Future<T> Function() load;
   final Widget Function(BuildContext context, T value, VoidCallback reload) builder;
 
   /// Goes around the wait and the error, if the page needs to.
   final Widget Function(Widget child)? frame;
+
+  /// Tells that there is something new to load. What is shown stays until it is here.
+  final Listenable? news;
 
   @override
   State<Loader<T>> createState() => _LoaderState<T>();
@@ -191,7 +196,43 @@ class Loader<T> extends StatefulWidget {
 class _LoaderState<T> extends State<Loader<T>> {
   late Future<T> _future = widget.load();
 
+  /// Counts what was loaded. [_shown] is the number of what is on the screen, which nothing older replaces.
+  int _loads = 0;
+  int _shown = 0;
+  Timer? _retry;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.news?.addListener(_onNews);
+  }
+
+  @override
+  void dispose() {
+    widget.news?.removeListener(_onNews);
+    _retry?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _onNews() async {
+    _retry?.cancel();
+    final load = ++_loads;
+    try {
+      final value = await widget.load();
+      // With a finished future, there is no wait to be shown.
+      if (!mounted || load < _shown) return;
+      setState(() {
+        _shown = load;
+        _future = SynchronousFuture(value);
+      });
+    } on Exception {
+      // The user did not ask for it, so there is no error to show.
+      if (mounted && load == _loads) _retry = Timer(const Duration(seconds: 10), _onNews);
+    }
+  }
+
   void _reload() => setState(() {
+    _shown = ++_loads;
     _future = widget.load();
   });
 

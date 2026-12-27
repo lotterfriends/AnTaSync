@@ -43,6 +43,10 @@ const THUMBNAILS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp']);
 const MAX_THUMBNAIL = 5e6;
 const MAX_PIXELS = 25e6;
 const MAX_EDIT = 1e6;
+/** The code of a failure that may be over soon. */
+const UNREACHABLE = 'unreachable';
+/** Proxies end requests that take a minute. */
+const WAIT_SECONDS = 45;
 
 /**
  * The second step of signing in: `ticket` from the first one, `ways` to go on, the `way` that is shown, and `request` for the
@@ -85,6 +89,12 @@ let linksFrom = 'files';
 let spaces = [];
 /** What the preview shows: the version `file` and, for a text, `text`, `lineEnd`, `editable` and, while editing, `editor`. */
 let opened;
+/** Ends following the changes on the server. */
+let following;
+/** What is in the list of files, by what the user sees of it. */
+let rows = new Map();
+/** The folder that the trail leads to. */
+let trailTo;
 /** Counts the files that were clicked, so that one that loads slowly does not take the place of a later one. */
 let clicks = 0;
 
@@ -106,12 +116,12 @@ const MESSAGES = {
 };
 
 /** What fails in the background does not lead to the page for signing in. */
-async function send(method, path, body, isInBackground = false) {
+async function send(method, path, body, isInBackground = false, signal) {
   let res;
   try {
-    res = await fetch(`/v1/account${path}`, { method, body: body instanceof Uint8Array ? body : body && JSON.stringify(body) });
+    res = await fetch(`/v1/account${path}`, { method, body: body instanceof Uint8Array ? body : body && JSON.stringify(body), signal });
   } catch {
-    throw new Failure(t('The server cannot be reached.'));
+    throw new Failure(t('The server cannot be reached.'), UNREACHABLE);
   }
   if (res.ok) return res;
   const { error, detail } = await res.json().catch(() => ({}));
@@ -124,7 +134,7 @@ async function send(method, path, body, isInBackground = false) {
     endSession();
     throw new Failure(t('Please sign in again.'));
   }
-  throw new Failure(res.status === 404 ? t('This no longer exists. Please reload the page.') : t('The server reports an error ({status}).', { status: res.status }));
+  throw new Failure(res.status === 404 ? t('This no longer exists. Please reload the page.') : t('The server reports an error ({status}).', { status: res.status }), res.status >= 500 ? UNREACHABLE : undefined);
 }
 
 const get = async (path) => (await send('GET', path)).json();
@@ -151,7 +161,8 @@ function showMenu(anchor, head, items) {
 }
 
 function placeMenu() {
-  if (!menu.open) return;
+  // What it belongs to may be gone by now.
+  if (!menu.open || !menuAnchor.isConnected) return;
   const { left, right, top, bottom } = menuAnchor.getBoundingClientRect();
   const { offsetWidth: width, offsetHeight: height } = menu;
   menu.style.left = `${left + width > innerWidth - 8 ? Math.max(8, right - width) : left}px`;
@@ -184,13 +195,15 @@ $('#leave-links').addEventListener('click', () => showPage(linksFrom));
 // --- Signing in ---
 
 function forget() {
-  keys = entered = secret = sharing = undefined;
+  following?.abort();
+  keys = entered = secret = sharing = trailTo = undefined;
   clicks++;
   files = [];
   spaces = [];
   folder = '';
   searchField.value = '';
   thumbnails.clear();
+  rows.clear();
   stopThumbnails();
   for (const dialog of [preview, shareDialog, otpDialog, passkeyDialog, menu, question]) dialog.close();
   unlock.reset();
@@ -356,15 +369,7 @@ async function show() {
   $('#name').textContent = vault.name || '–';
   $('#vault-id').textContent = vault.vaultId;
 
-  const { used, old, limit } = vault.usage;
-  const progress = $('#settings progress');
-  progress.hidden = limit === null;
-  if (limit !== null) progress.value = Math.min(1, used / limit);
-  const values = { used: formatSize(used), limit: formatSize(limit ?? 0), old: formatSize(old) };
-  $('#usage').textContent =
-    (limit === null ? t('{used} used', values) : t('{used} of {limit} used', values)) +
-    (old ? t(', {old} of it by older versions and deleted files', values) : '');
-
+  showUsage();
   const names = await Promise.all(vault.devices.map((d) => keys?.openDeviceName(d.deviceId, d.encName)));
   $('#device-list').replaceChildren(
     ...vault.devices.map((device, i) => {
@@ -391,6 +396,17 @@ async function show() {
   $('#no-devices').hidden = vault.devices.length > 0;
   await showLinks();
   showSecurity();
+}
+
+function showUsage() {
+  const { used, old, limit } = vault.usage;
+  const progress = $('#settings progress');
+  progress.hidden = limit === null;
+  if (limit !== null) progress.value = Math.min(1, used / limit);
+  const values = { used: formatSize(used), limit: formatSize(limit ?? 0), old: formatSize(old) };
+  $('#usage').textContent =
+    (limit === null ? t('{used} used', values) : t('{used} of {limit} used', values)) +
+    (old ? t(', {old} of it by older versions and deleted files', values) : '');
 }
 
 $('#delete').addEventListener('click', async () => {
@@ -510,17 +526,20 @@ async function openVault({ master, derived }) {
   unlock.reset();
   await show();
   openFolder('');
+  void follow();
 }
 
 let refreshing = Promise.resolve();
 
-/** Fetches what has changed since the last time. Returns whether there was anything. */
-function refresh() {
-  // One after the other, or a late answer would look like an old version from the server.
-  const next = refreshing.then(fetchChanges);
+/** Runs one after the other what changes `known`, or a late answer would look like an old version from the server. */
+function inTurn(work) {
+  const next = refreshing.then(work);
   refreshing = next.catch(() => {});
   return next;
 }
+
+/** Fetches what has changed since the last time. Returns whether there was anything. */
+const refresh = () => inTurn(fetchChanges);
 
 async function fetchChanges() {
   const before = JSON.stringify(spaces.map(({ route, path, cursor }) => [route, path, cursor]));
@@ -552,6 +571,120 @@ async function fetchChanges() {
   unreadable = found.filter(({ status }) => status === 'rejected').length;
   updateFiles();
   return JSON.stringify(spaces.map(({ route, path, cursor }) => [route, path, cursor])) !== before;
+}
+
+// --- Changes by others ---
+
+/** Ends after `ms`, or as soon as `signal` does. */
+const pause = (ms, signal) =>
+  new Promise((done) => {
+    const end = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', end);
+      done();
+    };
+    const timer = setTimeout(end, ms);
+    signal.addEventListener('abort', end);
+  });
+
+const untilVisible = () =>
+  new Promise((done) => {
+    const check = () => {
+      if (document.visibilityState !== 'visible') return;
+      document.removeEventListener('visibilitychange', check);
+      done();
+    };
+    document.addEventListener('visibilitychange', check);
+    check();
+  });
+
+/** Keeps what the page shows up to date, until the user signs out. */
+async function follow() {
+  following?.abort();
+  const { signal } = (following = new AbortController());
+  const { route } = spaces[0];
+  let known = '';
+  let failures = 0;
+  while (!signal.aborted) {
+    // Nobody looks at it, and a browser only has a few connections for all its tabs.
+    await untilVisible();
+    if (signal.aborted) return;
+    const look = new AbortController();
+    const stop = () => document.visibilityState === 'visible' || look.abort();
+    document.addEventListener('visibilitychange', stop);
+    try {
+      // The connection can be gone without the browser noticing, for example after the computer has slept.
+      const ends = AbortSignal.any([signal, look.signal, AbortSignal.timeout((WAIT_SECONDS + 15) * 1000)]);
+      const { state } = await (await send('GET', `${route}/state?wait=${WAIT_SECONDS}&state=${known}`, undefined, true, ends)).json();
+      if (state !== known) {
+        await refresh();
+        if (signal.aborted) return;
+        openFolder(folder);
+        void updateOpened();
+        // A shared folder that could not be reached is tried again.
+        const lost = spaces.find(({ problem }) => problem?.code === UNREACHABLE);
+        if (lost) throw lost.problem;
+        known = state;
+        await updateUsage();
+      }
+      failures = 0;
+      // A device that uploads many files reports each of them.
+      await pause(1000, signal);
+    } catch (problem) {
+      if (signal.aborted) return;
+      if (look.signal.aborted) continue;
+      if (!(problem instanceof Failure)) console.error(problem);
+      await checkSession();
+      await pause(Math.min(5000 * 2 ** failures++, 60_000), signal);
+    } finally {
+      document.removeEventListener('visibilitychange', stop);
+    }
+  }
+}
+
+async function updateUsage() {
+  const before = vault;
+  const answer = await send('GET', `/vaults/${vault.vaultId}`, undefined, true).catch(() => undefined);
+  if (!answer) return;
+  const { usage } = await answer.json();
+  if (vault !== before) return;
+  vault.usage = usage;
+  showUsage();
+}
+
+let isUpdating = false;
+
+/** Shows the latest version of the file that is open. A text that is being edited stays as it is. */
+async function updateOpened() {
+  // The one that is running looks again at the end.
+  if (isUpdating) return;
+  isUpdating = true;
+  let current;
+  try {
+    while (opened && !opened.editor) {
+      current = opened;
+      const { space, fileId, rev } = current.file;
+      const version = space.known.get(fileId);
+      // The space is a new one if the folder was shared in the meantime.
+      if (!spaces.includes(space) || !version || version.deleted) throw new Failure(t('This file no longer exists.'));
+      if (version.rev === rev || version.size > MAX_PREVIEW) return;
+      const file = inSpace(space, version);
+      const content = await readFile(file, true);
+      // The user has closed it, or started to edit it.
+      if (opened !== current || current.editor) continue;
+      const place = $('#content').firstElementChild?.scrollTop;
+      showFile(file, content);
+      const shown = $('#content').firstElementChild;
+      if (shown && place) shown.scrollTop = place;
+    }
+  } catch (problem) {
+    if (!(problem instanceof Failure)) console.error(problem);
+    if (opened !== current || current.editor) return;
+    $('.sent', preview).textContent = '';
+    $('.error', preview).textContent = messageOf(problem);
+  } finally {
+    isUpdating = false;
+  }
 }
 
 const newSpace = (route, path, keys) => ({ route, path, keys, known: new Map(), cursor: 0 });
@@ -629,7 +762,9 @@ function showEntries(path) {
     if (i === crumbs.length) button.setAttribute('aria-current', 'page');
     return button;
   });
-  $('#trail').replaceChildren(...trail.flatMap((button, i) => (i ? [icon('chevron-right'), button] : [button])));
+  // Those that are there may have the focus.
+  if (trailTo !== path) $('#trail').replaceChildren(...trail.flatMap((button, i) => (i ? [icon('chevron-right'), button] : [button])));
+  trailTo = path;
 
   showRows([
     ...[...folders].sort(byName).map((name) => folderAt(path ? `${path}/${name}` : name)),
@@ -647,7 +782,6 @@ function describeFound({ folders, files }) {
 
 /** `entries` come sorted by name. */
 function showRows(entries, isFound = false) {
-  stopThumbnails();
   $('#no-files').hidden = entries.length > 0;
   $('#no-files').textContent = isFound ? t('Nothing found.') : t('This folder is empty.');
   $('#sort').replaceChildren(ORDERS[order], icon(isReversed ? 'arrow-downward' : 'arrow-upward'));
@@ -658,7 +792,28 @@ function showRows(entries, isFound = false) {
   const list = $('#entries');
   list.classList.toggle('grid', isGrid);
   const shown = sortEntries(entries, order, isReversed);
-  list.replaceChildren(...(isFound ? shown.slice(0, MAX_FOUND) : shown).map((entry) => rowOf(entry, isFound)));
+  // What has not changed stays in the page, with the focus and the place on the screen, when news come in.
+  const before = rows;
+  rows = new Map();
+  for (const entry of isFound ? shown.slice(0, MAX_FOUND) : shown) {
+    const { path, isFolder, isShared, space, fileId, rev } = entry;
+    const what = isFolder ? [isShared] : [space.route, fileId, rev];
+    const key = JSON.stringify([isGrid, isFound, path, canShare(path), detailsOf(entry, isFound), ...what]);
+    rows.set(key, before.get(key) ?? rowOf(entry, isFound));
+  }
+  for (const [key, row] of before) {
+    if (rows.has(key)) continue;
+    for (const target of row.querySelectorAll('.entry-icon')) {
+      onScreen.unobserve(target);
+      waiting.delete(target);
+    }
+    row.remove();
+  }
+  let next = list.firstElementChild;
+  for (const row of rows.values()) {
+    if (row === next) next = next.nextElementSibling;
+    else list.insertBefore(row, next);
+  }
 }
 
 /** Opens a folder because the user wants to see it. */
@@ -696,14 +851,17 @@ $('#layout').addEventListener('click', () => {
   openFolder(folder);
 });
 
+const detailsOf = ({ path, isFolder, size, modified }, isFound) =>
+  [
+    ...(isFound ? [parentOf(path) || 'AnTaSync'] : []),
+    ...(isFolder ? [] : [formatSize(size), ...(isGrid ? [] : [t('changed {age}', { age: formatAge(modified) })])]),
+  ].join(', ');
+
 function rowOf(entry, isFound) {
   const { path, isFolder } = entry;
   const name = nameOf(entry);
   const parent = parentOf(path);
-  const details = [
-    ...(isFound ? [parent || 'AnTaSync'] : []),
-    ...(isFolder ? [] : [formatSize(entry.size), ...(isGrid ? [] : [t('changed {age}', { age: formatAge(entry.modified) })])]),
-  ].join(', ');
+  const details = detailsOf(entry, isFound);
   const text = element('span', {}, element('span', { className: 'name', textContent: name }));
   if (details) text.append(element('span', { className: 'hint', textContent: details }));
   const open = element('button', { type: 'button', className: 'entry' }, isFolder ? folderIcon(entry.isShared) : pictureOrIcon(entry), text);
@@ -883,17 +1041,28 @@ async function save(file) {
 async function openFile(chosen) {
   const click = ++clicks;
   const file = await latest(chosen);
-  const type = typeOf(file);
-  const isText = TEXTS.has(type) || MARKDOWN.has(type);
-  if (file.size > MAX_PREVIEW || !(isText || type in PICTURES)) return save(file);
-  const blob = await fetchFile(file, PICTURES[type] ?? 'text/plain');
-  const content = isText ? readText(await blob.arrayBuffer()) : {};
+  if (file.size > MAX_PREVIEW || !(isText(file) || typeOf(file) in PICTURES)) return save(file);
+  const content = await readFile(file);
   if (click !== clicks || $('dialog[open]')) return;
-  opened = { file, ...content };
-  showOpened(isText ? undefined : blob);
-  $('.error', preview).textContent = '';
-  $('.sent', preview).textContent = isText && !opened.editable ? opened.reason : '';
+  showFile(file, content);
   preview.showModal();
+  // It may have changed while it was loading.
+  void updateOpened();
+}
+
+const isText = (file) => TEXTS.has(typeOf(file)) || MARKDOWN.has(typeOf(file));
+
+/** What the preview needs of a file: see `readText`, or for a picture `picture`. */
+async function readFile(file, isInBackground = false) {
+  const blob = await fetchFile(file, PICTURES[typeOf(file)] ?? 'text/plain', isInBackground);
+  return isText(file) ? readText(await blob.arrayBuffer()) : { picture: blob };
+}
+
+function showFile(file, { picture, ...content }) {
+  opened = { file, ...content };
+  showOpened(picture);
+  $('.error', preview).textContent = '';
+  $('.sent', preview).textContent = opened.reason ?? '';
 }
 
 /** Some texts are only shown, because saving would damage them. `reason` says why. */
@@ -994,7 +1163,7 @@ async function storeFile(file, content) {
   }
   const next = { ...file, size: content.length, modified: Date.now(), chunks, device: 'Browser' };
   try {
-    return await commit(next);
+    return await inTurn(() => commit(next));
   } catch (problem) {
     if (problem.code !== 'conflict') throw problem;
   }
@@ -1003,12 +1172,13 @@ async function storeFile(file, content) {
   // The answer to an earlier attempt was lost.
   if (current && !current.deleted && current.chunks.join() === chunks.join()) return inSpace(space, current);
   // A change beats a deletion.
-  if (current?.deleted) return commit({ ...next, rev: current.rev });
+  if (current?.deleted) return inTurn(() => commit({ ...next, rev: current.rev }));
   const inner = conflictPath(file.inner);
-  return commit({ ...next, inner, fileId: await space.keys.fileId(inner), rev: 0, extra: {} });
+  const fileId = await space.keys.fileId(inner);
+  return inTurn(() => commit({ ...next, inner, fileId, rev: 0, extra: {} }));
 }
 
-/** Stores the version that follows `file.rev`. */
+/** Stores the version that follows `file.rev`. Only in turn with `refresh`. */
 async function commit({ space, inner, ...file }) {
   const rev = file.rev + 1;
   const stored = { ...file, path: inner, rev, deleted: false };
@@ -1035,8 +1205,10 @@ function conflictPath(path) {
 /** Leaves the editor first, then the file. */
 async function leave() {
   if (isUnsaved() && !(await agree(t('Close without saving?'), t('Your changes to this file will be lost.'), t('Close')))) return;
-  if (opened?.editor) showOpened();
-  else preview.close();
+  if (!opened?.editor) return preview.close();
+  showOpened();
+  // Someone else may have changed the file in the meantime.
+  void updateOpened();
 }
 
 $('[name=edit]', preview).addEventListener('click', startEditing);
@@ -1230,12 +1402,14 @@ async function introduceBrowser(master, derived) {
 }
 
 // Someone may have signed this browser out from elsewhere, or signed in as another user in another tab.
-document.addEventListener('visibilitychange', async () => {
+async function checkSession() {
   if (document.visibilityState !== 'visible' || !vault || isBusy() || isUnsaved()) return;
   const now = await visit().catch(() => session);
   if (!vault || isUnsaved()) return;
   if (!now.email) endSession();
   else if (now.browserId !== session?.browserId) location.reload();
-});
+}
+
+document.addEventListener('visibilitychange', checkSession);
 
 void start();
