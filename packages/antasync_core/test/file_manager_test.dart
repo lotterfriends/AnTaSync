@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:antasync_core/antasync_core.dart';
+import 'package:antasync_core/src/files.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -45,6 +47,43 @@ void main() {
     expect(states(b).where((e) => e.$1 == 'a'), isEmpty, reason: 'nothing known about the server');
     await b.sync();
     expect(states(b).toSet(), states(b).map((e) => (e.$1, EntryState.synced)).toSet());
+  });
+
+  test('a changed text is written, and never over the change of someone else', () async {
+    final a = await TestDevice.first(server, 'PC');
+    final b = await a.pair('Phone');
+    a.write('sub/note.md', 'one');
+    await a.sync();
+    await b.sync();
+    final files = a.vault.files;
+    final before = files.stat('sub/note.md')!;
+    String write(String text) =>
+        files.write('sub/note.md', utf8.encode(text), expected: before, device: a.vault.config.deviceName);
+    expect(write('two'), 'sub/note.md');
+    expect(states(a, 'sub'), [('sub/note.md', EntryState.pending)]);
+    await a.sync();
+    await b.sync();
+    expect(b.read('sub/note.md'), 'two');
+
+    // The file is not as it was when it was opened.
+    if (!Platform.isWindows) Process.runSync('chmod', ['600', files.absolute('sub/note.md')]);
+    final copy = write('three');
+    if (!Platform.isWindows) expect(File(files.absolute(copy)).statSync().mode & 0x1ff, 6 << 6);
+    expect(copy, matches(RegExp(r'^sub/note \(conflict PC .*\)\.md$')));
+    expect(a.read('sub/note.md'), 'two');
+    expect(a.read(copy), 'three');
+
+    Directory(files.absolute('sub')).deleteSync(recursive: true);
+    expect(write('four'), 'sub/note.md', reason: 'a change beats a deletion');
+    expect(a.read('sub/note.md'), 'four');
+    expect(Directory(files.absolute('')).listSync().map((e) => p.basename(e.path)), isNot(contains(contains('-write-'))));
+  });
+
+  test('the name of a copy is not too long for the file system', () {
+    final path = 'sub/${'\u{1F600}' * 60}.md';
+    final name = p.posix.basename(LocalFolder('/none').conflictPath(path, 'PC'));
+    expect(utf8.encode(name).length, inInclusiveRange(250, 255));
+    expect(name, matches(RegExp('^(\u{1F600})+ \\(conflict PC .*\\)\\.md\$', unicode: true)));
   });
 
   test('files that have not arrived yet are listed, deleted ones are not', () async {

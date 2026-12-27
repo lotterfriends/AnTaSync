@@ -53,6 +53,10 @@ kotlin {
     }
 }
 
+dependencies {
+    implementation("androidx.core:core:1.20.0")
+}
+
 flutter {
     source = "../.."
 }
