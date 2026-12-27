@@ -142,12 +142,16 @@ class FileManager {
   /// Puts [content] at [path], if the file there is still as [expected], or gone. Otherwise someone else has changed it, and
   /// [content] goes into a copy next to it, named after [device]. Returns where it is now.
   String write(String path, Uint8List content, {required FileInfo expected, required String device}) {
-    // The folder of the file may be gone, but this one is there as long as anything is synced.
-    final tmp = File(absolute('$reservedPrefix-write-${encodeBase64Url(randomBytes(9))}'));
+    // Not next to the file, as that folder may be gone.
+    final tmp = File(absolute('$reservedPrefix-write-${encodeBase64Url(randomBytes(9))}'))..createSync();
     try {
+      // The file may be one that others must not read.
+      setMode(tmp.path, 6 << 6);
       tmp.writeAsBytesSync(content, flush: true);
+      final isGone = _folder.stat(path) == null;
+      if (!isGone) _folder.copyMode(path, tmp);
       try {
-        _folder.replace(path, tmp, _folder.stat(path) == null ? null : expected);
+        _folder.replace(path, tmp, isGone ? null : expected);
         return path;
       } on FileChangedException {
         final copy = _folder.conflictPath(path, device);

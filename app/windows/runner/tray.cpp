@@ -134,6 +134,11 @@ void OnMethodCall(const flutter::MethodCall<flutter::EncodableValue>& call,
     result->Success();
     return;
   }
+  if (call.method_name() == "showWindow") {
+    OpenWindow();
+    result->Success();
+    return;
+  }
   const auto* arguments = std::get_if<flutter::EncodableMap>(call.arguments());
   if (call.method_name() != "setTray" || arguments == nullptr) {
     result->NotImplemented();

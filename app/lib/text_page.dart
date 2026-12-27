@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:antasync_core/antasync_core.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:markdown/markdown.dart' as md;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -39,8 +40,13 @@ class TextContent {
     final bom = bytes.length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
     try {
       final text = utf8.decode(bytes);
-      final lineEnd = RegExp(r'\r\n|\n').stringMatch(text) ?? '\n';
-      return TextContent._(text.replaceAll(RegExp(r'\r\n?'), '\n'), bom: bom, lineEnd: lineEnd);
+      final lineEnds = {for (final match in RegExp(r'\r\n?|\n').allMatches(text)) match[0]!};
+      return TextContent._(
+        text.replaceAll(RegExp(r'\r\n?'), '\n'),
+        editable: lineEnds.length < 2,
+        bom: bom,
+        lineEnd: lineEnds.firstOrNull ?? '\n',
+      );
     } on FormatException {
       return TextContent._(utf8.decode(bytes, allowMalformed: true), editable: false);
     }
@@ -49,7 +55,7 @@ class TextContent {
   /// With `\n` between the lines.
   final String text;
 
-  /// False for a text in another encoding than UTF-8, because saving would damage it.
+  /// False for a text in another encoding than UTF-8, or with several kinds of line ends, because saving would damage it.
   final bool editable;
   final bool _bom;
   final String _lineEnd;
@@ -84,16 +90,29 @@ class _TextPageState extends State<TextPage> {
   void initState() {
     super.initState();
     widget.controller.addListener(_onSync);
+    _editor.addListener(_guardQuit);
     _load();
   }
 
   @override
   void dispose() {
-    widget.controller.removeListener(_onSync);
+    widget.controller
+      ..removeListener(_onSync)
+      ..confirmQuit = null;
     _editor.dispose();
     _focus.dispose();
     super.dispose();
   }
+
+  /// Quitting in the tray menu works without the window, where the text is easily forgotten.
+  void _guardQuit() => widget.controller.confirmQuit = _unsaved ? _confirmDiscard : null;
+
+  Future<bool> _confirmDiscard() => confirm(
+    context,
+    title: 'Discard your changes?',
+    text: 'What you changed in this file is not saved yet.',
+    action: 'Discard',
+  );
 
   /// Another device may have changed the file. A text that is being edited stays as it is.
   void _onSync() {
@@ -137,6 +156,7 @@ class _TextPageState extends State<TextPage> {
         _path = path;
         _editing = false;
         _load();
+        _guardQuit();
       });
       widget.controller.syncNow();
       showMessage(
@@ -151,19 +171,11 @@ class _TextPageState extends State<TextPage> {
   }
 
   Future<void> _stopEditing() async {
-    if (_unsaved &&
-        !await confirm(
-          context,
-          title: 'Discard your changes?',
-          text: 'What you changed in this file is not saved yet.',
-          action: 'Discard',
-        )) {
-      return;
-    }
-    if (!mounted) return;
+    if (_unsaved && !await _confirmDiscard() || !mounted) return;
     setState(() {
       _editing = false;
       _load();
+      _guardQuit();
     });
   }
 
@@ -204,8 +216,13 @@ class _TextPageState extends State<TextPage> {
             if (_editing)
               FilledButton(onPressed: _save, child: const Text('Save'))
             else if (_error == null) ...[
-              if (_content!.editable)
-                IconButton(tooltip: 'Edit', icon: const Icon(Icons.edit_outlined), onPressed: _edit),
+              IconButton(
+                tooltip: _content!.editable
+                    ? 'Edit'
+                    : 'The encoding or the line ends of this file do not allow editing here',
+                icon: const Icon(Icons.edit_outlined),
+                onPressed: _content!.editable ? _edit : null,
+              ),
               IconButton(
                 tooltip: 'Open in another app',
                 icon: const Icon(Icons.open_in_new),
@@ -233,6 +250,7 @@ class _TextPageState extends State<TextPage> {
                 width: double.infinity,
                 child: MarkdownBody(
                   data: _content!.text,
+                  blockSyntaxes: const [_HtmlAsText()],
                   styleSheet: _style(Theme.of(context)),
                   onTapLink: (_, href, _) => _openLink(href),
                   // Loading it would tell its server who reads the file.
@@ -262,6 +280,17 @@ class _TextPageState extends State<TextPage> {
         contentPadding: EdgeInsets.all(16),
       ),
     );
+  }
+}
+
+/// Shows HTML in a Markdown file as text. Without this, the package leaves it out, with everything in it.
+class _HtmlAsText extends md.HtmlBlockSyntax {
+  const _HtmlAsText();
+
+  @override
+  md.Node parse(md.BlockParser parser) {
+    final html = super.parse(parser);
+    return html.textContent.trimLeft().startsWith('<!--') ? html : md.Element('p', [html]);
   }
 }
 
