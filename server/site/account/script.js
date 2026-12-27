@@ -1,3 +1,4 @@
+import { makeLink, openLink } from './links.js';
 import { decodeRecoveryKey, VaultKeys } from './vault.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -7,6 +8,8 @@ const account = $('#account');
 const unlock = $('#unlock');
 const browser = $('#browser');
 const preview = $('#preview');
+const shareDialog = $('#share');
+const newLink = $('#new-link');
 
 /** Other kinds of files could run scripts with the rights of this page, so they are only downloaded. */
 const PICTURES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif' };
@@ -35,6 +38,9 @@ const MESSAGES = {
   'too-many-requests': 'You asked for too many codes. Please wait an hour.',
   'mail-off': 'This server cannot send email at the moment, so nobody can sign in here. Please ask its operator.',
   'not-approved': 'The operator of this server has to approve you first.',
+  'missing-chunks': 'The files were changed in the meantime. Please try again.',
+  'too-large': 'These are too many files for one link.',
+  'quota-exceeded': 'There is no room left for this in your storage.',
 };
 
 async function send(method, path, body) {
@@ -95,6 +101,7 @@ function forget() {
   files = [];
   folder = '';
   preview.close();
+  shareDialog.close();
   unlock.reset();
   $('#entries').replaceChildren();
 }
@@ -200,6 +207,7 @@ async function show(chosen) {
     }),
     ...(vault.devices.length ? [] : [element('li', { textContent: 'No device is connected.' })]),
   );
+  await showLinks();
 }
 
 $('#choice select').addEventListener('change', (event) =>
@@ -276,7 +284,9 @@ function openFolder(path) {
     ...[...folders].sort(([a], [b]) => byName(a, b)).map(([name, count]) => {
       const button = element('button', { type: 'button', className: 'entry', textContent: `${name}/` });
       button.addEventListener('click', () => openFolder(path ? `${path}/${name}` : name));
-      return element('li', {}, button, element('span', { className: 'seen', textContent: count === 1 ? '1 file' : `${count} files` }));
+      const details = element('p', { className: 'seen', textContent: count === 1 ? '1 file' : `${count} files` });
+      const share = shareButton(path ? `${path}/${name}` : name, true);
+      return element('li', {}, element('div', {}, button, details), element('div', { className: 'buttons' }, share));
     }),
     ...here.sort((a, b) => byName(a.path, b.path)).map((file) => fileRow(file, file.path.split('/').at(-1))),
   );
@@ -293,7 +303,7 @@ function fileRow(file, name) {
   }
   const download = element('button', { type: 'button', textContent: 'Download' });
   download.addEventListener('click', () => attempt(browser, () => save(file, name)));
-  buttons.append(download);
+  buttons.append(shareButton(file.path, false), download);
   const details = element('p', { className: 'seen', textContent: `${formatSize(file.size)}, ${formatTime(file.modified)}` });
   return element('li', {}, element('div', {}, element('p', { className: 'entry', textContent: name }), details), buttons);
 }
@@ -346,6 +356,102 @@ async function openPreview(file, name, pictureType) {
 
 $('[name=close]', preview).addEventListener('click', () => preview.close());
 preview.addEventListener('close', () => $('#content').replaceChildren());
+
+// --- Links for downloads ---
+
+/** What the dialog is about to share. */
+let sharing;
+
+function shareButton(path, isFolder) {
+  const button = element('button', { type: 'button', textContent: 'Share' });
+  button.setAttribute('aria-label', `Share ${path}`);
+  button.addEventListener('click', () => {
+    sharing = { path, isFolder };
+    newLink.reset();
+    $('.error', newLink).textContent = '';
+    $('#share-title').textContent = `Download link for ${path.split('/').at(-1)}`;
+    $('#share-text').textContent =
+      `Anybody with the link can download ${isFolder ? 'everything in this folder' : 'this file'} as it is now, without an ` +
+      'account. Later changes are not included.';
+    newLink.hidden = false;
+    $('#made-link').hidden = true;
+    shareDialog.showModal();
+  });
+  return button;
+}
+
+newLink.addEventListener('submit', (event) => {
+  event.preventDefault();
+  attempt(newLink, async () => {
+    const { path, isFolder } = sharing;
+    // The link should not lead to something that a device has deleted since the list was loaded.
+    await listFiles(keys);
+    const chosen = files.filter((file) => (isFolder ? file.path.startsWith(`${path}/`) : file.path === path));
+    if (chosen.length === 0) throw new Failure('This no longer exists.');
+    const days = Number(newLink.elements.days.value);
+    const expiresAt = days ? Date.now() + days * 24 * 60 * 60 * 1000 : null;
+    const { link, request } = await makeLink(keys, path, isFolder, chosen, expiresAt);
+    await send('POST', `/vaults/${vault.vaultId}/shares`, request);
+    $('#made-link code').textContent = link;
+    newLink.hidden = true;
+    $('#made-link').hidden = false;
+    // The link is there, whatever happens to the rest of the page.
+    await attempt(account, async () => {
+      openFolder(folder);
+      await load();
+    });
+  });
+});
+
+/** Closing the dialog does not stop the server from making the link, which nobody would know of. */
+shareDialog.addEventListener('cancel', (event) => {
+  if (newLink.elements.cancel.disabled) event.preventDefault();
+});
+newLink.elements.cancel.addEventListener('click', () => shareDialog.close());
+$('[name=close]', shareDialog).addEventListener('click', () => shareDialog.close());
+$('[name=copy]', shareDialog).addEventListener('click', ({ target }) => copy($('#made-link code').textContent, target));
+shareDialog.addEventListener('close', () => ($('#made-link code').textContent = ''));
+
+async function copy(link, button) {
+  const label = button.textContent;
+  try {
+    await navigator.clipboard.writeText(link);
+    button.textContent = 'Copied';
+  } catch {
+    button.textContent = 'Not possible';
+  }
+  setTimeout(() => (button.textContent = label), 2000);
+}
+
+async function showLinks() {
+  const { shares, approved } = vault;
+  $('#links').hidden = !approved;
+  const opened = await Promise.all(shares.map((share) => keys && openLink(keys, share)));
+  $('#shares').replaceChildren(
+    ...shares.map(({ shareId, createdAt, expiresAt }, i) => {
+      const { path, isFolder, link } = opened[i] ?? {};
+      const name = path ? `${path}${isFolder ? '/' : ''}` : keys ? 'Unknown' : `Link ${i + 1}, name encrypted`;
+      const buttons = element('div', { className: 'buttons' });
+      if (link) {
+        const button = element('button', { type: 'button', textContent: 'Copy link' });
+        button.addEventListener('click', () => copy(link, button));
+        buttons.append(button);
+      }
+      const remove = element('button', { type: 'button', className: 'danger', textContent: 'Withdraw' });
+      remove.addEventListener('click', () => {
+        if (!confirm(`Withdraw the link to “${name}”? Nobody can download anything with it any more. Files that somebody already downloaded stay with them.`)) return;
+        attempt($('#links'), async () => {
+          await send('DELETE', `/vaults/${vault.vaultId}/shares/${shareId}`);
+          await load();
+        });
+      });
+      buttons.append(remove);
+      const details = `Made ${formatTime(createdAt)}, ${expiresAt === null ? 'works until you withdraw it' : `works until ${formatTime(expiresAt)}`}`;
+      return element('li', {}, element('div', {}, element('p', { className: 'entry', textContent: name }), element('p', { className: 'seen', textContent: details })), buttons);
+    }),
+    ...(shares.length ? [] : [element('li', { textContent: 'There are no links.' })]),
+  );
+}
 
 async function start() {
   try {

@@ -1,7 +1,8 @@
-// Opens a link for downloads, as described in docs/PROTOCOL.md. The secret never leaves this page.
-import { fromBase64url, isBadPath, toBase64url } from '../account/vault.js';
+// Opens and makes links for downloads, as described in docs/PROTOCOL.md. The secret never leaves this page.
+import { fromBase64url, isBadPath, seal, toBase64url } from '../account/vault.js';
 
 const text = new TextEncoder();
+const CONTEXT = text.encode('antasync/v1/share');
 
 /** The secret from the part of the link behind the #, or undefined if it is not complete. */
 export function parseSecret(hash) {
@@ -22,13 +23,19 @@ export class ShareKeys {
     const keys = new ShareKeys();
     /** Shows the server that somebody has the link. It does not reveal the secret. */
     keys.token = toBase64url(await crypto.subtle.deriveBits(hkdf('share-access'), base, 256));
-    keys.content = await crypto.subtle.deriveKey(hkdf('share-content'), base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    keys.content = await crypto.subtle.deriveKey(hkdf('share-content'), base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    /** What the server knows the link by. */
+    keys.shareId = toBase64url(await crypto.subtle.digest('SHA-256', text.encode(keys.token)));
     return keys;
+  }
+
+  async sealContent(content) {
+    return toBase64url(await seal(this.content, text.encode(JSON.stringify(content)), CONTEXT));
   }
 
   /** Throws if the list of files is damaged, or was not made by whoever made the link. */
   async openContent(sealed) {
-    const plain = await open(this.content, fromBase64url(sealed), text.encode('antasync/v1/share'));
+    const plain = await open(this.content, fromBase64url(sealed), CONTEXT);
     const { name, folder, expires, files } = JSON.parse(new TextDecoder().decode(plain));
     const valid =
       typeof name === 'string' &&

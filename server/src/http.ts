@@ -8,6 +8,7 @@ const MAX_SMALL_BODY = 64 * 1024;
 /** Ids of files and chunks. */
 export const ID = /^[A-Za-z0-9_-]{43}$/;
 export const VAULT_ID = /^[0-9a-f]{32}$/;
+export const BASE64URL = /^[A-Za-z0-9_-]+$/;
 
 export class HttpError extends Error {
   readonly status: number;
@@ -22,6 +23,23 @@ export class HttpError extends Error {
 }
 
 export const bad = (what: string): HttpError => new HttpError(400, 'bad-request', { detail: what });
+
+export function text(body: Record<string, unknown>, key: string, pattern: RegExp, maxLength = 1024): string {
+  const value = body[key];
+  if (typeof value !== 'string' || value.length > maxLength || !pattern.test(value)) throw bad(key);
+  return value;
+}
+
+export function idList(body: Record<string, unknown>, key: string): string[] {
+  const value = body[key];
+  if (!Array.isArray(value) || !value.every((id): id is string => typeof id === 'string' && ID.test(id))) throw bad(key);
+  return value;
+}
+
+export function counter(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw bad(name);
+  return value;
+}
 
 export async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   if (Number(req.headers['content-length'] ?? 0) > limit) throw new HttpError(413, 'too-large');
