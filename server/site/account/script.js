@@ -1,12 +1,20 @@
-import { fileIcon, folderIcon, icon } from './icons.js';
+import { formatAge, formatSize, formatTime } from '../ui/format.js';
+import { t, translatePage } from '../ui/language.js';
+import { $, agree, attempt, drawQr, element, Failure, icon, iconButton, isBusy, messageOf, showPage as showOnly, tile, updateButtons } from '../ui/page.js';
+import { fileIcon, folderIcon } from './icons.js';
 import { makeLink, openLink } from './links.js';
 import { renderMarkdown } from './markdown.js';
 import { canUsePasskeys, makePasskey, usePasskey } from './passkey.js';
 import { search } from './search.js';
 import { CHUNK_SIZE, decodeRecoveryKey, openMasterKey, sealMasterKey, VaultKeys } from './vault.js';
-import { browserName, formatAge, formatSize, formatTime, ORDERS, sortEntries } from './view.js';
+import { browserName, ORDERS, sortEntries } from './view.js';
 
-const $ = (selector, root = document) => root.querySelector(selector);
+translatePage(async () => {
+  // Otherwise, the key is still there afterwards, or was not entered yet.
+  if (!ask.elements.key.value && (!keys || remembered.get())) return true;
+  return agree(t('Change the language?'), t('The page is then loaded anew, and you have to enter your recovery key again.'), t('Change'), false);
+});
+
 const ask = $('#ask');
 const enter = $('#enter');
 const account = $('#account');
@@ -80,23 +88,21 @@ let opened;
 /** Counts the files that were clicked, so that one that loads slowly does not take the place of a later one. */
 let clicks = 0;
 
-class Failure extends Error {}
-
 const MESSAGES = {
-  'wrong-login': 'Email address or recovery key do not match. The operator of this server has to note down your address first.',
-  'login-expired': 'This took too long, or something has changed. Please go back and start again.',
-  'wrong-code': 'The code is wrong, too old, or was used or tried too often.',
-  'too-many-codes': 'Too many wrong codes. Please wait 15 minutes, or use another way.',
-  'wrong-passkey': 'This passkey does not work here.',
-  'passkey-exists': 'This passkey was already added.',
-  'too-many-requests': 'Too many codes were sent. Please wait an hour.',
-  'mail-off': 'This server cannot send email at the moment. Please ask its operator.',
-  'mail-failed': 'The email could not be sent. Please try again later, or ask the operator of this server.',
-  'not-approved': 'The operator of this server has to approve you first.',
-  'missing-chunks': 'The files were changed in the meantime. Please try again.',
-  'too-large': 'These are too many files for one link.',
-  'quota-exceeded': 'There is no room left for this in your storage.',
-  'storage-full': 'The server is out of storage.',
+  'wrong-login': t('Email address or recovery key do not match. The operator of this server has to note down your address first.'),
+  'login-expired': t('This took too long, or something has changed. Please go back and start again.'),
+  'wrong-code': t('The code is wrong, too old, or was used or tried too often.'),
+  'too-many-codes': t('Too many wrong codes. Please wait 15 minutes, or use another way.'),
+  'wrong-passkey': t('This passkey does not work here.'),
+  'passkey-exists': t('This passkey was already added.'),
+  'too-many-requests': t('Too many codes were sent. Please wait an hour.'),
+  'mail-off': t('This server cannot send email at the moment. Please ask its operator.'),
+  'mail-failed': t('The email could not be sent. Please try again later, or ask the operator of this server.'),
+  'not-approved': t('The operator of this server has to approve you first.'),
+  'missing-chunks': t('The files were changed in the meantime. Please try again.'),
+  'too-large': t('These are too many files for one link.'),
+  'quota-exceeded': t('There is no room left for this in your storage.'),
+  'storage-full': t('The server is out of storage.'),
 };
 
 /** What fails in the background does not lead to the page for signing in. */
@@ -105,61 +111,23 @@ async function send(method, path, body, isInBackground = false) {
   try {
     res = await fetch(`/v1/account${path}`, { method, body: body instanceof Uint8Array ? body : body && JSON.stringify(body) });
   } catch {
-    throw new Failure('The server cannot be reached.');
+    throw new Failure(t('The server cannot be reached.'));
   }
   if (res.ok) return res;
   const { error, detail } = await res.json().catch(() => ({}));
   if (error in MESSAGES) throw new Failure(MESSAGES[error]);
-  if (detail === 'email') throw new Failure('This is not an email address.');
-  if (error === 'conflict') throw Object.assign(new Failure('This file was changed in the meantime.'), { code: error });
+  if (detail === 'email') throw new Failure(t('This is not an email address.'));
+  if (error === 'conflict') throw new Failure(t('This file was changed in the meantime.'), error);
   if (res.status === 401 && !isInBackground) {
     // Signing in would close the file, and the text would be lost.
-    if (isUnsaved()) throw new Failure('You are not signed in any more. Copy your text, then reload the page and sign in again.');
+    if (isUnsaved()) throw new Failure(t('You are not signed in any more. Copy your text, then reload the page and sign in again.'));
     endSession();
-    throw new Failure('Please sign in again.');
+    throw new Failure(t('Please sign in again.'));
   }
-  throw new Failure(res.status === 404 ? 'This no longer exists. Please reload the page.' : `The server reports an error (${res.status}).`);
+  throw new Failure(res.status === 404 ? t('This no longer exists. Please reload the page.') : t('The server reports an error ({status}).', { status: res.status }));
 }
 
 const get = async (path) => (await send('GET', path)).json();
-
-/** The areas where something is running. One can be here more than once. */
-const busy = [];
-
-/** Also for buttons that were made while something is running. */
-function updateButtons() {
-  for (const button of document.querySelectorAll('button')) button.disabled = busy.some((area) => area.contains(button));
-}
-
-/** Runs `work` with the buttons of `area` turned off, and shows there what went wrong. */
-async function attempt(area, work) {
-  const error = $('.error', area);
-  error.textContent = '';
-  busy.push(area);
-  updateButtons();
-  try {
-    await work();
-  } catch (problem) {
-    if (!(problem instanceof Failure)) console.error(problem);
-    error.textContent = problem instanceof Failure ? problem.message : 'Something went wrong.';
-  } finally {
-    busy.splice(busy.indexOf(area), 1);
-    updateButtons();
-  }
-}
-
-function element(tag, properties = {}, ...children) {
-  const node = Object.assign(document.createElement(tag), properties);
-  node.append(...children);
-  return node;
-}
-
-function iconButton(name, label, action, isDisabled = false) {
-  const button = element('button', { type: 'button', className: 'round', title: label, disabled: isDisabled }, icon(name));
-  button.setAttribute('aria-label', label);
-  button.addEventListener('click', action);
-  return button;
-}
 
 let menuAnchor;
 
@@ -195,32 +163,11 @@ menu.addEventListener('click', ({ target }) => target === menu && menu.close());
 // Closing it would also do so when the keyboard of a phone disappears.
 window.addEventListener('resize', placeMenu);
 
-/** Whether the user agrees. */
-function agree(title, text, action, isDangerous = true) {
-  const yes = $('[name=yes]', question);
-  $('h2', question).textContent = title;
-  $('p', question).textContent = text;
-  yes.textContent = action;
-  yes.classList.toggle('danger', isDangerous);
-  question.returnValue = '';
-  question.showModal();
-  return new Promise((done) => question.addEventListener('close', () => done(question.returnValue === 'yes'), { once: true }));
-}
-
-$('[name=yes]', question).addEventListener('click', () => question.close('yes'));
-$('[name=cancel]', question).addEventListener('click', () => question.close());
-
 /** `tab` is where the page belongs in the navigation. */
 function showPage(name, tab = name) {
   // A file that is still loading does not open on another page.
   clicks++;
-  for (const page of document.querySelectorAll('.page')) page.hidden = page.id !== name;
-  for (const button of document.querySelectorAll('#tabs button')) {
-    if (button.value === tab) button.setAttribute('aria-current', 'page');
-    else button.removeAttribute('aria-current');
-  }
-  $('.error', account).textContent = '';
-  scrollTo(0, 0);
+  showOnly(name, tab);
 }
 
 for (const button of document.querySelectorAll('#tabs button')) button.addEventListener('click', () => showPage(button.value));
@@ -279,21 +226,21 @@ function showLogin() {
 }
 
 async function readKey(form) {
-  if (!crypto.subtle) throw new Failure('The browser can only decrypt files on a page with HTTPS.');
+  if (!crypto.subtle) throw new Failure(t('The browser can only decrypt files on a page with HTTPS.'));
   const master = await decodeRecoveryKey(form.elements.key.value);
-  if (!master) throw new Failure('There is a typing mistake in the recovery key.');
+  if (!master) throw new Failure(t('There is a typing mistake in the recovery key.'));
   return { master, derived: await VaultKeys.derive(master) };
 }
 
 /** The ways to confirm a sign-in. `length` is that of the code. */
 const WAYS = {
-  passkey: { label: 'Use a passkey', action: 'Use passkey', text: () => 'Use the passkey that you added for this page.' },
-  otp: { label: 'Use the authenticator app', action: 'Sign in', length: 6, text: () => 'Enter the code that your authenticator app shows for AnTaSync.' },
+  passkey: { label: t('Use a passkey'), action: t('Use passkey'), text: () => t('Use the passkey that you added for this page.') },
+  otp: { label: t('Use the authenticator app'), action: t('Sign in'), length: 6, text: () => t('Enter the code that your authenticator app shows for AnTaSync.') },
   mail: {
-    label: 'Get a code by email',
-    action: 'Sign in',
+    label: t('Get a code by email'),
+    action: t('Sign in'),
     length: 8,
-    text: (address) => `A message with a code is on its way to ${address}. It can take a minute. Look in the spam folder too.`,
+    text: (address) => t('A message with a code is on its way to {address}. It can take a minute. Look in the spam folder too.', { address }),
   },
 };
 
@@ -332,7 +279,7 @@ function showEnter() {
   $('#code').hidden = code.disabled = !length;
   if (length) {
     code.pattern = `\\s*[0-9]{${length / 2}}\\s?[0-9]{${length / 2}}\\s*`;
-    code.title = `${length} digits`;
+    code.title = t('{length} digits', { length });
   }
   $('.primary', enter).textContent = action;
   $('#other-ways').replaceChildren(
@@ -340,7 +287,7 @@ function showEnter() {
     ...ways
       .filter((other) => other !== way || way === 'mail')
       .map((other) => {
-        const button = element('button', { type: 'button', textContent: other === way ? 'Send another code' : WAYS[other].label });
+        const button = element('button', { type: 'button', textContent: other === way ? t('Send another code') : WAYS[other].label });
         button.addEventListener('click', () => attempt(enter, () => chooseWay(other)));
         return button;
       }),
@@ -364,7 +311,7 @@ async function withPasskey(work) {
     return await work(challenge);
   } catch (problem) {
     if (problem.name === 'InvalidStateError') throw new Failure(MESSAGES['passkey-exists']);
-    if (problem.name === 'NotAllowedError' || problem.name === 'AbortError') throw new Failure('That was cancelled or took too long.');
+    if (problem.name === 'NotAllowedError' || problem.name === 'AbortError') throw new Failure(t('That was cancelled or took too long.'));
     throw problem;
   }
 }
@@ -413,22 +360,26 @@ async function show() {
   const progress = $('#settings progress');
   progress.hidden = limit === null;
   if (limit !== null) progress.value = Math.min(1, used / limit);
+  const values = { used: formatSize(used), limit: formatSize(limit ?? 0), old: formatSize(old) };
   $('#usage').textContent =
-    `${formatSize(used)}${limit === null ? '' : ` of ${formatSize(limit)}`} used` +
-    (old ? `, ${formatSize(old)} of it by older versions and deleted files` : '');
+    (limit === null ? t('{used} used', values) : t('{used} of {limit} used', values)) +
+    (old ? t(', {old} of it by older versions and deleted files', values) : '');
 
   const names = await Promise.all(vault.devices.map((d) => keys?.openDeviceName(d.deviceId, d.encName)));
   $('#device-list').replaceChildren(
     ...vault.devices.map((device, i) => {
-      const kind = device.browser ? 'browser' : 'device';
-      const name = names[i] ?? (keys ? `Unknown ${kind}` : `${device.browser ? 'Browser' : 'Device'} ${i + 1}, name encrypted`);
-      const details = `Last connected ${formatTime(device.lastSeen)}`;
-      if (device.deviceId === session.browserId) return tile('language', `${name} (this browser)`, details);
-      const [action, text] = device.browser
-        ? ['Sign out', 'This browser has to sign in again before it can load or change anything. Files that were downloaded there stay.']
-        : ['Lock out', 'From now on the device cannot load or change anything. It keeps the files and keys it already has.'];
+      const values = { number: i + 1 };
+      const unknown = device.browser
+        ? keys ? t('Unknown browser') : t('Browser {number}, name encrypted', values)
+        : keys ? t('Unknown device') : t('Device {number}, name encrypted', values);
+      const name = names[i] ?? unknown;
+      const details = t('Last connected {time}', { time: formatTime(device.lastSeen) });
+      if (device.deviceId === session.browserId) return tile('language', t('{name} (this browser)', { name }), details);
+      const [action, title, text] = device.browser
+        ? [t('Sign out'), t('Sign out {name}?', { name }), t('This browser has to sign in again before it can load or change anything. Files that were downloaded there stay.')]
+        : [t('Lock out'), t('Lock out {name}?', { name }), t('From now on the device cannot load or change anything. It keeps the files and keys it already has.')];
       const remove = iconButton('block', action, async () => {
-        if (!(await agree(`${action} ${name}?`, text, action))) return;
+        if (!(await agree(title, text, action))) return;
         attempt(account, async () => {
           await send('DELETE', `/vaults/${vault.vaultId}/devices/${device.deviceId}`);
           await load();
@@ -442,14 +393,13 @@ async function show() {
   showSecurity();
 }
 
-const tile = (name, title, details, ...buttons) =>
-  element('li', {}, icon(name), element('div', {}, element('p', { textContent: title }), element('p', { className: 'hint', textContent: details })), ...buttons);
-
 $('#delete').addEventListener('click', async () => {
-  const text =
-    `This erases ${formatSize(vault.usage.used)}: your files, their older versions, your devices, and what the operator noted down about ` +
-    'you. The files on your devices stay there. This cannot be undone.';
-  if (!(await agree('Delete all data on the server?', text, 'Delete everything'))) return;
+  const text = t(
+    'This erases {size}: your files, their older versions, your devices, and what the operator noted down about you. The files on ' +
+      'your devices stay there. This cannot be undone.',
+    { size: formatSize(vault.usage.used) },
+  );
+  if (!(await agree(t('Delete all data on the server?'), text, t('Delete everything')))) return;
   attempt(account, async () => {
     await send('DELETE', `/vaults/${vault.vaultId}`);
     endSession();
@@ -465,27 +415,27 @@ $('#leave-security').addEventListener('click', () => showPage('settings'));
 function showSecurity() {
   const { otp, passkeys } = vault.security;
   const count = passkeys.length;
-  $('#security-state').textContent = ['Email', otp && 'authenticator app', count && (count === 1 ? '1 passkey' : `${count} passkeys`)].filter(Boolean).join(', ');
-  $('#otp-state').textContent = otp ? 'On. Click to turn it off.' : 'Off. Click to set it up.';
+  $('#security-state').textContent = [t('Email'), otp && t('authenticator app'), count && (count === 1 ? t('1 passkey') : t('{count} passkeys', { count }))].filter(Boolean).join(', ');
+  $('#otp-state').textContent = otp ? t('On. Click to turn it off.') : t('Off. Click to set it up.');
   $('#add-passkey').hidden = !canUsePasskeys;
   $('#no-passkeys').hidden = canUsePasskeys;
   $('#passkeys').replaceChildren(
     ...passkeys.map(({ id, name, createdAt, lastUsed }) => {
-      const remove = iconButton('close', 'Remove', async () => {
-        if (!(await agree(`Remove the passkey “${name}”?`, 'You cannot confirm a sign-in with it any more.', 'Remove'))) return;
+      const remove = iconButton('close', t('Remove'), async () => {
+        if (!(await agree(t('Remove the passkey “{name}”?', { name }), t('You cannot confirm a sign-in with it any more.'), t('Remove')))) return;
         attempt(security, async () => {
           await send('DELETE', `/vaults/${vault.vaultId}/passkeys/${id}`);
           await load();
         });
       });
-      return tile('fingerprint', name, lastUsed ? `Last used ${formatTime(lastUsed)}` : `Added ${formatTime(createdAt)}`, remove);
+      return tile('fingerprint', name, lastUsed ? t('Last used {time}', { time: formatTime(lastUsed) }) : t('Added {time}', { time: formatTime(createdAt) }), remove);
     }),
   );
 }
 
 $('#otp').addEventListener('click', async () => {
   if (vault.security.otp) {
-    if (!(await agree('Turn off the authenticator app?', 'You cannot confirm a sign-in with its codes any more.', 'Turn off'))) return;
+    if (!(await agree(t('Turn off the authenticator app?'), t('You cannot confirm a sign-in with its codes any more.'), t('Turn off')))) return;
     return attempt(security, async () => {
       await send('DELETE', `/vaults/${vault.vaultId}/otp`);
       await load();
@@ -494,22 +444,13 @@ $('#otp').addEventListener('click', async () => {
   attempt(security, async () => {
     const setup = await (await send('POST', `/vaults/${vault.vaultId}/otp`)).json();
     secret = setup.secret;
-    drawQr(setup.qr);
+    drawQr($('svg', otpDialog), setup.qr);
     $('a', otpDialog).href = setup.link;
     $('code', otpDialog).textContent = secret.match(/.{4}/g).join(' ');
     $('.error', otpDialog).textContent = '';
     otpDialog.showModal();
   });
 });
-
-function drawQr(rows) {
-  const svg = $('svg', otpDialog);
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  path.setAttribute('d', rows.flatMap((row, y) => [...row].map((dark, x) => (dark === '1' ? `M${x} ${y}h1v1h-1z` : ''))).join(''));
-  svg.setAttribute('viewBox', `-4 -4 ${rows.length + 8} ${rows.length + 8}`);
-  svg.setAttribute('shape-rendering', 'crispEdges');
-  svg.replaceChildren(path);
-}
 
 /** Nothing of a setup stays in the page. */
 function forgetSecret() {
@@ -556,7 +497,7 @@ unlock.addEventListener('submit', (event) => {
   event.preventDefault();
   attempt(unlock, async () => {
     const opened = await readKey(unlock);
-    if (opened.derived.vaultId !== vault.vaultId) throw new Failure('This is the recovery key of another vault.');
+    if (opened.derived.vaultId !== vault.vaultId) throw new Failure(t('This is the recovery key of another vault.'));
     await openVault(opened);
   });
 });
@@ -584,7 +525,7 @@ function refresh() {
 async function fetchChanges() {
   const before = JSON.stringify(spaces.map(({ route, path, cursor }) => [route, path, cursor]));
   const [main, ...shared] = spaces;
-  if (!main) throw new Failure('Please open your files again.');
+  if (!main) throw new Failure(t('Please open your files again.'));
   const { folders } = await get(`${main.route}/folders`);
   const found = await Promise.allSettled(
     folders.map(async (folder) => {
@@ -606,7 +547,7 @@ async function fetchChanges() {
   );
   await refreshSpace(main);
   // The user has signed out, and the page has forgotten everything.
-  if (spaces[0] !== main) throw new Failure('Please open your files again.');
+  if (spaces[0] !== main) throw new Failure(t('Please open your files again.'));
   spaces = [main, ...found.flatMap(({ value }) => value ?? [])];
   unreadable = found.filter(({ status }) => status === 'rejected').length;
   updateFiles();
@@ -640,9 +581,9 @@ function updateFiles() {
   );
   const damaged = spaces.flatMap((space) => [...space.known.values()]).filter((file) => !file).length;
   $('#damaged').textContent = [
-    damaged && `${damaged} files are damaged or were altered on the server, and are not shown.`,
-    unreadable && `${unreadable} shared folders are damaged or were altered on the server, and are not shown.`,
-    ...shared.filter((space) => space.problem).map((space) => `The shared folder “${space.path}” is not up to date: ${space.problem.message}`),
+    damaged && t('{count} files are damaged or were altered on the server, and are not shown.', { count: damaged }),
+    unreadable && t('{count} shared folders are damaged or were altered on the server, and are not shown.', { count: unreadable }),
+    ...shared.filter((space) => space.problem).map((space) => t('The shared folder “{path}” is not up to date: {problem}', { path: space.path, problem: space.problem.message })),
   ]
     .filter(Boolean)
     .join(' ');
@@ -667,7 +608,7 @@ function showEntries(path) {
   $('#trail').hidden = $('#quick').hidden = found !== undefined;
   $('#end-search').hidden = found === undefined;
   $('#up').hidden = !path && !found;
-  $('#files h1').textContent = found ? 'Search' : path ? path.split('/').at(-1) : 'AnTaSync';
+  $('#files h1').textContent = found ? t('Search') : path ? path.split('/').at(-1) : 'AnTaSync';
   $('#found').textContent = found ? describeFound(found) : '';
   if (found) return showRows([...found.folders.map(([path]) => folderAt(path)), ...found.files], true);
   const depth = path ? path.split('/').length : 0;
@@ -701,18 +642,18 @@ const folderAt = (path) => ({ path, isFolder: true, isShared: spaces.slice(1).so
 function describeFound({ folders, files }) {
   const count = folders.length + files.length;
   if (!count) return '';
-  return count > MAX_FOUND ? `The first ${MAX_FOUND} of ${count} results` : count === 1 ? '1 result' : `${count} results`;
+  return count > MAX_FOUND ? t('The first {max} of {count} results', { max: MAX_FOUND, count }) : count === 1 ? t('1 result') : t('{count} results', { count });
 }
 
 /** `entries` come sorted by name. */
 function showRows(entries, isFound = false) {
   stopThumbnails();
   $('#no-files').hidden = entries.length > 0;
-  $('#no-files').textContent = isFound ? 'Nothing found.' : 'This folder is empty.';
+  $('#no-files').textContent = isFound ? t('Nothing found.') : t('This folder is empty.');
   $('#sort').replaceChildren(ORDERS[order], icon(isReversed ? 'arrow-downward' : 'arrow-upward'));
   const layout = $('#layout');
   layout.replaceChildren(icon(isGrid ? 'view-agenda' : 'grid-view'));
-  layout.title = isGrid ? 'Show as a list' : 'Show as a grid';
+  layout.title = isGrid ? t('Show as a list') : t('Show as a grid');
   layout.setAttribute('aria-label', layout.title);
   const list = $('#entries');
   list.classList.toggle('grid', isGrid);
@@ -747,7 +688,7 @@ $('#sort').addEventListener('click', ({ currentTarget }) => {
       openFolder(folder);
     },
   }));
-  showMenu(currentTarget, ['Sort by'], items);
+  showMenu(currentTarget, [t('Sort by')], items);
 });
 
 $('#layout').addEventListener('click', () => {
@@ -761,7 +702,7 @@ function rowOf(entry, isFound) {
   const parent = parentOf(path);
   const details = [
     ...(isFound ? [parent || 'AnTaSync'] : []),
-    ...(isFolder ? [] : [formatSize(entry.size), ...(isGrid ? [] : [`changed ${formatAge(entry.modified)}`])]),
+    ...(isFolder ? [] : [formatSize(entry.size), ...(isGrid ? [] : [t('changed {age}', { age: formatAge(entry.modified) })])]),
   ].join(', ');
   const text = element('span', {}, element('span', { className: 'name', textContent: name }));
   if (details) text.append(element('span', { className: 'hint', textContent: details }));
@@ -770,16 +711,16 @@ function rowOf(entry, isFound) {
 
   const actions = [];
   if (!isFolder) {
-    actions.push({ name: 'file-download', label: 'Download', action: () => attempt(browser, async () => save(await latest(entry))) });
+    actions.push({ name: 'file-download', label: t('Download'), action: () => attempt(browser, async () => save(await latest(entry))) });
   }
-  if (canShare(path)) actions.push({ name: 'link', label: 'Create a download link', action: () => share(path, Boolean(isFolder)) });
-  if (isFound) actions.push({ name: 'folder', label: 'Show in its folder', action: () => goTo(parent) });
+  if (canShare(path)) actions.push({ name: 'link', label: t('Create a download link'), action: () => share(path, Boolean(isFolder)) });
+  if (isFound) actions.push({ name: 'folder', label: t('Show in its folder'), action: () => goTo(parent) });
   const row = element('li', {}, open);
   if (actions.length) {
-    const button = iconButton('more-vert', 'Actions', () =>
+    const button = iconButton('more-vert', t('Actions'), () =>
       showMenu(button, [isFolder ? folderIcon(entry.isShared) : fileIcon(typeOf(entry)), element('span', { textContent: name })], actions),
     );
-    button.setAttribute('aria-label', `Actions for ${name}`);
+    button.setAttribute('aria-label', t('Actions for {name}', { name }));
     row.append(button);
   }
   return row;
@@ -899,7 +840,7 @@ async function shrink(blob) {
 async function latest({ space, fileId }) {
   if (await refresh()) openFolder(folder);
   const file = spaces.includes(space) ? space.known.get(fileId) : undefined;
-  if (!file || file.deleted) throw new Failure('This file no longer exists.');
+  if (!file || file.deleted) throw new Failure(t('This file no longer exists.'));
   return inSpace(space, file);
 }
 
@@ -913,11 +854,11 @@ async function fetchFile(file, type, isInBackground = false) {
   let size = 0;
   try {
     for (const [i, id] of file.chunks.entries()) {
-      if (!isInBackground) state.textContent = `Loading ${file.path}: ${Math.round((i / file.chunks.length) * 100)} %`;
+      if (!isInBackground) state.textContent = t('Loading {path}: {percent} %', { path: file.path, percent: Math.round((i / file.chunks.length) * 100) });
       const res = await send('GET', `${file.space.route}/chunks/${id}`, undefined, isInBackground);
       const sealed = new Uint8Array(await res.arrayBuffer());
       const content = await file.space.keys.openChunk(id, sealed).catch(() => {
-        throw new Failure('This file is damaged or was altered on the server.');
+        throw new Failure(t('This file is damaged or was altered on the server.'));
       });
       size += content.length;
       // Browsers can move blobs out of memory, which matters for large files.
@@ -926,7 +867,7 @@ async function fetchFile(file, type, isInBackground = false) {
   } finally {
     if (!isInBackground) state.textContent = '';
   }
-  if (size !== file.size) throw new Failure('This file is damaged or was altered on the server.');
+  if (size !== file.size) throw new Failure(t('This file is damaged or was altered on the server.'));
   return new Blob(parts, { type });
 }
 
@@ -963,13 +904,13 @@ function readText(bytes) {
     const lineEnds = new Set(text.match(/\r\n?|\n/g));
     const reason =
       bytes.byteLength > MAX_EDIT
-        ? 'This file is too large to edit it here.'
+        ? t('This file is too large to edit it here.')
         : lineEnds.size > 1
-          ? 'This file has several kinds of line ends, so it cannot be edited here.'
+          ? t('This file has several kinds of line ends, so it cannot be edited here.')
           : undefined;
     return { text: text.replace(/\r\n?/g, '\n'), lineEnd: [...lineEnds][0] ?? '\n', editable: !reason, reason };
   } catch {
-    return { text: new TextDecoder().decode(bytes), editable: false, reason: 'This file is not in UTF-8, so it cannot be edited here.' };
+    return { text: new TextDecoder().decode(bytes), editable: false, reason: t('This file is not in UTF-8, so it cannot be edited here.') };
   }
 }
 
@@ -980,7 +921,7 @@ function showOpened(picture) {
   $('#preview-title').textContent = nameOf(file);
   $('[name=edit]', preview).hidden = !editable;
   $('[name=save]', preview).hidden = true;
-  $('[name=close]', preview).textContent = 'Close';
+  $('[name=close]', preview).textContent = t('Close');
   $('#content').replaceChildren(picture ? pictureOf(picture, nameOf(file)) : textOf(file, text));
 }
 
@@ -991,7 +932,7 @@ function pictureOf(blob, name) {
   picture.addEventListener('load', done);
   picture.addEventListener('error', () => {
     done();
-    picture.replaceWith('The browser cannot show this picture.');
+    picture.replaceWith(t('The browser cannot show this picture.'));
   });
   picture.src = url;
   return picture;
@@ -1009,7 +950,7 @@ function startEditing() {
   $('.sent', preview).textContent = '';
   $('[name=edit]', preview).hidden = true;
   $('[name=save]', preview).hidden = false;
-  $('[name=close]', preview).textContent = 'Cancel';
+  $('[name=close]', preview).textContent = t('Cancel');
   $('#content').replaceChildren(editor);
   editor.setSelectionRange(0, 0);
   editor.focus();
@@ -1032,8 +973,8 @@ async function saveText() {
     showOpened();
     $('.sent', preview).textContent =
       saved.path === file.path
-        ? 'Saved. Your devices get the change with their next sync.'
-        : `The file was changed elsewhere in the meantime. Your text is next to it, as “${nameOf(saved)}”.`;
+        ? t('Saved. Your devices get the change with their next sync.')
+        : t('The file was changed elsewhere in the meantime. Your text is next to it, as “{name}”.', { name: nameOf(saved) });
   } finally {
     editor.readOnly = false;
   }
@@ -1093,7 +1034,7 @@ function conflictPath(path) {
 
 /** Leaves the editor first, then the file. */
 async function leave() {
-  if (isUnsaved() && !(await agree('Close without saving?', 'Your changes to this file will be lost.', 'Close'))) return;
+  if (isUnsaved() && !(await agree(t('Close without saving?'), t('Your changes to this file will be lost.'), t('Close')))) return;
   if (opened?.editor) showOpened();
   else preview.close();
 }
@@ -1137,10 +1078,10 @@ function share(path, isFolder) {
   sharing = { path, isFolder };
   newLink.reset();
   $('.error', newLink).textContent = '';
-  $('#share-title').textContent = `Download link for ${path.split('/').at(-1)}`;
-  $('#share-text').textContent =
-    `Anybody with the link can download ${isFolder ? 'everything in this folder' : 'this file'} as it is now, without an ` +
-    'account. Later changes are not included.';
+  $('#share-title').textContent = t('Download link for {name}', { name: path.split('/').at(-1) });
+  $('#share-text').textContent = isFolder
+    ? t('Anybody with the link can download everything in this folder as it is now, without an account. Later changes are not included.')
+    : t('Anybody with the link can download this file as it is now, without an account. Later changes are not included.');
   newLink.hidden = false;
   $('#made-link').hidden = true;
   shareDialog.showModal();
@@ -1152,16 +1093,16 @@ newLink.addEventListener('submit', (event) => {
     const { path, isFolder } = sharing;
     // The link should not lead to something that a device has deleted since the list was loaded.
     await refresh();
-    if (!canShare(path)) throw new Failure('Links do not work with shared folders yet.');
+    if (!canShare(path)) throw new Failure(t('Links do not work with shared folders yet.'));
     const chosen = files.filter((file) => (isFolder ? file.path.startsWith(`${path}/`) : file.path === path));
-    if (chosen.length === 0) throw new Failure('This no longer exists.');
+    if (chosen.length === 0) throw new Failure(t('This no longer exists.'));
     const days = Number(newLink.elements.days.value);
     const expiresAt = days ? Date.now() + days * 24 * 60 * 60 * 1000 : null;
     const { link, request } = await makeLink(keys, path, isFolder, chosen, expiresAt);
     await send('POST', `/vaults/${vault.vaultId}/shares`, request);
     // Signed out in the meantime.
     if (!sharing) return;
-    $('#made-link h2').textContent = `The link to ${path.split('/').at(-1)} is ready`;
+    $('#made-link h2').textContent = t('The link to {name} is ready', { name: path.split('/').at(-1) });
     $('#made-link code').textContent = link;
     newLink.hidden = true;
     $('#made-link').hidden = false;
@@ -1198,9 +1139,9 @@ async function copy(link, button) {
   const before = [...button.childNodes];
   try {
     await navigator.clipboard.writeText(link);
-    button.textContent = 'Copied';
+    button.textContent = t('Copied');
   } catch {
-    button.textContent = 'Not possible';
+    button.textContent = t('Not possible');
   }
   setTimeout(() => {
     button.replaceChildren(...before);
@@ -1216,22 +1157,22 @@ async function showLinks() {
   $('#shares').replaceChildren(
     ...shares.map(({ shareId, expiresAt }, i) => {
       const { path, isFolder, link } = opened[i] ?? {};
-      const name = path ?? (keys ? 'Unknown' : `Link ${i + 1}, name encrypted`);
+      const name = path ?? (keys ? t('Unknown') : t('Link {number}, name encrypted', { number: i + 1 }));
       const buttons = element('div', { className: 'buttons' });
       if (link) {
-        const button = iconButton('content-copy', 'Copy link', () => copy(link, button));
+        const button = iconButton('content-copy', t('Copy link'), () => copy(link, button));
         buttons.append(button);
       }
-      const withdraw = iconButton('link-off', 'Withdraw', async () => {
-        const text = 'Nobody can download anything with it from now on. Files that somebody already downloaded stay with them.';
-        if (!(await agree('Withdraw this link?', text, 'Withdraw'))) return;
+      const withdraw = iconButton('link-off', t('Withdraw'), async () => {
+        const text = t('Nobody can download anything with it from now on. Files that somebody already downloaded stay with them.');
+        if (!(await agree(t('Withdraw this link?'), text, t('Withdraw')))) return;
         attempt($('#links'), async () => {
           await send('DELETE', `/vaults/${vault.vaultId}/shares/${shareId}`);
           await load();
         });
       });
       buttons.append(withdraw);
-      const until = expiresAt === null ? 'Works until you withdraw it' : `Until ${formatTime(expiresAt)}`;
+      const until = expiresAt === null ? t('Works until you withdraw it') : t('Until {time}', { time: formatTime(expiresAt) });
       return tile(isFolder ? 'folder-filled' : 'insert-drive-file', name, until, buttons);
     }),
   );
@@ -1254,7 +1195,7 @@ async function start() {
     account.hidden = false;
   } catch (problem) {
     showLogin();
-    $('.error', ask).textContent = problem instanceof Failure ? problem.message : 'Something went wrong.';
+    $('.error', ask).textContent = messageOf(problem);
     return;
   }
   // The recovery key was entered just now, or this browser is remembered.
@@ -1290,7 +1231,7 @@ async function introduceBrowser(master, derived) {
 
 // Someone may have signed this browser out from elsewhere, or signed in as another user in another tab.
 document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState !== 'visible' || !vault || busy.length || isUnsaved()) return;
+  if (document.visibilityState !== 'visible' || !vault || isBusy() || isUnsaved()) return;
   const now = await visit().catch(() => session);
   if (!vault || isUnsaved()) return;
   if (!now.email) endSession();
