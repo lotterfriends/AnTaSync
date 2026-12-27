@@ -194,7 +194,7 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
         'Your AnTaSync code',
         `Your code to sign in to AnTaSync is ${code.slice(0, 4)} ${code.slice(4)}\n\n` +
           'It is valid for 15 minutes and works once. By entering it you also confirm this email address.\n\n' +
-          'If you did not ask for it, do not give the code to anyone. Somebody else may know your recovery key then.\n',
+          'If you did not ask for it, ignore this message, and do not give the code to anyone.\n',
       );
     } catch (error) {
       mails.splice(mails.indexOf(now), 1);
