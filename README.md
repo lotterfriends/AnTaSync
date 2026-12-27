@@ -17,7 +17,8 @@ The server can read neither contents nor file names.
 - Changes reach your other devices within seconds while AnTaSync is running there. On Android it syncs about
   every 15 minutes in the background.
 - If a file was changed on two devices, both versions are kept.
-- Older and deleted versions can be restored for 30 days, unless you delete them earlier to make room.
+- Older and deleted versions can be restored for 30 days, unless you delete them earlier to make room. Files that change
+  very often can be exempt from this.
 - Large files travel in chunks of 4 MiB. Only changed chunks are transferred, and interrupted transfers
   continue where they stopped.
 - If many files are suddenly missing, for example because a drive is not mounted, AnTaSync asks before it
@@ -220,6 +221,11 @@ All packages are on the page of the [latest release](https://github.com/lotterfr
   the system, or on Android 12 and later from the wallpaper.
 - “Storage on the server”, also under **Sync**, shows how much room is left. “Make room” deletes older versions and deleted
   files on the server for good. The commands are `antasync storage` and `antasync delete-old-versions`.
+- **Files that change very often**, such as databases or logs, can fill up the storage with older versions. Open “Versions”
+  of the file and turn off “Keep older versions of this file on the server”. The server then only has the current version, and deletes the older ones
+  for good. After a deletion, the last content can still be restored for 30 days. This applies to all devices, and to the
+  name of the file: after renaming it, turn it off again. The command is `antasync versioning PATH off`, or `on`. The
+  server has to be up to date for this.
 - “Delete all data on the server”, also under **Sync**, erases your vault on the server for good and for all devices.
   The files in the synced folders stay. The command is `antasync delete-server-data`.
 - The **icon in the tray**, or in the menu bar of macOS, shows the state of the sync and opens the app or the folder.

@@ -100,14 +100,49 @@ class _HistoryPageState extends State<HistoryPage> {
     }
   }
 
+  Future<void> _setVersioned(bool versioned, VoidCallback reload) async {
+    if (!versioned) {
+      final yes = await confirm(
+        context,
+        title: 'Keep only the current version of this file?',
+        text:
+            'The server deletes the older versions of this file for good, and keeps no new ones. This saves room for '
+            'files that change very often. It applies to all your devices.',
+        action: 'Delete and stop keeping older versions',
+      );
+      if (!yes || !mounted) return;
+    }
+    setState(() => _busy = true);
+    try {
+      await widget.controller.vault!.setVersioned(widget.path, versioned);
+      if (!versioned) widget.controller.syncNow();
+      if (mounted) reload();
+    } on Exception catch (e) {
+      if (mounted) showMessage(context, describeError(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(widget.path)),
     body: Loader(
       load: () => widget.controller.vault!.history(widget.path),
-      builder: (context, versions, _) => PageBody(
+      builder: (context, history, reload) => PageBody(
         children: [
-          for (final (i, version) in versions.indexed)
+          if (history.versioned case final versioned? when history.versions.isNotEmpty) ...[
+            SwitchListTile(
+              title: const Text('Keep older versions of this file on the server'),
+              subtitle: const Text(
+                'So that you can restore them. Turn this off for files that change very often, to save room.',
+              ),
+              value: versioned,
+              onChanged: _busy ? null : (value) => _setVersioned(value, reload),
+            ),
+            const Divider(),
+          ],
+          for (final (i, version) in history.versions.indexed)
             ListTile(
               title: Text(formatTime(version.createdAt)),
               subtitle: Text(
