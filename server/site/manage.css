@@ -142,14 +142,14 @@ section.fields { gap: 12px; justify-items: start; }
   td:first-child, .actions { grid-column: 1 / -1; }
   .actions { display: flex; gap: 8px; }
   .actions button { flex: 1; }
-  #invited li { grid-template-columns: 1fr; gap: 10px; }
-  #invited .buttons { justify-content: flex-start; }
+  #invited li, #entries li:has(button + button), #shares li:has(button) { grid-template-columns: 1fr; gap: 10px; }
+  #invited .buttons, #entries .buttons, #shares .buttons { justify-content: flex-start; }
   .actions button + button { margin-left: 0; }
 }
 
 /* The page behind links for downloads */
 #shared { max-width: 760px; margin-inline: auto; padding-inline: 20px; }
 #shared > div { display: grid; gap: 14px; }
-#shared h1, #share-title { overflow-wrap: anywhere; }
+#shared h1, #share h2 { overflow-wrap: anywhere; }
 #shared #progress:empty { display: none; }
 footer { display: flex; justify-content: center; gap: 24px; padding: 0 20px 32px; }
