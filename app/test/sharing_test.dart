@@ -17,6 +17,16 @@ class _Controller extends AppController {
 
   Future<void> stop() => leave(force: true);
 
+  /// Over a connection of its own: one that the interface has opened stands still while the test is in runAsync.
+  Future<List<SharedFolder>> folders() async {
+    final own = (await Vault.open(store))!;
+    try {
+      return await own.sharing.list();
+    } finally {
+      own.close();
+    }
+  }
+
   Future<void> sync() async {
     final engine = vault!.engine();
     try {
@@ -123,7 +133,7 @@ void main() {
 
     // The server of the test sends no mail, so the invitation goes into its database directly.
     final token = 'm' * 43;
-    final id = (await tester.runAsync(() => anna.vault!.sharing.list()))!.single.id;
+    final id = (await tester.runAsync(anna.folders))!.single.id;
     final added = await tester.runAsync(
       () => Process.run(_node, [
         '-e',
@@ -143,7 +153,7 @@ void main() {
     await tester.enterText(find.byType(EditableText), 'Cleo');
     await tap(find.text('Accept'));
     await waitFor(find.textContaining('Tell them this number'));
-    final code = (await tester.runAsync(() => cleo.vault!.sharing.list()))!.single.code!;
+    final code = (await tester.runAsync(cleo.folders))!.single.code!;
     expect(find.text(code), findsOneWidget);
 
     await tester.pumpWidget(AnTaSyncApp(key: UniqueKey(), controller: anna));
@@ -178,7 +188,7 @@ void main() {
     await tap(find.text('Leave anyway'));
     await waitFor(find.byTooltip('Actions'));
     expect(find.text('Leave this folder'), findsNothing);
-    expect(await tester.runAsync(() => ben.vault!.sharing.list()), isEmpty);
+    expect(await tester.runAsync(ben.folders), isEmpty);
     // Leaving has started the real sync.
     await tester.runAsync(ben.stop);
 
