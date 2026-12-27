@@ -4,7 +4,7 @@ import asyncio
 import logging
 import time
 from collections import deque
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from json import loads
 from typing import Any
@@ -205,6 +205,18 @@ async def _split(stream: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
         yield bytes(buffer)
 
 
+async def _batches(stream: AsyncIterator[bytes]) -> AsyncIterator[list[bytes]]:
+    """Cut a stream into chunks, as many at a time as go on their way at once."""
+    batch: list[bytes] = []
+    async for chunk in _split(stream):
+        batch.append(chunk)
+        if len(batch) == PARALLEL:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
+
+
 @dataclass
 class _Index:
     """What is known of the files in the vault. Starts again when the server has an older state than before."""
@@ -300,28 +312,46 @@ class Vault:
     async def upload(
         self,
         names: list[str],
-        stream: AsyncIterator[bytes],
+        open_stream: Callable[[], Awaitable[AsyncIterator[bytes]]],
         size: int,
         extra: Any,
         on_progress: Callable[[int], None],
+        replaces: list[StoredFile],
     ) -> None:
-        """Store a new file under the first of the names that is not taken."""
-        free = await _retry(self.free)
-        if free is not None and size + (size // CHUNK_SIZE + 1) * CHUNK_COST > free:
-            # The chunks of an unfinished upload would take up room for a day.
-            raise NoRoom("quota-exceeded")
+        """Store a file under the first of the names that is not taken by another one than those it replaces."""
+        await self._check_room(open_stream, size)
+        try:
+            await self._upload_once(names, await open_stream(), extra, on_progress, replaces)
+        except AnTaSyncError as err:
+            if err.code != "missing-chunks":
+                raise
+            # During a long upload, the server may remove chunks that no file uses yet. Only those are sent again.
+            await self._upload_once(names, await open_stream(), extra, on_progress, replaces)
 
+    async def _check_room(self, open_stream: Callable[[], Awaitable[AsyncIterator[bytes]]], size: int) -> None:
+        """Find out before the upload if there is no room: unfinished ones take up room for a day."""
+        free = await _retry(self.free)
+        if free is None or size + (size // CHUNK_SIZE + 1) * CHUNK_COST <= free:
+            return
+        # An earlier attempt may have left chunks on the server, which are part of what is used.
+        needed = 0
+        async for batch in _batches(await open_stream()):
+            by_id = await self._identify(batch)
+            needed += sum(len(by_id[chunk_id]) + CHUNK_COST for chunk_id in await self._missing(by_id))
+            if needed > free:
+                raise NoRoom("quota-exceeded")
+
+    async def _upload_once(
+        self,
+        names: list[str],
+        stream: AsyncIterator[bytes],
+        extra: Any,
+        on_progress: Callable[[int], None],
+        replaces: list[StoredFile],
+    ) -> None:
         chunk_ids: list[str] = []
         uploaded = 0
-        batch: list[bytes] = []
-        async for chunk in _split(stream):
-            batch.append(chunk)
-            if len(batch) == PARALLEL:
-                chunk_ids += await self._upload_chunks(batch)
-                uploaded += sum(map(len, batch))
-                batch = []
-                on_progress(uploaded)
-        if batch:
+        async for batch in _batches(stream):
             chunk_ids += await self._upload_chunks(batch)
             uploaded += sum(map(len, batch))
             on_progress(uploaded)
@@ -333,33 +363,47 @@ class Vault:
             "device": self._device_name,
             self._marker: extra,
         }
+        earlier = {file.file_id: file for file in replaces}
         for name in names:
             path = f"{self._folder}/{name}"
             file_id = self._keys.file_id(path)
             current = await self._current(file_id)
-            if current is None or current.deleted:
-                rev = current.rev if current else 0
-                await self._commit(file_id, rev, {"path": path, **meta})
+            if current is None or current.deleted or file_id in earlier:
+                await self._commit(file_id, current.rev if current else 0, {"path": path, **meta})
+                if earlier.pop(file_id, None):
+                    await self._forget_history(file_id, path)
+                for file in earlier.values():
+                    await self.delete(file)
                 return
         raise AnTaSyncError("name-taken")
 
-    async def _upload_chunks(self, chunks: list[bytes]) -> list[str]:
-        """Upload what the server does not have yet."""
+    async def _identify(self, chunks: list[bytes]) -> dict[str, bytes]:
         ids = await asyncio.gather(*(asyncio.to_thread(self._keys.chunk_id, chunk) for chunk in chunks))
-        by_id = dict(zip(ids, chunks, strict=True))
-        answer = await _retry(lambda: self._api.json("POST", "/chunks/missing", json={"ids": list(by_id)}))
+        return dict(zip(ids, chunks, strict=True))
+
+    async def _missing(self, chunk_ids: Iterable[str]) -> list[str]:
+        """Return which of the chunks the server does not have. It keeps the others for now."""
+        body = {"ids": list(chunk_ids)}
+        answer = await _retry(lambda: self._api.json("POST", "/chunks/missing", json=body))
+        return [chunk_id for chunk_id in answer["missing"] if chunk_id in body["ids"]]
+
+    async def _upload_chunks(self, chunks: list[bytes]) -> list[str]:
+        """Upload what the server does not have yet. Returns the ids of all chunks."""
+        by_id = await self._identify(chunks)
 
         async def upload(chunk_id: str) -> None:
             sealed = await asyncio.to_thread(self._keys.seal_chunk, chunk_id, by_id[chunk_id])
             await _retry(lambda: self._api.request("PUT", f"/chunks/{chunk_id}", data=sealed))
 
-        tasks = [asyncio.create_task(upload(chunk_id)) for chunk_id in answer["missing"] if chunk_id in by_id]
+        tasks = [asyncio.create_task(upload(chunk_id)) for chunk_id in await self._missing(by_id)]
         try:
             await asyncio.gather(*tasks)
         finally:
             for task in tasks:
                 task.cancel()
-        return ids
+        # Equal chunks have the same id, but the file needs each of them.
+        ids = {chunk: chunk_id for chunk_id, chunk in by_id.items()}
+        return [ids[chunk] for chunk in chunks]
 
     async def _commit(self, file_id: str, base_rev: int, meta: dict[str, Any]) -> None:
         """Make a version the current one."""
@@ -389,14 +433,13 @@ class Vault:
             "deleted": True,
         }
         await self._commit(file.file_id, file.rev, deletion)
+        await self._forget_history(file.file_id, file.path)
+
+    async def _forget_history(self, file_id: str, path: str) -> None:
         try:
-            await _retry(lambda: self._api.request("DELETE", f"/files/{file.file_id}/history"))
+            await _retry(lambda: self._api.request("DELETE", f"/files/{file_id}/history"))
         except AnTaSyncError as err:
-            _LOGGER.warning(
-                "%s is deleted, but takes up room until the server removes old versions: %s",
-                file.path,
-                err,
-            )
+            _LOGGER.warning("Old versions of %s take up room until the server removes them: %s", path, err)
 
     async def download(self, file: StoredFile) -> AsyncGenerator[bytes]:
         """Yield the content of a file."""

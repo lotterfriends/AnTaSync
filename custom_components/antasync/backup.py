@@ -109,18 +109,19 @@ class AnTaSyncBackupAgent(BackupAgent):
             translation_placeholders={"error": err.code},
         )
 
-    async def _backups(self) -> dict[str, tuple[AgentBackup, StoredFile]]:
-        backups = {}
+    async def _backups(self) -> dict[str, tuple[AgentBackup, list[StoredFile]]]:
+        """Return the backups by id. One can be there several times, if a file was copied."""
+        backups: dict[str, tuple[AgentBackup, list[StoredFile]]] = {}
         for file in await self._vault.files():
             try:
                 backup = AgentBackup.from_dict(file.meta[METADATA_FIELD])
             except (AttributeError, KeyError, TypeError, ValueError) as err:
                 _LOGGER.warning("Skipping %s, its details are unreadable: %r", file.path, err)
                 continue
-            backups[backup.backup_id] = (backup, file)
+            backups.setdefault(backup.backup_id, (backup, []))[1].append(file)
         return backups
 
-    async def _find(self, backup_id: str) -> tuple[AgentBackup, StoredFile]:
+    async def _find(self, backup_id: str) -> tuple[AgentBackup, list[StoredFile]]:
         try:
             return (await self._backups())[backup_id]
         except KeyError as err:
@@ -149,27 +150,30 @@ class AnTaSyncBackupAgent(BackupAgent):
         **kwargs: Any,
     ) -> None:
         """Upload a backup."""
+        _, earlier = (await self._backups()).get(backup.backup_id, (None, []))
         await self._vault.upload(
             _filenames(backup),
-            await open_stream(),
+            open_stream,
             backup.size,
             backup.as_dict(),
             lambda uploaded: on_progress(bytes_uploaded=uploaded),
+            earlier,
         )
 
     @_handle_errors
     @override
     async def async_delete_backup(self, backup_id: str, **kwargs: Any) -> None:
         """Delete a backup."""
-        _, file = await self._find(backup_id)
-        await self._vault.delete(file)
+        _, files = await self._find(backup_id)
+        for file in files:
+            await self._vault.delete(file)
 
     @_handle_errors
     @override
     async def async_download_backup(self, backup_id: str, **kwargs: Any) -> AsyncIterator[bytes]:
         """Download a backup."""
-        _, file = await self._find(backup_id)
-        return self._content(file)
+        _, files = await self._find(backup_id)
+        return self._content(files[0])
 
     async def _content(self, file: StoredFile) -> AsyncGenerator[bytes]:
         try:

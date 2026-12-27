@@ -87,6 +87,8 @@ def _describe(err: AnTaSyncError) -> str:
         return "server_full"
     return {
         "invalid-invite": "invalid_invite",
+        # The keys are new, so this can only be an earlier attempt whose answer was lost.
+        "vault-exists": "vault_exists",
         "not-antasync": "not_antasync",
         # Without a server of AnTaSync behind the address, there is no such page.
         "not-found": "not_antasync",

@@ -17,7 +17,8 @@
       "other_vault": "This code belongs to another vault.",
       "plain_http": "The connection to this server is not protected by TLS. Your backups stay encrypted, but anyone listening on the network can steal the access and delete them. Tick the box if you want to connect anyway.",
       "server_full": "The server takes no more users.",
-      "unknown": "The server refused the request."
+      "unknown": "The server refused the request.",
+      "vault_exists": "The storage was created, but the answer of the server got lost. Store the recovery key, start again and choose “Recover earlier backups”. The operator of the server has the invite you need for it."
     },
     "step": {
       "create": {

@@ -291,8 +291,8 @@ and an invite (`node antasync-server.cjs invite`, with the id of the vault if th
 you can also sign in there with the recovery key, download the backup from the folder “Home Assistant”, and upload it while you set up Home
 Assistant. Either way, you need the encryption key of Home Assistant as well, which its page for backups shows.
 
-Removing the integration keeps the backups. A backup that you rename in the app stays a backup, but one that you move out of its folder, or
-that is in a [shared folder](#sharing-a-folder), is no longer listed.
+Removing the integration keeps the backups. Do not rename or move them in the app, and do not [share](#sharing-a-folder) their
+folder: Home Assistant then no longer lists them, and does not delete them either. You can still download and upload them by hand.
 
 ### On a PC
 
