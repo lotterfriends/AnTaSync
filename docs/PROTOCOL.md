@@ -127,7 +127,7 @@ The JSON of `content`, for whoever has the link:
 
 - `folder` is only present for a folder. Otherwise there is exactly one file, and its `path` is the `name`.
 - `path` is relative to the shared folder. What is above it stays private.
-- `expires` is in milliseconds since 1970, or null.
+- `expires` is in milliseconds since 1970, or null. It is only there to be shown: the server decides when the link ends.
 - Each chunk comes with its own key, HMAC(chunk-key, id), which opens this chunk and no other.
 
 After decrypting, the recipient checks `path` like that of a file, and that the chunk lengths add up to `size`. It cannot compute chunk ids. A

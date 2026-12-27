@@ -49,54 +49,61 @@ class _ShareDialogState extends State<ShareDialog> {
   Widget build(BuildContext context) {
     final created = _created;
     final colors = Theme.of(context).colorScheme;
-    return AlertDialog(
-      title: Text('Download link for ${p.posix.basename(widget.entry.path)}'),
-      content: SizedBox(
-        width: 440,
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            spacing: 16,
-            children: created == null
-                ? [
-                    Text(
-                      'Anybody with the link can download ${widget.entry.isFolder ? 'everything in this folder' : 'this file'} '
-                      'as it is now, without an account. Later changes are not included.',
-                    ),
-                    DropdownButtonFormField<int>(
-                      initialValue: _days,
-                      decoration: const InputDecoration(labelText: 'The link stops working'),
-                      items: [
-                        for (final MapEntry(key: days, value: text) in _choices.entries)
-                          DropdownMenuItem(value: days, child: Text(text)),
-                      ],
-                      onChanged: _busy ? null : (days) => setState(() => _days = days!),
-                    ),
-                    if (_error case final error?) Text(error, style: TextStyle(color: colors.error)),
-                  ]
-                : [
-                    SelectableText('${created.link}'),
-                    Text(
-                      '${created.expiresAt == null ? 'It works until you withdraw it' : 'It works until ${formatTime(created.expiresAt!)}'}. '
-                      'The key to decrypt is part of the link, so send it only to people who may have the files. You can '
-                      'withdraw it under “Download links”.',
-                    ),
-                  ],
+    // Closing it does not stop the server from creating the link, which nobody would know of.
+    return PopScope(
+      canPop: !_busy,
+      child: AlertDialog(
+        title: Text('Download link for ${p.posix.basename(widget.entry.path)}'),
+        content: SizedBox(
+          width: 440,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              spacing: 16,
+              children: created == null
+                  ? [
+                      Text(
+                        'Anybody with the link can download ${widget.entry.isFolder ? 'everything in this folder' : 'this file'} '
+                        'as it is now, without an account. Later changes are not included.',
+                      ),
+                      DropdownButtonFormField<int>(
+                        initialValue: _days,
+                        decoration: const InputDecoration(labelText: 'The link stops working'),
+                        items: [
+                          for (final MapEntry(key: days, value: text) in _choices.entries)
+                            DropdownMenuItem(value: days, child: Text(text)),
+                        ],
+                        onChanged: _busy ? null : (days) => setState(() => _days = days!),
+                      ),
+                      if (_error case final error?) Text(error, style: TextStyle(color: colors.error)),
+                    ]
+                  : [
+                      SelectableText('${created.link}'),
+                      Text(
+                        '${created.expiresAt == null ? 'It works until you withdraw it' : 'It works until ${formatTime(created.expiresAt!)}'}. '
+                        'The key to decrypt is part of the link, so send it only to people who may have the files. You can '
+                        'withdraw it under “Download links”.',
+                      ),
+                    ],
+            ),
           ),
         ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: Text(created == null ? 'Cancel' : 'Close')),
-        if (created == null)
-          FilledButton(onPressed: _busy ? null : _create, child: const Text('Create link'))
-        else
-          FilledButton.icon(
-            onPressed: () => _copy(context, created.link),
-            icon: const Icon(Icons.copy),
-            label: const Text('Copy link'),
+        actions: [
+          TextButton(
+            onPressed: _busy ? null : () => Navigator.pop(context),
+            child: Text(created == null ? 'Cancel' : 'Close'),
           ),
-      ],
+          if (created == null)
+            FilledButton(onPressed: _busy ? null : _create, child: const Text('Create link'))
+          else
+            FilledButton.icon(
+              onPressed: () => _copy(context, created.link),
+              icon: const Icon(Icons.copy),
+              label: const Text('Copy link'),
+            ),
+        ],
+      ),
     );
   }
 }
