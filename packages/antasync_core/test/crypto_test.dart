@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:antasync_core/antasync_core.dart';
 import 'package:antasync_core/src/crypto.dart';
+import 'package:antasync_core/src/folder_keys.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -19,6 +20,46 @@ void main() {
     expect(await keys.chunkId(plaintext), chunk['id']);
     expect(await keys.openChunk(chunk['id'] as String, decodeBase64Url(chunk['sealed'] as String)), plaintext);
     expect(await keys.openMeta(v['fileId'] as String, meta['rev'] as int, meta['sealed'] as String), meta['json']);
+  });
+
+  test('matches the published test vectors of shared folders', () async {
+    final vectors = jsonDecode(File('../../docs/test-vectors.json').readAsStringSync()) as Map<String, dynamic>;
+    final v = vectors['folder'] as Map<String, dynamic>;
+    final id = v['id'] as String;
+    final [place, member, link, grant] = [
+      for (final part in ['place', 'member', 'link', 'grant']) v[part] as Map<String, dynamic>,
+    ];
+    final keys = await VaultKeys.derive(decodeBase64Url(vectors['masterKey'] as String));
+    final opened = await FolderPlace.open(keys, id, place['sealed'] as String);
+    expect((opened.me, opened.path, opened.converted), ('Änne', 'Reisen/Rom', false));
+    expect(opened.toJson(), place['json']);
+    final folder = await VaultKeys.derive(opened.key!);
+    expect(folder.vaultId, id);
+    expect(await folder.openMemberName(member['id'] as String, member['sealed'] as String), member['name']);
+
+    final parsed = FolderLink.tryParse(link['url'] as String)!;
+    expect(await parsed.token(), link['token']);
+    expect((await parsed.openKey(id, link['box'] as String)).key, opened.key);
+    await expectLater(parsed.openKey('0' * 32, link['box'] as String), throwsA(isA<DecryptionException>()));
+
+    final publicKey = grant['publicKey'] as String;
+    final sealed = grant['sealed'] as String;
+    final granted = await FolderGrant.openKey(id, grant['privateKey'] as String, publicKey, sealed);
+    expect(granted.name, 'Rom');
+    expect(granted.key, opened.key);
+    expect(await FolderGrant.code(id, publicKey), grant['code']);
+    final other = await FolderGrant.newKeyPair();
+    await expectLater(
+      FolderGrant.openKey(id, other.privateKey, other.publicKey, sealed),
+      throwsA(isA<DecryptionException>()),
+    );
+  });
+
+  test('a folder gets no name that leads elsewhere', () {
+    for (final name in ['', '..', 'a/b', '.antasync-x', 'CON', 'x' * 101]) {
+      expect(FolderKey(Uint8List(32), name).safeName, 'Shared folder', reason: name);
+    }
+    expect(FolderKey(Uint8List(32), 'Rom').safeName, 'Rom');
   });
 
   test('an invitation is recognized by its link', () {
