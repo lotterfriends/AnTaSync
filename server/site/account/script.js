@@ -1,4 +1,5 @@
 import { renderMarkdown } from './markdown.js';
+import { search } from './search.js';
 import { CHUNK_SIZE, decodeRecoveryKey, VaultKeys } from './vault.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -8,6 +9,7 @@ const account = $('#account');
 const unlock = $('#unlock');
 const browser = $('#browser');
 const preview = $('#preview');
+const searchField = $('#search');
 
 /** Only shown as `<img>`, where nothing in the file can run. Other kinds of files are downloaded. */
 const PICTURES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', svg: 'image/svg+xml' };
@@ -23,6 +25,8 @@ const pending = {
   set: (value) => sessionStorage.setItem('pending', JSON.stringify(value)),
   clear: () => sessionStorage.removeItem('pending'),
 };
+/** More would only make the page slow. Another word leads there faster than scrolling. */
+const MAX_FOUND = 200;
 const CODE_MS = 15 * 60 * 1000;
 
 let vaults = [];
@@ -113,6 +117,7 @@ function forget() {
   known = new Map();
   cursor = 0;
   folder = '';
+  searchField.value = '';
   preview.close();
   unlock.reset();
   $('#entries').replaceChildren();
@@ -283,10 +288,18 @@ function updateFiles() {
 const nameOf = (file) => file.path.split('/').at(-1);
 const typeOf = (file) => nameOf(file).split('.').at(-1).toLowerCase();
 
+const parentOf = (path) => path.split('/').slice(0, -1).join('/');
+
+/** Shows a folder, or what the user searches for. */
 function openFolder(path) {
   // The folder may be gone, together with the ones above it.
-  while (path && !files.some((file) => file.path.startsWith(`${path}/`))) path = path.split('/').slice(0, -1).join('/');
+  while (path && !files.some((file) => file.path.startsWith(`${path}/`))) path = parentOf(path);
   folder = path;
+  $('#no-files').hidden = files.length > 0;
+  const found = search(files, searchField.value);
+  $('#trail').hidden = found !== undefined;
+  $('#found').textContent = found ? describeFound(found) : '';
+  if (found) return showFound(found);
   const depth = path ? path.split('/').length : 0;
   const folders = new Map();
   const here = [];
@@ -308,14 +321,47 @@ function openFolder(path) {
   $('#trail').replaceChildren(...trail.flatMap((button, i) => (i ? ['/', button] : [button])));
 
   $('#entries').replaceChildren(
-    ...[...folders].sort(([a], [b]) => byName(a, b)).map(([name, count]) => {
-      const button = element('button', { type: 'button', className: 'entry', textContent: `${name}/` });
-      button.addEventListener('click', () => openFolder(path ? `${path}/${name}` : name));
-      return element('li', {}, button, element('span', { className: 'seen', textContent: count === 1 ? '1 file' : `${count} files` }));
-    }),
+    ...[...folders].sort(([a], [b]) => byName(a, b)).map(([name, count]) => folderRow(path ? `${path}/${name}` : name, count)),
     ...here.sort((a, b) => byName(a.path, b.path)).map((file) => fileRow(file, nameOf(file))),
   );
-  $('#no-files').hidden = files.length > 0;
+}
+
+function describeFound({ folders, files }) {
+  const count = folders.length + files.length;
+  if (!count) return 'Nothing found.';
+  return count > MAX_FOUND ? `The first ${MAX_FOUND} of ${count} results` : count === 1 ? '1 result' : `${count} results`;
+}
+
+function showFound({ folders, files }) {
+  const rows = [
+    ...folders.map(([path, count]) => [path, () => folderRow(path, count)]),
+    ...files.map((file) => [file.path, () => fileRow(file, nameOf(file))]),
+  ];
+  $('#entries').replaceChildren(
+    ...rows.slice(0, MAX_FOUND).map(([path, makeRow]) => {
+      const parent = parentOf(path);
+      const place = element('button', { type: 'button', className: 'place', textContent: parent || 'All files' });
+      place.setAttribute('aria-label', `Open the folder ${parent || 'All files'}`);
+      place.addEventListener('click', () => leaveSearch(parent));
+      const row = makeRow();
+      row.firstElementChild.append(place);
+      return row;
+    }),
+  );
+}
+
+function leaveSearch(path) {
+  searchField.value = '';
+  openFolder(path);
+}
+
+searchField.addEventListener('input', () => openFolder(folder));
+
+function folderRow(path, count) {
+  const open = element('button', { type: 'button', className: 'entry', textContent: `${path.split('/').at(-1)}/` });
+  open.addEventListener('click', () => leaveSearch(path));
+  const details = element('p', { className: 'seen', textContent: count === 1 ? '1 file' : `${count} files` });
+  return element('li', {}, element('div', {}, open, details));
 }
 
 function fileRow(file, name) {
