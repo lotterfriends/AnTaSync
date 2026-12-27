@@ -113,7 +113,9 @@ class MainActivity : FlutterActivity() {
     /** Copies a file that another app offers, alone into a new folder, so that it can keep its name. */
     private fun copyToCache(file: Uri): String {
         // Otherwise another app could have the private files of this one copied to where it can read them.
-        if (file.scheme != "content" || file.authority == "$packageName.files") throw IOException("Not a file of another app")
+        // Android also takes `<user id>@` in front of the name.
+        val provider = file.authority?.substringAfterLast('@')
+        if (file.scheme != "content" || provider == "$packageName.files") throw IOException("Not a file of another app")
         val name = contentResolver.query(file, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         }
