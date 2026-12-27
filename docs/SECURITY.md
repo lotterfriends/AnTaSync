@@ -41,9 +41,12 @@ An operator can turn on a page where users sign in with their email address, and
   entered. For everyone who does that, the promise that the server cannot read the files is weaker than in the apps. Who does
   not enter the key there is not affected.
 - Whoever can read the email of a user can sign in, see storage and devices, remove devices, and delete the vault. Reading
-  files also takes the recovery key.
-- Codes have 8 digits, and work once, for 15 minutes, for 5 tries, and only in the browser that asked for them. The page only shows pictures and plain text itself.
-  Everything else is offered as a download, because it could run scripts on the page.
+  or changing files also takes the recovery key. Without it, the new versions someone could upload do not decrypt. The
+  devices skip them and warn, and the older versions stay for the retention time.
+- Codes have 8 digits, and work once, for 15 minutes, for 5 tries, and only in the browser that asked for them.
+- The page shows pictures, text and Markdown itself. HTML in a Markdown file is shown as text, and pictures it links to are not
+  loaded. Everything else is offered as a download, because it could run scripts on the page.
+- Text can be changed. The browser encrypts it before it uploads the new version.
 
 ## Deleting your data
 

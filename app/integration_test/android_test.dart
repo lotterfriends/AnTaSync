@@ -1,10 +1,13 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:antasync/background.dart';
 import 'package:antasync/controller.dart';
+import 'package:antasync/desktop.dart';
 import 'package:antasync/links.dart';
 import 'package:antasync/main.dart';
 import 'package:antasync_core/antasync_core.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
@@ -115,5 +118,22 @@ void main() {
       });
     });
     expect(find.text('https://sync.example.org'), findsOneWidget);
+
+    // Last, because the other app covers this one.
+    final shared = Directory('/storage/emulated/0/AnTaSyncOpen')..createSync();
+    addTearDown(() => shared.deleteSync(recursive: true));
+    final unknown = File(p.join(shared.path, 'x.antasync-unknown'))..writeAsStringSync('x');
+    final picture = File(p.join(shared.path, 'Grüße 1.png'))
+      ..writeAsBytesSync(
+        base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='),
+      );
+    await tester.runAsync(() async {
+      await expectLater(openWithSystem(unknown.path), throwsA(isA<NoAppException>()));
+      await openWithSystem(picture.path);
+      await _eventually(
+        'the app for pictures',
+        () async => WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed,
+      );
+    });
   }, timeout: const Timeout(Duration(minutes: 8)));
 }
