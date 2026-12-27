@@ -318,7 +318,8 @@ folder: Home Assistant then no longer lists them, and does not delete them eithe
 - “Delete all data on the server”, also under **Sync**, erases your vault on the server for good and for all devices.
   The files in the synced folders stay. The command is `antasync delete-server-data`.
 - The **icon in the tray**, or in the menu bar of macOS, shows the state of the sync and opens the app or the folder.
-  Closing the window does not stop syncing, “Quit” does.
+  Closing the window does not stop syncing, “Quit” does. “Icon in the tray” under **Sync** offers it in color, in white
+  for dark bars and in black for light ones, on each PC on its own.
 
 ### Linux
 

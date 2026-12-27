@@ -1,11 +1,12 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:antasync/controller.dart';
+import 'package:antasync/desktop.dart';
 import 'package:antasync/file_icons.dart';
 import 'package:antasync/main.dart';
 import 'package:antasync_core/antasync_core.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -66,6 +67,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(Theme.of(tester.element(find.text('Appearance'))).brightness, Brightness.dark);
     expect(AppController(store).themeMode, ThemeMode.dark);
+
+    final shown = <String>[];
+    const channel = MethodChannel('antasync/desktop');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      final icon = (call.arguments as Map)['icon'] as String;
+      expect(File('assets/tray/$icon.png').existsSync(), isTrue);
+      shown.add(icon);
+      return true;
+    });
+    await TrayIcon(controller).show();
+    await tester.tap(find.text('In color'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('White').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('White'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Black').last);
+    await tester.pumpAndSettle();
+    expect(shown, ['antasync-syncing', 'antasync-syncing-white', 'antasync-syncing-black']);
+    expect(AppController(store).trayIconStyle, TrayIconStyle.black);
 
     await tester.pumpWidget(const SizedBox());
   });
