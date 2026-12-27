@@ -95,33 +95,35 @@ export function loadSite(legal: LegalPages, show = { homepage: true, admin: fals
   );
 
   let legalVersion: string | undefined;
+  let legalProblem: string | undefined;
   /** Follows changes to the legal pages, also those by another process of the server or in the folder itself. */
   function updateLegalPages(): void {
-    try {
-      const version = legal.version();
-      if (version === legalVersion) return;
-      // Also if reading fails, which is then reported once and not at every visit.
-      legalVersion = version;
-      let links = '';
-      for (const name of LEGAL_PAGE_NAMES) {
-        const path = `/${name}.html`;
+    const version = legal.version();
+    if (version === legalVersion) return;
+    let problem: string | undefined;
+    let links = '';
+    for (const name of LEGAL_PAGE_NAMES) {
+      const path = `/${name}.html`;
+      try {
         const page = legal.read(name);
-        if (page) {
-          files.set(path, prepare(path, page, LEGAL_POLICY));
-          links += `<a href="${path}">${LEGAL_PAGES[name]}</a>`;
-        } else {
-          files.delete(path);
-        }
+        if (page) files.set(path, prepare(path, page, LEGAL_POLICY));
+        else files.delete(path);
+      } catch (error) {
+        // What was read before stays.
+        problem = (error as Error).message;
       }
-      const account = show.account ? '<a href="/account/">Sign in</a>' : '';
-      for (const path of LINKING_PAGES) {
-        const page = contents.get(path)!.toString('utf8');
-        const linked = page.replace('<!-- legal pages -->', links).replace('<!-- account -->', account);
-        files.set(addressOf(path), prepare(path, Buffer.from(linked)));
-      }
-    } catch (error) {
-      console.error('Could not read the legal pages:', error);
+      if (files.has(path)) links += `<a href="${path}">${LEGAL_PAGES[name]}</a>`;
     }
+    const account = show.account ? '<a href="/account/">Sign in</a>' : '';
+    for (const path of LINKING_PAGES) {
+      const page = contents.get(path)!.toString('utf8');
+      const linked = page.replace('<!-- legal pages -->', links).replace('<!-- account -->', account);
+      files.set(addressOf(path), prepare(path, Buffer.from(linked)));
+    }
+    // After a problem, the next visit tries again, but does not report the same once more.
+    if (problem && problem !== legalProblem) console.error('Could not read a legal page:', problem);
+    legalProblem = problem;
+    legalVersion = problem ? undefined : version;
   }
   if (show.homepage) updateLegalPages();
 
