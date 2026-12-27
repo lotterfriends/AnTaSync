@@ -1528,6 +1528,8 @@ export class Store {
   async removeShare(vaultId: string, shareId: string): Promise<boolean> {
     const before = Date.now() - 1;
     const chunks = await this.#db.transaction(async (tx) => {
+      // Waits for commits that may need the same chunks.
+      await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
       const rows = await tx.all('SELECT chunk_id FROM share_chunks WHERE vault_id = ? AND share_id = ?', vaultId, shareId);
       const removed = await tx.run('DELETE FROM shares WHERE vault_id = ? AND id = ?', vaultId, shareId);
       return removed > 0 ? rows.map((row) => String(row['chunk_id'])) : undefined;

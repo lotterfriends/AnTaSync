@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:antasync/controller.dart';
+import 'package:antasync/file_icons.dart';
 import 'package:antasync/main.dart';
 import 'package:antasync_core/antasync_core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -204,5 +205,64 @@ void main() {
     expect(Directory('${home.path}/files/Photos').existsSync(), isTrue);
 
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a picture with very many pixels is not decoded for its thumbnail', (tester) async {
+    final folder = Directory.systemTemp.createTempSync('antasync-pictures-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    // One bit for each pixel, all black.
+    Uint8List png(int size) {
+      List<int> chunk(String type, List<int> data) {
+        final body = [...type.codeUnits, ...data];
+        var crc = 0xffffffff;
+        for (final byte in body) {
+          crc ^= byte;
+          for (var i = 0; i < 8; i++) {
+            crc = crc.isOdd ? (crc >> 1) ^ 0xedb88320 : crc >> 1;
+          }
+        }
+        final numbers = ByteData(8)
+          ..setUint32(0, data.length)
+          ..setUint32(4, crc ^ 0xffffffff);
+        return [...numbers.buffer.asUint8List(0, 4), ...body, ...numbers.buffer.asUint8List(4)];
+      }
+
+      final header = ByteData(13)
+        ..setUint32(0, size)
+        ..setUint32(4, size)
+        ..setUint8(8, 1);
+      return Uint8List.fromList([
+        ...[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+        ...chunk('IHDR', header.buffer.asUint8List()),
+        ...chunk('IDAT', zlib.encode(Uint8List(size * (1 + (size + 7) ~/ 8)))),
+        ...chunk('IEND', const []),
+      ]);
+    }
+
+    Future<bool> showsPicture(int size) async {
+      final file = File('${folder.path}/$size.png')..writeAsBytesSync(png(size));
+      final entry = (
+        path: '$size.png',
+        isFolder: false,
+        size: file.lengthSync(),
+        modified: DateTime(2026),
+        state: EntryState.synced,
+        shared: false,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: EntryIcon(entry: entry, file: file.path, size: 48),
+        ),
+      );
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump();
+      }
+      return find.byType(RawImage).evaluate().isNotEmpty;
+    }
+
+    expect(await showsPicture(100), isTrue);
+    expect(await showsPicture(6000), isFalse);
+    expect(tester.takeException(), isNull);
   });
 }
