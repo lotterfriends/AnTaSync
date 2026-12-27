@@ -656,7 +656,7 @@ newLink.addEventListener('submit', (event) => {
     newLink.hidden = true;
     $('#made-link').hidden = false;
     // The link is there, whatever happens to the rest of the page.
-    await attempt(account, async () => {
+    attempt(account, async () => {
       openFolder(folder);
       await load();
     });
@@ -667,7 +667,7 @@ newLink.addEventListener('submit', (event) => {
  * Closing the dialog does not stop the server from making the link, so it stays open until then. Browsers close it at
  * the second press of Escape even so.
  */
-const isMaking = () => sharing && newLink.elements.cancel.disabled;
+const isMaking = () => sharing && !newLink.hidden && newLink.elements.cancel.disabled;
 shareDialog.addEventListener('cancel', (event) => {
   if (isMaking()) event.preventDefault();
 });

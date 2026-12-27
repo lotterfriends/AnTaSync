@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:math';
+import 'dart:ui' show TargetImageSize;
 
 import 'package:antasync_core/antasync_core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,8 +8,11 @@ import 'package:path/path.dart' as p;
 
 const _pictures = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'};
 
-/// Larger ones take too much memory to decode while scrolling.
 const _maxPictureSize = 30000000;
+
+/// Four bytes of memory for each. Only JPEG can be decoded at a smaller size right away.
+const _maxPixels = 25000000;
+const _maxPixelsJpeg = 200000000;
 
 final _kinds = <String, (IconData, Color)>{
   for (final type in {..._pictures, 'svg', 'heic', 'avif', 'tif', 'tiff'}) type: (Icons.image, const Color(0xFF8E5BD0)),
@@ -71,12 +76,7 @@ class EntryIcon extends StatelessWidget {
     return ClipRRect(
       borderRadius: BorderRadius.circular(size * 0.12),
       child: Image(
-        image: ResizeImage(
-          _Picture(File(file), entry.modified),
-          width: pixels,
-          height: pixels,
-          policy: ResizeImagePolicy.fit,
-        ),
+        image: _Thumbnail(File(file), entry.modified, pixels),
         width: size,
         height: size,
         fit: BoxFit.cover,
@@ -89,16 +89,32 @@ class EntryIcon extends StatelessWidget {
 }
 
 /// Flutter remembers pictures by their path. This one is loaded again after a change.
-class _Picture extends FileImage {
-  const _Picture(super.file, this.modified);
+class _Thumbnail extends FileImage {
+  const _Thumbnail(super.file, this.modified, this.pixels);
 
   final DateTime? modified;
 
-  @override
-  bool operator ==(Object other) => super == other && other is _Picture && other.modified == modified;
+  /// For the shorter side.
+  final int pixels;
 
   @override
-  int get hashCode => Object.hash(super.hashCode, modified);
+  ImageStreamCompleter loadImage(FileImage key, ImageDecoderCallback decode) =>
+      super.loadImage(key, (buffer, {getTargetSize}) => decode(buffer, getTargetSize: _targetSize));
+
+  /// Is asked before the picture is decoded. A small file can hold a picture that does not fit into the memory.
+  TargetImageSize _targetSize(int width, int height) {
+    final isJpeg = const {'.jpg', '.jpeg'}.contains(p.extension(file.path).toLowerCase());
+    if (width * height > (isJpeg ? _maxPixelsJpeg : _maxPixels)) throw const FormatException('Too many pixels');
+    if (min(width, height) <= pixels) return TargetImageSize(width: width, height: height);
+    return width < height ? TargetImageSize(width: pixels) : TargetImageSize(height: pixels);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      super == other && other is _Thumbnail && other.modified == modified && other.pixels == pixels;
+
+  @override
+  int get hashCode => Object.hash(super.hashCode, modified, pixels);
 }
 
 class _FolderPainter extends CustomPainter {
