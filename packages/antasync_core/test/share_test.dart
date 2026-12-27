@@ -95,6 +95,16 @@ void main() {
     expect([share.path, share.isFolder], ['photos', true]);
     expect(share.expiresAt!.millisecondsSinceEpoch, end.millisecondsSinceEpoch);
 
+    // Another device deletes a file, and this one has not heard of it yet.
+    final b = await a.pair('Phone');
+    await b.sync();
+    b.delete('photos/1');
+    await b.sync();
+    await expectLater(a.vault.createShare('photos'), notSynced('photos/1'));
+    await a.vault.createShare('photos2');
+    await a.sync();
+    expect((await download(await a.vault.createShare('photos')))!.keys, ['deep/2', 'empty']);
+
     a.write('photos/new', 'new');
     await expectLater(a.vault.createShare('photos'), notSynced('photos/new'));
     await expectLater(a.vault.createShare('nothing'), throwsA(isA<NotOnServerException>()));

@@ -138,7 +138,6 @@ async function start() {
     const share = await keys.openContent(content).catch(() => {
       throw new Failure(DAMAGED);
     });
-    if (share.expires !== null && share.expires <= Date.now()) throw new Failure(GONE);
     show(share, keys.token);
   } catch (problem) {
     if (!(problem instanceof Failure)) console.error(problem);

@@ -340,10 +340,32 @@ class Vault {
           throw NotSyncedException(known);
         }
       }
+      await _checkNothingNew(state, path);
       if (files.isEmpty) throw NotOnServerException();
       return (isFolder: isFolder, files: files);
     } finally {
       state.close();
+    }
+  }
+
+  /// Asks the server whether another device changed something at or below [path] since the last sync. Otherwise a link
+  /// could lead to files that were deleted elsewhere.
+  Future<void> _checkNothingNew(SyncState state, String path) async {
+    for (var since = state.cursor, epoch = state.epoch, more = true; more;) {
+      final page = await _api.changes(since, epoch: epoch);
+      for (final change in page.changes) {
+        final String changed;
+        try {
+          changed = (await keys.openManifest(change.fileId, change.rev, change.meta)).path;
+        } on DecryptionException {
+          // The sync reports it.
+          continue;
+        }
+        if ((changed == path || changed.startsWith('$path/')) && state.remote(changed)?.rev != change.rev) {
+          throw NotSyncedException(changed);
+        }
+      }
+      (cursor: since, :epoch, :more) = (cursor: page.cursor, epoch: page.epoch, more: page.more);
     }
   }
 

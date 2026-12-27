@@ -68,6 +68,8 @@ An operator can turn on a page where users sign in with their email address, and
 - Deleting a file leaves its older versions on the server for the retention time (30 days by default). After that an
   encrypted note remains that the file existed, so that devices that were away for long learn about the deletion.
 - “Make room” deletes all older versions and deleted files on the server at once.
+- Both leave alone what a link for downloads leads to. These files stay on the server until the link expires or is withdrawn, so
+  withdraw it as well if they have to go.
 - “Delete all data on the server” erases the whole vault at once: files, versions, notes about deleted files, links, names of
   devices, access tokens and invites. Only its random id stays for up to an hour, until the next cleanup. The only copies left are backups that the operator of the server made.
 - Every connected device can do this, also a stolen one until it is locked out. Sync does not replace a backup.
