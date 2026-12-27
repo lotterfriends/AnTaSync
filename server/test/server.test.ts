@@ -7,8 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
-import { createApp } from '../src/app.ts';
-import { MAX_CHUNK_BYTES } from '../src/http.ts';
+import { createApp, MAX_CHUNK_BYTES } from '../src/app.ts';
 import { QuotaError, Store } from '../src/store.ts';
 
 const SETUP = 'setup-token-for-the-tests';
