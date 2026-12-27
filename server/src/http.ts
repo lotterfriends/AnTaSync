@@ -65,6 +65,18 @@ export function counter(value: unknown, name: string): number {
   return value;
 }
 
+const MAX_WAIT_SECONDS = 50;
+
+/** How long a client wants to wait for news. */
+export const waitSeconds = (query: URLSearchParams): number =>
+  Math.min(counter(Number(query.get('wait') ?? 0), 'wait'), MAX_WAIT_SECONDS);
+
+/**
+ * Watches for commits in some vaults. `changed` ends with the next one, after `seconds`, when the client leaves, or by calling
+ * `stop`.
+ */
+export type Watch = (vaultIds: string[], seconds: number, res: ServerResponse) => { changed: Promise<void>; stop(): void };
+
 export async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   if (Number(req.headers['content-length'] ?? 0) > limit) throw new HttpError(413, 'too-large');
   const parts: Buffer[] = [];

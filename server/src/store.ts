@@ -1013,6 +1013,18 @@ export class Store {
     return digest(JSON.stringify(await this.listFolders(vaultId))).toString('hex');
   }
 
+  /** Changes with every commit in the vault or in a shared folder that it can read, and with everything about these folders. */
+  async filesTag(vaultId: string): Promise<string> {
+    const heads = await this.#db.all(
+      `SELECT v.id, v.seq FROM vaults v WHERE v.id = ? OR v.id IN (
+         SELECT m.folder_id FROM folder_members m JOIN vaults f ON f.id = m.folder_id JOIN vaults o ON o.id = f.owner_id
+         WHERE m.vault_id = ? AND m.active = 1 AND o.approved = 1) ORDER BY v.id`,
+      vaultId,
+      vaultId,
+    );
+    return digest(JSON.stringify([await this.foldersTag(vaultId), heads.map((row) => [row['id'], Number(row['seq'])])])).toString('hex');
+  }
+
   /** The role of a vault in a folder. Undefined if it may not see what is in there. */
   async folderRole(vaultId: string, folderId: string): Promise<'owner' | 'member' | undefined> {
     const [row] = await this.#db.all(
