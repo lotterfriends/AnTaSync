@@ -9,6 +9,7 @@ dependencies:
   path: ^1.9.1
   qr: ^4.0.1
   sqlite3: ^3.9.4
+  unorm_dart: ^0.3.4
   watcher: ^1.2.1
   webcrypto: ^0.6.4
 dev_dependencies:
