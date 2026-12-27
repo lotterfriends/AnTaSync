@@ -16,6 +16,7 @@ String describeError(Object error) => switch (error) {
   ApiException(code: 'protocol-mismatch') => 'The app and the server do not match. Please update both.',
   ApiException(code: 'quota-exceeded') => 'There is no room left on the server.',
   ApiException(code: 'too-large') => 'These are too many files at once.',
+  ApiException(code: 'user-limit') => 'The server takes no more users. Please ask its operator.',
   ApiException(code: 'storage-full') => 'The server is out of storage.',
   ApiException(:final status, :final code) => 'The server reports an error ($status $code).',
   DecryptionException() => 'The data on the server is damaged or was tampered with.',
