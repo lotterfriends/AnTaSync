@@ -239,6 +239,26 @@ the owner can remove others or stop sharing. The files then stay with everyone, 
 **Update AnTaSync on all your devices before you share a folder.** An older version does not know shared folders, and
 removes the folder from its device. The other devices and the server keep it.
 
+### Updates
+
+The app looks for a newer version in the [releases](https://github.com/lotterfriends/AnTaSync/releases/latest), about twice a day.
+When there is one, **Sync** shows it with a number. Nothing is installed until you choose “Install” there. You can also look for
+updates yourself, or turn the automatic search off.
+
+| Installation     | What happens                                                                                             |
+| ---------------- | -------------------------------------------------------------------------------------------------------- |
+| Android          | Android asks whether to update the app. The first time, you have to allow AnTaSync to install apps.      |
+| AppImage         | The new file takes the place of the old one, and AnTaSync restarts. The folder has to be writable.       |
+| `.deb`           | The system asks for your password (with `pkexec`), and AnTaSync restarts.                                |
+| `.tar.gz`        | The new version is installed as with `./install.sh`, and AnTaSync restarts.                              |
+| Windows          | AnTaSync ends, the installer runs without questions, and AnTaSync starts again.                          |
+| macOS            | The browser downloads the disk image. Quit AnTaSync and replace the app in “Applications” yourself.      |
+
+The command `antasync` without the app, and the server, are not updated this way. After an update of the `.deb` or
+`.tar.gz`, restart the command if it runs as a service: `systemctl --user restart antasync`.
+
+Version 0.3.0 and earlier cannot do this yet, so install the next version by hand once.
+
 ### On a PC
 
 - **Files** shows the synced folder and what is still on its way. Open, add, rename, move and delete files there, or
@@ -275,7 +295,7 @@ For x86-64, on Ubuntu 22.04, Debian 12 or anything as recent. There are three pa
 | `antasync-linux-x86_64.deb`, for Debian, Ubuntu and relatives | `sudo apt install ./antasync-linux-x86_64.deb`                |
 | `antasync-linux-x86_64.tar.gz`, without root                 | Unpack it and run `./install.sh`                              |
 
-The last two also contain the command `antasync`. None of them updates itself.
+The last two also contain the command `antasync`.
 
 On GNOME the tray icon needs the extension “AppIndicator and KStatusNotifierItem Support”, which Ubuntu brings along.
 Without it everything else works, and starting AnTaSync again brings the window back.
@@ -338,6 +358,8 @@ You need Node.js 26 and Flutter 3.50. In addition
 
 Creating a release with a tag such as `v0.1.0` on GitHub builds the server and the packages for Linux, Windows, macOS and
 Android and attaches them. They get their version from the tag. If you only push the tag, a draft release is created.
+The apps offer a release as an update as soon as it is published, is not a pre-release, and the packages are attached. Their names
+have to stay the same, see `app/lib/release.dart`. A build without a tag calls itself 0.1.0, so it offers the latest release.
 Android only installs an update if it is signed with the same key as before. For that, add the secrets
 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` to the
 repository.

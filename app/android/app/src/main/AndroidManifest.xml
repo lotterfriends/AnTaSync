@@ -5,6 +5,9 @@
     <!-- Syncing any folder the user picks needs direct access to the shared storage. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
 
+    <!-- Hands a newer version to the installer of the system, which asks the user each time. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+
     <!-- No backups: the app's private files contain the key and the access token. -->
     <application
         android:allowBackup="false"

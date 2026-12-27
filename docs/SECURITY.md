@@ -95,6 +95,15 @@ An operator can turn on a page where users sign in with their email address and 
 - The server sees which encrypted chunks belong to a link, when it ends, and when and from which IP address it is used.
 - Locking out a device does not end the links it made or saw. Withdraw them if you do not trust the device any more.
 
+## Updates of the app
+
+- The app asks GitHub for the latest release, about twice a day unless you turn it off. GitHub learns the IP address, but nothing
+  about you or your vault. The sync server is never asked, because an update is a program that could read everything.
+- Nothing is installed without your consent. The download has to match the size and the SHA-256 checksum that GitHub names for
+  the release. This protects against damage and swapped files on the way, **not against someone who controls the repository on GitHub**.
+- Android also refuses an update that is not signed with the same key as the installed app. The packages for the other systems are
+  not signed.
+
 ## Deleting your data
 
 - Deleting a file leaves its older versions on the server for the retention time (30 days by default). After that an
