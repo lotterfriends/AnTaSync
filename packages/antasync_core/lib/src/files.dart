@@ -250,6 +250,20 @@ class LocalFolder {
     if (mode != target.statSync().mode & _allModes) setMode(target.path, mode);
   }
 
+  /// A free name next to [path], for what [device] has changed at the same time as another one.
+  String conflictPath(String path, String device) {
+    final now = DateTime.now().toIso8601String().substring(0, 19).replaceAll(':', '-').replaceAll('T', ' ');
+    final name = device.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_');
+    final stem = p.posix.withoutExtension(path);
+    final extension = p.posix.extension(path);
+    for (var i = 1; ; i++) {
+      final candidate = '$stem (conflict $name $now${i == 1 ? '' : ' $i'})$extension';
+      if (FileSystemEntity.typeSync(absolute(candidate), followLinks: false) == FileSystemEntityType.notFound) {
+        return candidate;
+      }
+    }
+  }
+
   void delete(String path, FileInfo expected) {
     _expect(path, expected);
     File(absolute(path)).deleteSync();

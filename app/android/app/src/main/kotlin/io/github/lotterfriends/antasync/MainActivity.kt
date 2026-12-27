@@ -1,12 +1,17 @@
 package io.github.lotterfriends.antasync
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 class MainActivity : FlutterActivity() {
     private var links: MethodChannel? = null
@@ -23,10 +28,33 @@ class MainActivity : FlutterActivity() {
                 result.success(emptyMap<String, Any>())
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "antasync/open").setMethodCallHandler { call, result ->
+            if (call.method == "open") result.success(open(call.arguments as String)) else result.notImplemented()
+        }
         links = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "antasync/links").apply {
             setMethodCallHandler { call, result ->
                 if (call.method == "take") result.success(takeLink(intent)) else result.notImplemented()
             }
+        }
+    }
+
+    /** Shows a file or web address in the app the user has chosen for it. Returns false if there is none. */
+    private fun open(target: String): Boolean {
+        val intent = Intent(Intent.ACTION_VIEW)
+        if (target.startsWith("/")) {
+            val file = File(target)
+            val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
+            intent.setDataAndType(FileProvider.getUriForFile(this, "$packageName.files", file), type ?: "application/octet-stream")
+            // What the other app changes is synced like any other change.
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        } else {
+            intent.data = Uri.parse(target)
+        }
+        return try {
+            startActivity(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
         }
     }
 

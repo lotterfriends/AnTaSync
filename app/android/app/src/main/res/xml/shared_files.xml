@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The synced folder can be anywhere in the shared storage. Other apps only get at files that the user opens with them. -->
+<paths>
+    <external-path name="shared" path="." />
+</paths>

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:antasync_core/antasync_core.dart';
@@ -45,6 +46,34 @@ void main() {
     expect(states(b).where((e) => e.$1 == 'a'), isEmpty, reason: 'nothing known about the server');
     await b.sync();
     expect(states(b).toSet(), states(b).map((e) => (e.$1, EntryState.synced)).toSet());
+  });
+
+  test('a changed text is written, and never over the change of someone else', () async {
+    final a = await TestDevice.first(server, 'PC');
+    final b = await a.pair('Phone');
+    a.write('sub/note.md', 'one');
+    await a.sync();
+    await b.sync();
+    final files = a.vault.files;
+    final before = files.stat('sub/note.md')!;
+    String write(String text) =>
+        files.write('sub/note.md', utf8.encode(text), expected: before, device: a.vault.config.deviceName);
+    expect(write('two'), 'sub/note.md');
+    expect(states(a, 'sub'), [('sub/note.md', EntryState.pending)]);
+    await a.sync();
+    await b.sync();
+    expect(b.read('sub/note.md'), 'two');
+
+    // The file is not as it was when it was opened.
+    final copy = write('three');
+    expect(copy, matches(RegExp(r'^sub/note \(conflict PC .*\)\.md$')));
+    expect(a.read('sub/note.md'), 'two');
+    expect(a.read(copy), 'three');
+
+    Directory(files.absolute('sub')).deleteSync(recursive: true);
+    expect(write('four'), 'sub/note.md', reason: 'a change beats a deletion');
+    expect(a.read('sub/note.md'), 'four');
+    expect(Directory(files.absolute('')).listSync().map((e) => p.basename(e.path)), isNot(contains(contains('-write-'))));
   });
 
   test('files that have not arrived yet are listed, deleted ones are not', () async {

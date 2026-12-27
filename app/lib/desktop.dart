@@ -11,8 +11,16 @@ import 'windows.dart';
 /// Whether this is a PC: with a tray icon, dialogs of the system, and syncing that goes on without a window.
 final isDesktop = !Platform.isAndroid;
 
-/// Opens a file or folder with the program the desktop has chosen for it.
-Future<void> openWithDesktop(String path) async {
+/// No app on this phone can show such a file.
+class NoAppException implements Exception {}
+
+/// Opens a file or web address with the program the system has chosen for it, on a PC also a folder.
+Future<void> openWithSystem(String path) async {
+  if (Platform.isAndroid) {
+    final found = await const MethodChannel('antasync/open').invokeMethod<bool>('open', path);
+    if (found != true) throw NoAppException();
+    return;
+  }
   if (Platform.isWindows) return shellOpen(path);
   await Process.start(Platform.isMacOS ? 'open' : 'xdg-open', [path], mode: ProcessStartMode.detached);
 }
@@ -32,7 +40,7 @@ class TrayIcon {
       switch (call.arguments) {
         case 'folder':
           final vault = _controller.vault;
-          if (vault != null) await openWithDesktop(vault.config.folder);
+          if (vault != null) await openWithSystem(vault.config.folder);
         case 'sync':
           _controller.syncNow();
         case 'quit':
