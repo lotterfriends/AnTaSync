@@ -344,6 +344,35 @@ test('the mail server is set up on the page', async () => {
   assert.equal(sink.messages.at(-1)?.to, 'a@example.org');
 });
 
+test('the server takes no more users than allowed', async () => {
+  const limit = (users: unknown, storage: unknown = null) => admin('PUT', '/limits', { users, storage });
+  for (const wrong of [0, -1, 1.5, '5', undefined]) assert.equal((await limit(wrong)).status, 400, String(wrong));
+  const origin = 'https://sync.example.org';
+  const count = (await overview()).vaults.length;
+  assert.equal((await limit(count + 2, 5e9)).status, 204);
+  const { limits } = (await (await admin('GET', '/vaults')).json()) as { limits: object };
+  assert.deepEqual(limits, { users: count + 2, storage: 5e9 });
+
+  // One place goes to an invitation, and one to the setup token.
+  const invite = (email: string) => admin('POST', '/invitations', { email, name: '', quota: null }, { origin });
+  assert.equal((await invite('limit@example.org')).status, 204);
+  const code = /^Your code is (\S+)$/m.exec(sink.messages.at(-1)!.text)![1]!;
+  await newVault();
+  const refused = await device('POST', '/vaults', SETUP, { vaultId: hex(), deviceId: hex(), encName: 'eA' });
+  assert.deepEqual([refused.status, await errorOf(refused)], [507, 'user-limit']);
+  assert.equal(await errorOf(await invite('more@example.org')), 'user-limit');
+
+  // Below what is there: nobody has to go, and the code stays valid.
+  await limit(1);
+  const create = () => device('POST', '/vaults', code, { vaultId: hex(), deviceId: hex(), encName: 'eA' });
+  assert.equal(await errorOf(await create()), 'user-limit');
+  assert.equal((await overview()).vaults.length, count + 1);
+  await limit(count + 2);
+  assert.equal((await create()).status, 201);
+  assert.equal((await limit(null)).status, 204);
+  await newVault();
+});
+
 test('an invitation lets one person in', async () => {
   const origin = 'https://sync.example.org';
   const invite = (body: object, headers = { origin }): Promise<Response> => admin('POST', '/invitations', body, headers);

@@ -87,8 +87,19 @@ export type CommitResult =
 /** The chosen device id is taken. */
 export class DeviceExistsError extends Error {}
 
-/** The vault has no room for what should be stored. */
+/** The vault or the whole server has no room for what should be stored. */
 export class QuotaError extends Error {}
+
+/** The server takes no more users. */
+export class UserLimitError extends Error {}
+
+/** What the operator allows for the whole server. Null for no limit. */
+export interface ServerLimits {
+  /** Vaults, also those that wait for approval. */
+  users: number | null;
+  /** Bytes that all vaults together may take up. */
+  storage: number | null;
+}
 
 /** In bytes. `old` is the part of `used` that `deleteOldVersions` removes, `limit` is null without a limit. */
 export interface Usage {
@@ -118,6 +129,8 @@ interface Size {
   chunks: number;
   versions: number;
 }
+
+const SERVER_LIMITS = 'limits';
 
 const newToken = (): string => randomBytes(32).toString('base64url');
 const placeholders = (count: number, one = '?'): string => Array(count).fill(one).join(', ');
@@ -248,7 +261,10 @@ export class Store {
     approved = true,
   ): Promise<Registration | undefined> {
     return this.#db.transaction(async (tx) => {
+      const { users } = await this.#serverLimits(tx, this.#forUpdate);
       if (!(await this.#insertVault(tx, vaultId, approved))) return undefined;
+      // The places of those who are invited stay free for them.
+      if (users !== null && (await this.#places(tx)) > users) throw new UserLimitError();
       return this.#addDevice(tx, vaultId, deviceId, encName);
     });
   }
@@ -285,8 +301,10 @@ export class Store {
         Date.now(),
       );
       if (!invitation) return null;
+      const { users } = await this.#serverLimits(tx, this.#forUpdate);
       const created = await this.#insertVault(tx, vaultId, true);
       if (!created) return undefined;
+      if (users !== null && (await this.#countVaults(tx)) > users) throw new UserLimitError();
       await tx.run('DELETE FROM invitations WHERE id = ?', String(invitation['id']));
       await tx.run(
         'UPDATE vaults SET name = ?, email = ?, email_confirmed = ? WHERE id = ?',
@@ -651,7 +669,59 @@ export class Store {
     return true;
   }
 
-  // --- Storage limit ------------------------------------------------------------------------
+  // --- Limits of the server -----------------------------------------------------------------
+
+  serverLimits(): Promise<ServerLimits> {
+    return this.#serverLimits(this.#db);
+  }
+
+  /** With `lock`, new vaults take turns, so that two at once do not share the last place. */
+  async #serverLimits(db: Queries, lock = ''): Promise<ServerLimits> {
+    const [row] = await db.all(`SELECT value FROM settings WHERE name = ?${lock}`, SERVER_LIMITS);
+    return row ? (JSON.parse(String(row['value'])) as ServerLimits) : { users: null, storage: null };
+  }
+
+  /** Applies at once to what is new. Users and files that are already there stay. */
+  setServerLimits(limits: ServerLimits): Promise<void> {
+    return this.changeLongSetting(SERVER_LIMITS, JSON.stringify(limits));
+  }
+
+  async #countVaults(db: Queries): Promise<number> {
+    const [row] = await db.all('SELECT COUNT(*) AS n FROM vaults');
+    return Number(row!['n']);
+  }
+
+  /** The vaults, and the invitations that can still become one. */
+  async #places(db: Queries): Promise<number> {
+    const [row] = await db.all('SELECT COUNT(*) AS n FROM invitations WHERE expires_at > ?', Date.now());
+    return (await this.#countVaults(db)) + Number(row!['n']);
+  }
+
+  /** Whether one more person can be invited. */
+  async hasPlace(): Promise<boolean> {
+    const { users } = await this.serverLimits();
+    return users === null || (await this.#places(this.#db)) < users;
+  }
+
+  /**
+   * Returns a function that tells how many bytes still fit on the server, or undefined without a limit. It does not wait,
+   * so that nothing can be added between asking it and using the room. What other vaults delete at this moment may still
+   * count.
+   */
+  async #serverRoom(): Promise<((vaultId: string, used: Size) => number) | undefined> {
+    const { storage } = await this.serverLimits();
+    if (storage === null) return undefined;
+    const vaults = await this.listVaults();
+    const sizes = new Map(await Promise.all(vaults.map(async (id) => [id, await this.#usedBy(id)] as const)));
+    return (vaultId, used) => {
+      sizes.set(vaultId, used);
+      let room = storage;
+      for (const [id, size] of sizes) room -= this.#withWriting(id, size);
+      return room;
+    };
+  }
+
+  // --- Storage limit of a vault -------------------------------------------------------------
 
   /** Limits a vault to `bytes`, 0 for no limit, null for the default. Applies at once. False if there is no such vault. */
   setQuota(vaultId: string, bytes: number | null): Promise<boolean> {
@@ -715,10 +785,13 @@ export class Store {
 
   /** Does `work`, which adds `bytes` to the vault, or throws a `QuotaError`. `work` tells whether it did add them. */
   async #within<T>(vaultId: string, kind: keyof Size, bytes: number, work: () => Promise<[T, boolean]>): Promise<T> {
+    // Only for chunks: deleting and renaming have to work on a full server as well.
+    const serverRoom = kind === 'chunks' ? await this.#serverRoom() : undefined;
     const limit = await this.#limit(vaultId);
     const used = await this.#usedBy(vaultId);
     // Nothing may wait between looking and adding.
     const writing = this.#writing.get(vaultId) ?? { chunks: 0, versions: 0 };
+    if (serverRoom && bytes > serverRoom(vaultId, used)) throw new QuotaError();
     if (limit !== null && bytes > 0) {
       const versions = used.versions + writing.versions;
       const fits = used.chunks + writing.chunks + versions + bytes <= limit;
@@ -743,15 +816,22 @@ export class Store {
   }
 
   async #total(vaultId: string): Promise<number> {
-    const used = await this.#usedBy(vaultId);
+    return this.#withWriting(vaultId, await this.#usedBy(vaultId));
+  }
+
+  #withWriting(vaultId: string, used: Size): number {
     const writing = this.#writing.get(vaultId);
     return used.chunks + used.versions + (writing?.chunks ?? 0) + (writing?.versions ?? 0);
   }
 
-  /** The bytes that still fit into the vault, or null without a limit. */
+  /** The bytes that still fit into the vault and on the server, or null without a limit. */
   async free(vaultId: string): Promise<number | null> {
     const limit = await this.#limit(vaultId);
-    return limit === null ? null : Math.max(0, limit - (await this.#total(vaultId)));
+    const serverRoom = await this.#serverRoom();
+    if (limit === null && !serverRoom) return null;
+    const used = await this.#usedBy(vaultId);
+    const inVault = limit === null ? Infinity : limit - this.#withWriting(vaultId, used);
+    return Math.max(0, Math.min(inVault, serverRoom?.(vaultId, used) ?? Infinity));
   }
 
   async usage(vaultId: string): Promise<Usage> {
