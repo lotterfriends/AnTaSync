@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
@@ -92,6 +93,15 @@ int? _formatOf(int file) {
   return _formats.where(offered.contains).firstOrNull;
 }
 
+String? _nameOf(File file) {
+  try {
+    // The kernel cuts long names, which can be in the middle of a character.
+    return utf8.decode(file.readAsBytesSync(), allowMalformed: true).trim();
+  } on FileSystemException {
+    return null;
+  }
+}
+
 List<CameraDevice> listLinuxCameras() {
   final folder = Directory('/sys/class/video4linux');
   if (!folder.existsSync()) return const [];
@@ -110,7 +120,7 @@ List<CameraDevice> listLinuxCameras() {
     }
     try {
       if (_formatOf(file) != null) {
-        cameras.add((id: id, name: File('${folder.path}/video$number/name').readAsStringSync().trim()));
+        cameras.add((id: id, name: _nameOf(File('${folder.path}/video$number/name')) ?? id));
       }
     } finally {
       _close(file);

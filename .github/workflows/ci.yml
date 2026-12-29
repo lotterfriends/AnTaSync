@@ -163,6 +163,8 @@ jobs:
         run: |
           sudo apt-get install -y ffmpeg v4l2loopback-dkms "linux-headers-$(uname -r)"
           sudo modprobe v4l2loopback video_nr=42 exclusive_caps=1 card_label=Webcam
+          # Otherwise udev takes the rights back.
+          sudo udevadm settle
           sudo chmod a+rw /dev/video42
           app/tool/test_camera.sh
       - run: packaging/linux/build.sh

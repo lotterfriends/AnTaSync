@@ -83,6 +83,11 @@ class TestCameras extends Cameras {
   }
 }
 
+class UnreadableCameras extends Cameras {
+  @override
+  Future<List<CameraDevice>> list() async => throw const FileSystemException();
+}
+
 /// Reads pictures until one of them has a QR code.
 Future<String?> scan(Stream<CameraFrame> frames) async {
   await for (final frame in frames.timeout(const Duration(seconds: 20))) {
@@ -119,6 +124,23 @@ void main() {
       readInBackground(TestReader.open, 'broken'),
       emitsInOrder([emitsError(CameraException.inUse), emitsDone]),
     );
+  });
+
+  test('waits for a camera to be off before it turns on the next one', () async {
+    final folder = Directory.systemTemp.createTempSync();
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final off = File('${folder.path}/off');
+    final first = readInBackground(TestReader.open, off.path).listen(null);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    unawaited(first.cancel());
+    // Canceled before its turn, so it is never on.
+    final skipped = File('${folder.path}/skipped');
+    await readInBackground(TestReader.open, skipped.path).listen(null).cancel();
+    expect(skipped.existsSync(), isFalse);
+    await readInBackground((id) {
+      if (!File(id).existsSync()) throw CameraException.inUse;
+      return TestReader('$id-again');
+    }, off.path).first;
   });
 
   Future<void> show(WidgetTester tester, Cameras cameras, void Function(String?) onResult) async {
@@ -199,6 +221,12 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await wait(tester, () => result != null);
     expect(result, code);
+  });
+
+  testWidgets('says so if the cameras cannot be listed', (tester) async {
+    await show(tester, UnreadableCameras(), (_) {});
+    expect(find.textContaining('The camera is not available.'), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
   });
 
   testWidgets('says that there is no camera', (tester) async {

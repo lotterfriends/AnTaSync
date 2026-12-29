@@ -60,7 +60,10 @@ class Cameras {
 const _stop = 0;
 const _wanted = 1;
 
-/// Reads what [open] returns in an isolate of its own.
+/// Completes when the camera that was turned on last is off.
+Future<void> _lastEnded = Future.value();
+
+/// Reads what [open] returns in an isolate of its own. Waits until the camera before is off, because it can be the same.
 Stream<CameraFrame> readInBackground(CameraReader Function(String id) open, String id) {
   late final StreamController<CameraFrame> frames;
   final flags = calloc<Int32>(2);
@@ -82,6 +85,8 @@ Stream<CameraFrame> readInBackground(CameraReader Function(String id) open, Stri
   frames = StreamController(
     sync: true,
     onListen: () async {
+      final lastEnded = _lastEnded;
+      _lastEnded = ended.future;
       port.listen((message) {
         switch (message) {
           case CameraFrame():
@@ -94,6 +99,8 @@ Stream<CameraFrame> readInBackground(CameraReader Function(String id) open, Stri
         }
       });
       resume();
+      await lastEnded;
+      if (flags[_stop] != 0) return end();
       try {
         await Isolate.spawn(_read, (open, id, port.sendPort, flags.address), onExit: port.sendPort);
       } on IsolateSpawnException {

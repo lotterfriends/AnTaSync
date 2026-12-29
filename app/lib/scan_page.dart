@@ -148,6 +148,8 @@ class _WebcamScannerState extends State<WebcamScanner> {
       _frames = frames;
     } on CameraException catch (e) {
       _fail(turn, e);
+    } on Object {
+      _fail(turn, const CameraException('The camera is not available.'));
     }
   }
 
