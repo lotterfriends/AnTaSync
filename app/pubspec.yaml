@@ -23,6 +23,7 @@ dependencies:
   path_provider: ^2.1.7
   permission_handler: ^13.1.1
   workmanager: ^0.10.11
+  zxing2: ^0.2.4
 
 dev_dependencies:
   flutter_test:

@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:antasync_core/antasync_core.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'controller.dart';
@@ -10,6 +9,7 @@ import 'folder_picker.dart';
 import 'links.dart';
 import 'messages.dart';
 import 'recovery_page.dart';
+import 'scan_page.dart';
 
 enum _Way { join, create, recover }
 
@@ -90,7 +90,7 @@ class _SetupPageState extends State<SetupPage> {
   }
 
   Future<void> _scan() async {
-    final text = await Navigator.push(context, MaterialPageRoute<String>(builder: (_) => const _ScanPage()));
+    final text = await Navigator.push(context, MaterialPageRoute<String>(builder: (_) => const ScanPage()));
     if (text != null) setState(() => _code.text = text);
   }
 
@@ -212,14 +212,12 @@ class _SetupPageState extends State<SetupPage> {
           const SizedBox(height: 16),
           ...switch (_way) {
             _Way.join => [
-              if (Platform.isAndroid) ...[
-                FilledButton.tonalIcon(
-                  onPressed: _busy ? null : _scan,
-                  icon: const Icon(Icons.qr_code_scanner),
-                  label: const Text('Scan QR code'),
-                ),
-                const SizedBox(height: 16),
-              ],
+              FilledButton.tonalIcon(
+                onPressed: _busy ? null : _scan,
+                icon: const Icon(Icons.qr_code_scanner),
+                label: const Text('Scan QR code'),
+              ),
+              const SizedBox(height: 16),
               _field(_code, 'Pairing code', help: 'Starts with antasync1:', secret: true),
             ],
             _Way.create => [
@@ -273,43 +271,4 @@ class _SetupPageState extends State<SetupPage> {
       ),
     );
   }
-}
-
-class _ScanPage extends StatefulWidget {
-  const _ScanPage();
-
-  @override
-  State<_ScanPage> createState() => _ScanPageState();
-}
-
-class _ScanPageState extends State<_ScanPage> {
-  bool _found = false;
-
-  void _onDetect(BarcodeCapture capture) {
-    for (final barcode in capture.barcodes) {
-      final text = barcode.rawValue;
-      if (_found || text == null) continue;
-      try {
-        PairingCode.decode(text);
-      } on FormatException {
-        continue;
-      }
-      _found = true;
-      Navigator.pop(context, text);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Scan QR code')),
-    body: MobileScanner(
-      onDetect: _onDetect,
-      errorBuilder: (context, error) => const Center(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text('The camera is not available. You can also paste the code as text.'),
-        ),
-      ),
-    ),
-  );
 }
