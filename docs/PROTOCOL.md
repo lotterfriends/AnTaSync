@@ -170,7 +170,7 @@ The requests for shared folders are described [below](#shared-folders).
 | `GET /changes?since=N&epoch=E&wait=S` |                                        | `{changes: [{fileId, rev, seq, meta}], cursor, epoch, more, head}` |
 | `GET /files/:fileId`                  |                                        | `{fileId, rev, seq, meta}`: the current version                    |
 | `PUT /files/:fileId`                  | `{baseRev, meta, chunks}`              | `{rev, seq}`                                                       |
-| `GET /files/:fileId/history`          |                                        | `{versions: [{rev, meta, createdAt}], versioned}`, newest first    |
+| `GET /files/:fileId/history?before=N` |                                        | `{versions: [{rev, meta, createdAt}], versioned}`, newest first, at most 100. With `before`, those before revision `N` |
 | `PUT /files/:fileId/versioned`        | `{versioned}`                          | 204. Keeps older versions of the file or not, see below            |
 | `DELETE /history`                     |                                        | 204. Deletes all versions but the current ones, see below          |
 | `GET /usage`                          |                                        | `{used, old, limit}` in bytes, see below                           |
@@ -211,7 +211,7 @@ Errors have the form `{error: "<code>"}`:
 
 A key is a token that can do less than that of a device. `access` is `read` or `write`, `expiresAt` a time in milliseconds or null.
 Only devices and the page for users can create keys. `deviceId` and `encName` are chosen as for a device, and the key is listed and
-removed like one. When a device is removed by another one, the keys it created go with it. For devices and browsers, `access` and `expiresAt` are null.
+removed like one. When a device is removed, the keys it created go with it. For devices and browsers, `access` and `expiresAt` are null.
 
 - `read` allows `GET` of `/key`, `/usage`, `/folders`, `/changes`, `/files/:fileId`, `/files/:fileId/history` and `/chunks/:id`.
 - `write` also allows `POST /chunks/missing`, `PUT /chunks/:id` and `PUT /files/:fileId`.

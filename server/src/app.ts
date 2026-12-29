@@ -136,7 +136,7 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
 
     // Everything below needs a registered device, and is limited to that device's vault.
     const device = await signIn(req);
-    guard(req, res, parts.slice(1), device);
+    await guard(req, res, parts.slice(1), device);
     // Leaving is always possible, alone or with the whole vault.
     if (route !== 'DELETE /v1/vault' && route !== `DELETE /v1/devices/${device.deviceId}`) checkApproved(device);
     return handleDevice(req, res, url, parts, route, device);
@@ -225,7 +225,7 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
 
     if (collection === 'devices' && parts.length === 3 && req.method === 'DELETE') {
       if (!DEVICE_ID.test(id)) throw bad('deviceId');
-      if (!(await store.removeDevice(vaultId, id, id === deviceId))) throw new HttpError(404, 'not-found');
+      if (!(await store.removeDevice(vaultId, id))) throw new HttpError(404, 'not-found');
       res.writeHead(204).end();
       return;
     }
@@ -306,8 +306,9 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
         return sendJson(res, 200, current);
       }
       if (parts.length === 3 && sub === 'history' && req.method === 'GET') {
+        const before = url.searchParams.get('before');
         return sendJson(res, 200, {
-          versions: await store.history(vaultId, id),
+          versions: await store.history(vaultId, id, before === null ? undefined : counter(Number(before), 'before')),
           versioned: await store.isVersioned(vaultId, id),
         });
       }

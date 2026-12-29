@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isFileRequest } from './folders.ts';
-import { bad, BASE64URL, counter, HttpError, readJson, sendJson, text, VAULT_ID } from './http.ts';
+import { bad, BASE64URL, counter, HttpError, MAX_CHUNK_BYTES, readJson, sendJson, text, VAULT_ID } from './http.ts';
 import type { ApiAccess, Device, Store } from './store.ts';
 
 /** Enough for a program that syncs many small files, but not for one that runs wild. */
@@ -24,11 +24,24 @@ function isAllowed(access: ApiAccess, method: string, parts: string[], deviceId:
   return ALLOWED[access].has(`${method} ${route}`);
 }
 
+/** A client that is still sending a chunk would otherwise only see the connection break, and not the answer. */
+async function skipBody(req: IncomingMessage): Promise<void> {
+  let size = 0;
+  try {
+    for await (const part of req as AsyncIterable<Buffer>) {
+      size += part.length;
+      if (size > MAX_CHUNK_BYTES) return;
+    }
+  } catch {
+    // The client is gone.
+  }
+}
+
 /** Refuses what the key of an API client is not for. Devices of the user can do everything. */
-export function createKeyGuard(limit = MAX_REQUESTS_PER_MINUTE): (req: IncomingMessage, res: ServerResponse, parts: string[], device: Device) => void {
+export function createKeyGuard(limit = MAX_REQUESTS_PER_MINUTE): (req: IncomingMessage, res: ServerResponse, parts: string[], device: Device) => Promise<void> {
   let start = 0;
   const counts = new Map<string, number>();
-  return (req, res, parts, { deviceId, access }) => {
+  return async (req, res, parts, { deviceId, access }) => {
     if (access === null) return;
     const now = Date.now();
     if (now - start >= MINUTE || now < start) {
@@ -38,6 +51,7 @@ export function createKeyGuard(limit = MAX_REQUESTS_PER_MINUTE): (req: IncomingM
     const count = (counts.get(deviceId) ?? 0) + 1;
     counts.set(deviceId, count);
     if (count > limit) {
+      await skipBody(req);
       res.setHeader('retry-after', Math.ceil((start + MINUTE - now) / 1000));
       throw new HttpError(429, 'too-many-requests');
     }

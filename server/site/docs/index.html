@@ -103,6 +103,7 @@ python3 example.py rm Documents/old.txt                  # needs a write key</co
 </ol>
 <h3>Upload a file</h3>
 <ol>
+  <li>Get <code>/folders</code> and check that the path is not in a shared folder. Those files have keys and addresses of their own, below <code>/folders/{folderId}</code>. If you put one into the vault instead, the apps move the shared folder aside.</li>
   <li>Split it into chunks and compute their ids.</li>
   <li>Ask <code>/chunks/missing</code> which ones the server needs, and upload those.</li>
   <li>Put the new version to <code>/files/{fileId}</code>. <code>baseRev</code> is the revision you know, or 0 for a new file.</li>
@@ -141,7 +142,7 @@ python3 example.py rm Documents/old.txt                  # needs a write key</co
   <li><strong>If an API key gets out, remove it.</strong> Without the recovery key nobody can read your files with it, but with a write key they can delete files or fill the storage. Deleted and changed files can be restored for as long as the server keeps older versions, usually 30 days, except files without versioning.</li>
   <li><strong>The recovery key cannot be changed.</strong> If it gets out, create a new vault and move your files there.</li>
   <li>Only use HTTPS, and do not follow redirects, which could carry the key elsewhere.</li>
-  <li>When you lock out a device, or sign out a browser from elsewhere, the keys that were created there end as well. If you sign out in the browser itself, they go on working.</li>
+  <li>When you lock out a device, or sign out a browser from elsewhere, the keys that were created there end as well. If you sign out in the browser itself, the keys go on working.</li>
 </ul>
 </section>
 

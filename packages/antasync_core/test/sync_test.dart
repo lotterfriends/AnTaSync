@@ -441,6 +441,22 @@ void main() {
     expect(b.contents, {'a': 'one', 'b': 'b'});
   });
 
+  test('damaged versions do not hide the good ones, however many there are', () async {
+    final (a, _) = await pair();
+    a.write('a', 'good');
+    await a.sync();
+    final api = Api(a.vault.config.server, a.vault.config.token);
+    addTearDown(api.close);
+    final fileId = await a.vault.keys.fileId('a');
+    for (var rev = 1; rev <= 205; rev++) {
+      await api.commit(fileId, baseRev: rev, meta: 'eA', chunks: const []);
+    }
+    final version = (await a.vault.history('a')).versions.single;
+    a.delete('a');
+    await a.vault.restore(version);
+    expect(a.contents, {'a': 'good'});
+  });
+
   test('forgetting the state loses nothing', () async {
     final (a, b) = await pair();
     a.write('a', '1');

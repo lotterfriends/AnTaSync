@@ -246,7 +246,7 @@ test('a key ends when it expires, or is removed', async () => {
   assert.equal((await call('GET', '/key', own.token)).status, 401);
 });
 
-test('the keys of a device go when it is locked out, but not when it leaves', async () => {
+test('the keys of a device go with it, also when it removes itself', async () => {
   const { vaultId, token } = await newVault();
   const join = async (): Promise<{ deviceId: string; token: string }> => {
     const { invite } = (await call('POST', '/invites', token)).json;
@@ -263,7 +263,19 @@ test('the keys of a device go when it is locked out, but not when it leaves', as
 
   assert.equal((await call('DELETE', `/devices/${thief.deviceId}`, token)).status, 204);
   assert.equal((await call('DELETE', `/devices/${friend.deviceId}`, friend.token)).status, 204);
-  assert.deepEqual([await statusOf(stolen), await statusOf(kept)], [401, 200]);
+  assert.deepEqual([await statusOf(stolen), await statusOf(kept)], [401, 401]);
+});
+
+test('all versions of a file can be listed, however many there are', async () => {
+  const { token } = await newVault();
+  const file = id();
+  for (let baseRev = 0; baseRev < 105; baseRev++) await call('PUT', `/files/${file}`, token, { baseRev, meta: 'eA', chunks: [] });
+  const revs = async (query: string): Promise<number[]> => (await call('GET', `/files/${file}/history${query}`, token)).json.versions.map((v: any) => v.rev);
+  const newest = await revs('');
+  assert.deepEqual([newest.length, newest[0], newest.at(-1)], [100, 105, 6]);
+  assert.deepEqual(await revs('?before=6'), [5, 4, 3, 2, 1]);
+  assert.deepEqual(await revs('?before=1'), []);
+  assert.equal((await call('GET', `/files/${file}/history?before=x`, token)).status, 400);
 });
 
 test('a vault has only so many keys, and only its devices create them', async () => {
@@ -284,6 +296,9 @@ test('a key that sends too many requests has to wait, but nobody else', async ()
   assert.equal(refused.json.error, 'too-many-requests');
   const wait = Number(refused.headers.get('retry-after'));
   assert.ok(wait >= 1 && wait <= 60);
+  // Also in the middle of an upload, the answer arrives.
+  const uploads = await Promise.all(Array.from({ length: 10 }, () => call('PUT', `/chunks/${id()}`, a.token, randomBytes(4 * 1024 * 1024))));
+  assert.deepEqual(new Set(uploads.map(({ status }) => status)), new Set([429]));
   assert.equal((await call('GET', '/key', b.token)).status, 200);
   assert.equal((await call('GET', '/usage', token)).status, 200);
 });

@@ -383,6 +383,16 @@
        "pattern": "^[A-Za-z0-9_-]{43}$",
        "description": "File id"
       }
+     },
+     {
+      "name": "before",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "description": "Only versions before this revision, to get more than the newest 100",
+       "minimum": 0
+      }
      }
     ],
     "responses": {
@@ -1401,7 +1411,7 @@
      "Devices"
     ],
     "summary": "Remove a device, browser or key",
-    "description": "Its token stops working at once. Removing a device also withdraws all open invites. If it is not the own device, the keys it created are removed, too. A key can only remove itself.",
+    "description": "Its token stops working at once. Removing a device also withdraws all open invites. The keys it created are removed, too. A key can only remove itself.",
     "x-access": "device",
     "parameters": [
      {
@@ -2436,6 +2446,16 @@
        "type": "string",
        "pattern": "^[A-Za-z0-9_-]{43}$",
        "description": "File id"
+      }
+     },
+     {
+      "name": "before",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "description": "Only versions before this revision, to get more than the newest 100",
+       "minimum": 0
       }
      }
     ],
@@ -3943,7 +3963,7 @@
         }
        }
       },
-      "description": "Newest first"
+      "description": "Newest first, at most 100"
      },
      "versioned": {
       "type": "boolean",

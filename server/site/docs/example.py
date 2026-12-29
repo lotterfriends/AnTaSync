@@ -11,12 +11,13 @@
     python3 example.py put FILE PATH
     python3 example.py rm PATH
 
-It handles the files of your vault, not those in shared folders. MIT license.
+It handles the files of your vault, not those in shared folders, and refuses to upload into one. MIT license.
 """
 
 import base64
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import sys
@@ -98,6 +99,7 @@ class AnTaSync:
         self.chunk_id = derive("chunk-id")
         self.chunk_key = derive("chunk-key")
         self.metadata = derive("metadata")
+        self.folder = derive("folder")
         if self.json("GET", "/key")["vaultId"] != derive("vault-id", 16).hex():
             raise ValueError("The recovery key belongs to another vault than the API key")
 
@@ -106,6 +108,8 @@ class AnTaSync:
     def request(self, method, path, body=None):
         headers = {"Authorization": f"Bearer {self.key}", "User-Agent": "antasync-example"}
         data = json.dumps(body).encode() if isinstance(body, dict) else body
+        # Chunks can be sent again without harm. For a commit, the first try may have worked.
+        delays = [1, 5, 15] if path.startswith("/chunks/") else []
         while True:
             request = urllib.request.Request(f"{self.server}/v1{path}", data, headers, method=method)
             try:
@@ -120,6 +124,10 @@ class AnTaSync:
                 except ValueError:
                     answer = {}
                 raise ApiError(error.code, answer) from None
+            except (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError):
+                if not delays:
+                    raise
+                time.sleep(delays.pop(0))
 
     def json(self, method, path, body=None):
         return json.loads(self.request(method, path, body))
@@ -164,18 +172,31 @@ class AnTaSync:
 
     def list(self, folder=""):
         prefix = folder.rstrip("/") + "/" if folder else ""
+        # A file that changes meanwhile comes again on a later page.
+        found = {}
         since, epoch, more = 0, "", True
         while more:
             page = self.json("GET", f"/changes?since={since}&epoch={epoch}")
             for change in page["changes"]:
-                try:
-                    meta = self.open_version(change)
-                except (ValueError, KeyError) as problem:
-                    print(f"Skipped the file {change['fileId']}: {problem}", file=sys.stderr)
-                    continue
-                if not meta.get("deleted") and meta["path"].startswith(prefix):
-                    yield meta
+                found[change["fileId"]] = change
             since, epoch, more = page["cursor"], page["epoch"], page["more"]
+        for change in found.values():
+            try:
+                meta = self.open_version(change)
+            except (ValueError, KeyError) as problem:
+                print(f"Skipped the file {change['fileId']}: {problem}", file=sys.stderr)
+                continue
+            if not meta.get("deleted") and meta["path"].startswith(prefix):
+                yield meta
+
+    def check_not_shared(self, path):
+        """Files in a shared folder have other keys and addresses. In the vault, one would push the folder aside."""
+        for folder in self.json("GET", "/folders")["folders"]:
+            context = f"antasync/v1/folder\0{folder['folderId']}".encode()
+            place = json.loads(unseal(self.folder, unb64u(folder["sealed"]), context)).get("path")
+            # An invitation that still waits has no path.
+            if place and f"{path}/".startswith(f"{place}/"):
+                raise ValueError(f"{place} is a shared folder, which this example cannot change")
 
     def download(self, path, target):
         _, meta = self.current(path)
@@ -202,6 +223,7 @@ class AnTaSync:
     def upload(self, source, path):
         if {"", ".", ".."} & set(path.split("/")):
             raise ValueError("The path must be relative, like Documents/letter.txt")
+        self.check_not_shared(path)
         rev, before = self.current(path)
         chunks, size = [], 0
         with open(source, "rb") as file:

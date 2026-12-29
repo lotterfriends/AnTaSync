@@ -694,16 +694,15 @@ export class Store {
 
   /**
    * Removes a device, a browser or a key. Open invites and the keys that the device or browser created go with it, because it
-   * could go on with one of them. When it leaves by itself, which is `isLeaving`, the programs of the user keep their keys.
+   * could go on with one of them. Only when the user signs out in a browser, which is `isSigningOut`, their programs keep the keys.
    */
-  removeDevice(vaultId: string, deviceId: string, isLeaving = false): Promise<boolean> {
+  removeDevice(vaultId: string, deviceId: string, isSigningOut = false): Promise<boolean> {
     return this.#db.transaction(async (tx) => {
-      const removeKeys = async (createdBy: string): Promise<void> => {
-        if (!isLeaving) await tx.run('DELETE FROM devices WHERE vault_id = ? AND created_by = ?', vaultId, createdBy);
-      };
+      const removeKeys = (createdBy: string): Promise<number> =>
+        tx.run('DELETE FROM devices WHERE vault_id = ? AND created_by = ?', vaultId, createdBy);
       if ((await tx.run('DELETE FROM browsers WHERE vault_id = ? AND id = ?', vaultId, deviceId)) > 0) {
         // A browser cannot invite.
-        await removeKeys(browserKey(deviceId));
+        if (!isSigningOut) await removeKeys(browserKey(deviceId));
         return true;
       }
       // A key cannot invite either.
@@ -1739,11 +1738,13 @@ export class Store {
     return row && { fileId, rev: Number(row['rev']), seq: Number(row['seq']), meta: String(row['meta']) };
   }
 
-  async history(vaultId: string, fileId: string): Promise<{ rev: number; meta: string; createdAt: number }[]> {
+  /** The newest versions, or the newest of those before the revision `before`. */
+  async history(vaultId: string, fileId: string, before = Number.MAX_SAFE_INTEGER): Promise<{ rev: number; meta: string; createdAt: number }[]> {
     const rows = await this.#db.all(
-      'SELECT rev, meta, created_at FROM versions WHERE vault_id = ? AND file_id = ? ORDER BY rev DESC LIMIT 100',
+      'SELECT rev, meta, created_at FROM versions WHERE vault_id = ? AND file_id = ? AND rev < ? ORDER BY rev DESC LIMIT 100',
       vaultId,
       fileId,
+      before,
     );
     return rows.map((r) => ({ rev: Number(r['rev']), meta: String(r['meta']), createdAt: Number(r['created_at']) }));
   }

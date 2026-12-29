@@ -339,8 +339,9 @@ class Api {
   // --- Files of a vault or a shared folder --------------------------------------------------
 
   /// `versioned` tells whether older versions of the file are kept. An older server does not know about that: null.
-  Future<({List<RemoteVersion> versions, bool? versioned})> history(String fileId) async {
-    final res = await _json('GET', '/files/$fileId/history');
+  /// The newest versions, at most 100, or the newest of those before the revision [before].
+  Future<({List<RemoteVersion> versions, bool? versioned})> history(String fileId, {int? before}) async {
+    final res = await _json('GET', '/files/$fileId/history${before == null ? '' : '?before=$before'}');
     return (
       versions: [
         for (final v in _maps(res['versions']))

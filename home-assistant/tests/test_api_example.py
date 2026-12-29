@@ -1,6 +1,7 @@
 """Runs the example of the API documentation against a real server, and compares it with the client of the integration."""
 
 import asyncio
+import json
 import os
 import sys
 from pathlib import Path
@@ -8,8 +9,11 @@ from typing import Any
 
 import aiohttp
 from conftest import ROOT, SETUP_TOKEN, Server
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from custom_components.antasync.crypto import VaultKeys, new_device_id
+from custom_components.antasync.crypto import VaultKeys, encode_base64url, new_device_id
 
 EXAMPLE = ROOT / "server/site/docs/example.py"
 
@@ -72,3 +76,19 @@ async def test_example(server: Server, tmp_path: Path) -> None:
     assert "not-allowed" in output
     assert await run(writer, "rm", "Fotos/Grüße.jpg") == (0, "")
     assert await run(reader, "ls") == (0, "")
+
+    # A file in a shared folder has other keys. In the vault it would only be in the way.
+    folder_id = new_device_id()
+    folder_key = HKDF(SHA256(), 32, b"antasync/v1", b"folder").derive(keys.master_key)
+    nonce, place = os.urandom(12), json.dumps({"me": "Anna", "key": "eA", "path": "Holidays/Rome"}).encode()
+    sealed = nonce + AESGCM(folder_key).encrypt(nonce, place, f"antasync/v1/folder\0{folder_id}".encode())
+    folder = {"folderId": folder_id, "memberId": new_device_id(), "sealed": encode_base64url(sealed), "encName": "eA"}
+    async with (
+        aiohttp.ClientSession() as session,
+        session.post(f"{server.url}/v1/folders", json=folder, headers={"Authorization": f"Bearer {device}"}) as response,
+    ):
+        assert response.status == 201
+    code, output = await run(writer, "put", str(source), "Holidays/Rome/a.jpg")
+    assert code == 1
+    assert "shared folder" in output
+    assert await run(writer, "put", str(source), "Holidays/Romeo.jpg") == (0, "")
