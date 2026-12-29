@@ -62,5 +62,27 @@
       "code": "17585 95016 24487 77956",
       "sealed": "eyJwdWJsaWNLZXkiOiJCTjY5T3JzblpqUnFQUzFuOVRfemF3T0hxR0VwTUpwWXo4Z1BCdnZRTzRkb2JoM0Uxc2FjSkR4VjlMMnVVdzJxRmpJWC00RzNONU1VNE51OVlkclNpVVEiLCJib3giOiJVN0RSbDZNSS1UUWp4TURUZzhYSmdMQnhHSWs2NkxXVll4TGNRYTR1RGxxbmVqR0lGNmx5T3RQUHNKeVRjc2xfaVd5QTRIeUwxb1dpZTZscFRxWE1yWTBmWlZuaEN0N3pZRkFGalZubktMeVlpQzIyWVpBSHkxZ0F5MjFOLUEifQ"
     }
+  },
+  "shortCode": {
+    "code": "482-913-057",
+    "pairingId": "000102030405060708090a0b0c0d0e0f",
+    "generator": "BPfouFi2oFilxOnW8DDvjA_Yq9IzRFOPsUqi-qtK7da7eGmntTuFpDkoDQShRMNzUF6xmVr_8hnx_ZAI5l3IUTg",
+    "old": {
+      "secret": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgMi747RCDrNxBTHk03sWR9BViZOpFC3XxKAfROFkhIY2hRANCAATqWXPo02Th0WqaU9bI60cYj7VL6gZb1ONWgeIn4mWYV8Nnn6ljjcp5gqXZ0GP52R8QXEFWawxDtgYV0b2yvusQ",
+      "share": "BEUd-guX8_qtL_BnrQJKrFZpswEhMt_f4N47LnGdkPmk5IdMwjM0-90QFwDZhEhoxudt7Dwv6fgmyaB4m8_G2h4"
+    },
+    "new": {
+      "secret": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgtErMWXayL1mF040W4H7sKpoko5h8ys7Mc1qm36rDwJWhRANCAAQEFn68YZL-C9NtYJbpx_Ap6aJhGbt1W3Vlp67C2arfZipQbFhkZpe7grYSlcXO-nY7lgVfyOKplKQdS8CVp8mg",
+      "share": "BDX05GsQWcZmlV7NP9jBXV_zsYpgzxpiaQL-WiTbFiO85HxcpH8SXSHWBgszfnjVkfEk7gjUFb0wjY6WtzdTCrU"
+    },
+    "key": "UaL5DaO16_OVkEe0jTEGzmqjy76JmgkGYOW-K-HhssI",
+    "request": {
+      "json": "{\"name\":\"Phone\"}",
+      "box": "B3cPhLca3xY5h5YjFtSYzW8z8TMGRVRx35Nj9PTFPYZE3RivvQNLvVjvtxo"
+    },
+    "answer": {
+      "json": "{\"k\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"i\":\"einladung\"}",
+      "box": "fNx0d8EM7l_BnlIXqcO08kXPGLy5lqmRWH4-5Bif_d4rSork471TwXtAvIbM5MaAkcr0gYbe7JMXGSf1QaKSWvXpWv2VWXoxNDBEKWldZ4Ghkz4zV5kxza4GVb6BUx0"
+    }
   }
 }

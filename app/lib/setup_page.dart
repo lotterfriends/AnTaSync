@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:antasync_core/antasync_core.dart';
@@ -29,6 +30,7 @@ class SetupPage extends StatefulWidget {
 class _SetupPageState extends State<SetupPage> {
   var _way = _Way.join;
   final _code = TextEditingController();
+  final _pairServer = TextEditingController(text: defaultServer);
   final _server = TextEditingController(text: 'https://');
   final _token = TextEditingController();
   final _recoveryKey = TextEditingController();
@@ -37,6 +39,13 @@ class _SetupPageState extends State<SetupPage> {
   String _folder = defaultFolder;
   bool _busy = false;
   String? _error;
+
+  /// While the other device has to confirm.
+  PairingRequest? _request;
+  bool _waiting = false;
+
+  /// What a short code has brought. It works once, so it must not get lost if connecting fails afterwards.
+  ({String entered, PairingCode code})? _received;
 
   @override
   void initState() {
@@ -70,7 +79,8 @@ class _SetupPageState extends State<SetupPage> {
   @override
   void dispose() {
     widget.links?.removeListener(_openLink);
-    for (final c in [_code, _server, _token, _recoveryKey, _invite, _name]) {
+    unawaited(_request?.cancel());
+    for (final c in [_code, _pairServer, _server, _token, _recoveryKey, _invite, _name]) {
       c.dispose();
     }
     super.dispose();
@@ -111,8 +121,8 @@ class _SetupPageState extends State<SetupPage> {
     final store = widget.controller.store;
     switch (_way) {
       case _Way.join:
-        final code = _parse(() => PairingCode.decode(_code.text), 'This is not a complete pairing code.');
-        if (!await _acceptServer(code.server)) return null;
+        final code = await _pairingCode(name);
+        if (code == null) return null;
         return Vault.join(store, code: code, deviceName: name, folder: _folder);
       case _Way.create:
         final server = _parse(() => checkServerUrl(_server.text), 'The server address is not valid.');
@@ -126,6 +136,47 @@ class _SetupPageState extends State<SetupPage> {
         final code = PairingCode(server: server, masterKey: key, invite: _invite.text.trim());
         return Vault.join(store, code: code, deviceName: name, folder: _folder);
     }
+  }
+
+  /// Null if the user would rather not connect.
+  Future<PairingCode?> _pairingCode(String name) async {
+    final short = ShortCode.tryParse(_code.text);
+    if (short == null) {
+      final code = _parse(() => PairingCode.decode(_code.text), 'This is not a complete pairing code.');
+      return await _acceptServer(code.server) ? code : null;
+    }
+    final server = _parse(() => checkServerUrl(_pairServer.text), 'The server address is not valid.');
+    final entered = '$short $server';
+    if (_received case final received? when received.entered == entered) return received.code;
+    if (!await _acceptServer(server) || !mounted) return null;
+    widget.controller.store.checkFolder(_folder);
+    final request = _request = PairingRequest(server);
+    try {
+      final code = await request.send(
+        short,
+        deviceName: name,
+        onWaiting: () {
+          if (mounted) setState(() => _waiting = true);
+        },
+      );
+      _received = (entered: entered, code: code);
+      return code;
+    } on Exception {
+      // It must not be tried twice.
+      if (mounted && request.isCodeUsed) _code.clear();
+      // The user has cancelled it.
+      if (_request != request) return null;
+      rethrow;
+    } finally {
+      _request = null;
+      if (mounted) setState(() => _waiting = false);
+    }
+  }
+
+  void _cancel() {
+    final request = _request;
+    _request = null;
+    unawaited(request?.cancel());
   }
 
   T _parse<T>(T Function() parse, String message) {
@@ -218,7 +269,22 @@ class _SetupPageState extends State<SetupPage> {
                 label: const Text('Scan QR code'),
               ),
               const SizedBox(height: 16),
-              _field(_code, 'Pairing code', help: 'Starts with antasync1:', secret: true),
+              _field(
+                _code,
+                'Code',
+                help: 'The nine digits that the other device shows, or the long code that starts with antasync1:',
+                secret: true,
+              ),
+              // The long code brings its server along.
+              ListenableBuilder(
+                listenable: _code,
+                builder: (context, _) => _code.text.trimLeft().startsWith('antasync')
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.only(top: 16),
+                        child: _field(_pairServer, 'Server address', help: 'The other device shows it below the code.'),
+                      ),
+              ),
             ],
             _Way.create => [
               _field(_server, 'Server address'),
@@ -259,6 +325,16 @@ class _SetupPageState extends State<SetupPage> {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+            ),
+          if (_waiting)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                children: [
+                  Expanded(child: Text('Now confirm on the other device that “${_name.text.trim()}” may connect.')),
+                  TextButton(onPressed: _cancel, child: const Text('Cancel')),
+                ],
+              ),
             ),
           const SizedBox(height: 8),
           FilledButton(

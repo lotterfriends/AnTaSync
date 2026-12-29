@@ -224,8 +224,9 @@ Keep the password, for example in the file `.env` next to it, because every late
 1. **First device:** open the app, choose “New”, and enter the address and the setup token. If you were invited, open the link
    from the email on your phone, or paste it there. Store the recovery
    key it shows in a safe place.
-2. **Every other device:** open “Pair a device” on a connected device and scan the QR code with the camera of the
-   new one, which on a PC is the webcam. Or paste the code as text.
+2. **Every other device:** open “Pair a device” on a connected device. Choose “Pair” on the new one, enter the nine digits and
+   the address of the server, and confirm on the connected device. Both have to be online. Or scan the QR code with the camera of the
+   new device, which on a PC is the webcam, or paste it as text. The digits need an up-to-date server and app on both sides.
 3. **All devices lost:** run `node antasync-server.cjs invite` on the server and choose “Recover” in the app. You
    need the recovery key for this.
 

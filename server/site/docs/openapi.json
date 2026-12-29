@@ -1341,6 +1341,607 @@
     }
    }
   },
+  "/pairings": {
+   "post": {
+    "operationId": "createPairing",
+    "tags": [
+     "Devices"
+    ],
+    "summary": "Start pairing with a short code",
+    "description": "Replaces one of the vault that nobody has replied to. Ends after 10 minutes. How the code works is described in the protocol, under “Pairing with a short code”.",
+    "x-access": "device",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewPairing"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Pairing"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "`too-many`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/pairings/{pairingId}": {
+   "delete": {
+    "operationId": "endPairing",
+    "tags": [
+     "Devices"
+    ],
+    "summary": "End a pairing",
+    "description": "Also refuses a device that has replied.",
+    "x-access": "device",
+    "parameters": [
+     {
+      "name": "pairingId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Id of the pairing"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`not-found`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/pairings/{pairingId}/reply": {
+   "get": {
+    "operationId": "getPairingReply",
+    "tags": [
+     "Devices"
+    ],
+    "summary": "Wait for the new device",
+    "x-access": "device",
+    "parameters": [
+     {
+      "name": "pairingId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Id of the pairing"
+      }
+     },
+     {
+      "name": "wait",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0,
+       "description": "Seconds to wait if there is nothing yet, at most 50"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PairingReply"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`not-found`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/pairings/{pairingId}/answer": {
+   "put": {
+    "operationId": "answerPairing",
+    "tags": [
+     "Devices"
+    ],
+    "summary": "Hand over the key, encrypted for the new device",
+    "x-access": "device",
+    "parameters": [
+     {
+      "name": "pairingId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Id of the pairing"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PairingBox"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`not-found`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "`conflict`: no device has replied yet",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/pair/{slot}": {
+   "get": {
+    "operationId": "findPairing",
+    "tags": [
+     "Devices"
+    ],
+    "summary": "Find a pairing by the first three digits of the code",
+    "x-access": "public",
+    "security": [],
+    "parameters": [
+     {
+      "name": "slot",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9]{3}$",
+       "description": "The first three digits"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FoundPairing"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`not-found`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/pair/{pairingId}": {
+   "delete": {
+    "operationId": "withdrawFromPairing",
+    "tags": [
+     "Devices"
+    ],
+    "summary": "Withdraw as the new device",
+    "description": "With the share from the own reply.",
+    "x-access": "public",
+    "security": [],
+    "parameters": [
+     {
+      "name": "pairingId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Id of the pairing"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PairingWithdrawal"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`not-found`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/pair/{pairingId}/reply": {
+   "put": {
+    "operationId": "replyToPairing",
+    "tags": [
+     "Devices"
+    ],
+    "summary": "Reply as the new device",
+    "description": "Works once for each pairing.",
+    "x-access": "public",
+    "security": [],
+    "parameters": [
+     {
+      "name": "pairingId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Id of the pairing"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PairingMessage"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`not-found`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "`conflict`: there is already another reply",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/pair/{pairingId}/answer": {
+   "get": {
+    "operationId": "getPairingAnswer",
+    "tags": [
+     "Devices"
+    ],
+    "summary": "Wait until the user agrees on the other device",
+    "description": "`not-found` means that they refused, that the code was wrong, or that the time is over.",
+    "x-access": "public",
+    "security": [],
+    "parameters": [
+     {
+      "name": "pairingId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Id of the pairing"
+      }
+     },
+     {
+      "name": "wait",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0,
+       "description": "Seconds to wait if there is nothing yet, at most 50"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PairingAnswer"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`not-found`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/devices": {
    "get": {
     "operationId": "listDevices",
@@ -4205,6 +4806,155 @@
       "type": "integer",
       "format": "int64",
       "description": "End of the invite, in milliseconds since 1970 (UTC)"
+     }
+    }
+   },
+   "NewPairing": {
+    "type": "object",
+    "required": [
+     "pairingId",
+     "share"
+    ],
+    "properties": {
+     "pairingId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "Id of the pairing, chosen by the device that shows the code"
+     },
+     "share": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{87}$",
+      "description": "Message of the key exchange, a point on P-256"
+     }
+    }
+   },
+   "Pairing": {
+    "type": "object",
+    "required": [
+     "slot",
+     "expiresAt"
+    ],
+    "properties": {
+     "slot": {
+      "type": "string",
+      "pattern": "^[0-9]{3}$",
+      "description": "The first three digits of the code"
+     },
+     "expiresAt": {
+      "type": "integer",
+      "format": "int64",
+      "description": "End of the code, in milliseconds since 1970 (UTC)"
+     }
+    }
+   },
+   "FoundPairing": {
+    "type": "object",
+    "required": [
+     "pairingId",
+     "share"
+    ],
+    "properties": {
+     "pairingId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "Id of the pairing, chosen by the device that shows the code"
+     },
+     "share": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{87}$",
+      "description": "Message of the key exchange, a point on P-256"
+     }
+    }
+   },
+   "PairingMessage": {
+    "type": "object",
+    "required": [
+     "share",
+     "box"
+    ],
+    "properties": {
+     "share": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{87}$",
+      "description": "Message of the key exchange, a point on P-256"
+     },
+     "box": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Encrypted for the other device"
+     }
+    }
+   },
+   "PairingWithdrawal": {
+    "type": "object",
+    "required": [
+     "share"
+    ],
+    "properties": {
+     "share": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{87}$",
+      "description": "Message of the key exchange, a point on P-256"
+     }
+    }
+   },
+   "PairingReply": {
+    "type": "object",
+    "required": [
+     "reply"
+    ],
+    "properties": {
+     "reply": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "required": [
+       "share",
+       "box"
+      ],
+      "properties": {
+       "share": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{87}$",
+        "description": "Message of the key exchange, a point on P-256"
+       },
+       "box": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]+$",
+        "description": "Encrypted for the other device"
+       }
+      },
+      "description": "Null as long as there is none"
+     }
+    }
+   },
+   "PairingBox": {
+    "type": "object",
+    "required": [
+     "box"
+    ],
+    "properties": {
+     "box": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Encrypted for the other device"
+     }
+    }
+   },
+   "PairingAnswer": {
+    "type": "object",
+    "required": [
+     "box"
+    ],
+    "properties": {
+     "box": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Null as long as there is none"
      }
     }
    },

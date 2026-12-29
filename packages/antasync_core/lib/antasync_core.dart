@@ -3,6 +3,7 @@ library;
 
 export 'src/api.dart'
     show ApiException, AuthException, NotApprovedException, OfflineException, StorageUsage, checkServerUrl, isPlainHttp;
+export 'src/code_pairing.dart' hide cleanDeviceName;
 export 'src/config.dart';
 export 'src/crypto.dart' show VaultKeys, DecryptionException, decodeRecoveryKey;
 export 'src/engine.dart';

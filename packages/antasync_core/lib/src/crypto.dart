@@ -31,6 +31,12 @@ Uint8List randomBytes(int length) =>
 
 String encodeHex(List<int> bytes) => bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
+/// Throws a [FormatException] if [text] is not hexadecimal.
+Uint8List decodeHex(String text) {
+  if (text.length.isOdd || !RegExp(r'^[0-9a-f]*$').hasMatch(text)) throw const FormatException('Not hexadecimal');
+  return Uint8List.fromList([for (var i = 0; i < text.length; i += 2) int.parse(text.substring(i, i + 2), radix: 16)]);
+}
+
 String encodeBase64Url(List<int> bytes) => base64Url.encode(bytes).replaceAll('=', '');
 
 Uint8List decodeBase64Url(String text) => base64Url.decode(base64Url.normalize(text));

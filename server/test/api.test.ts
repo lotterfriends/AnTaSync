@@ -124,6 +124,26 @@ test('the server does what the documentation says', async () => {
   const { invite } = await documented(201, 'POST', '/invites', token);
   const second = await documented(201, 'POST', '/join', undefined, { invite, vaultId, deviceId: hex(), encName: 'eA' });
   await documented(403, 'POST', '/join', undefined, { invite, vaultId, deviceId: hex(), encName: 'eA' });
+
+  const point = Buffer.alloc(65, 4).toString('base64url');
+  const pairingId = hex();
+  const { slot } = await documented(201, 'POST', '/pairings', token, { pairingId, share: point });
+  await documented(200, 'GET', `/pair/${slot}`);
+  await documented(200, 'GET', `/pairings/${pairingId}/reply`, token);
+  await documented(409, 'PUT', `/pairings/${pairingId}/answer`, token, { box: 'eA' });
+  await documented(204, 'PUT', `/pair/${pairingId}/reply`, undefined, { share: point, box: 'eA' });
+  await documented(409, 'PUT', `/pair/${pairingId}/reply`, undefined, { share: point, box: 'eQ' });
+  await documented(200, 'GET', `/pairings/${pairingId}/reply`, token);
+  await documented(200, 'GET', `/pair/${pairingId}/answer`);
+  await documented(204, 'PUT', `/pairings/${pairingId}/answer`, token, { box: 'eA' });
+  await documented(200, 'GET', `/pair/${pairingId}/answer`);
+  await documented(204, 'DELETE', `/pairings/${pairingId}`, token);
+  await documented(404, 'GET', `/pair/${pairingId}/answer`);
+  await documented(201, 'POST', '/pairings', token, { pairingId, share: point });
+  await documented(204, 'PUT', `/pair/${pairingId}/reply`, undefined, { share: point, box: 'eA' });
+  await documented(204, 'DELETE', `/pair/${pairingId}`, undefined, { share: point });
+  await documented(404, 'DELETE', `/pair/${pairingId}`, undefined, { share: point });
+
   const key = await documented(201, 'POST', '/keys', token, { deviceId: hex(), encName: 'eA', access: 'write', expiresAt: Date.now() + HOUR });
   await documented(400, 'POST', '/keys', token, { deviceId: hex(), encName: 'eA', access: 'all', expiresAt: null });
   await documented(200, 'GET', '/key', key.token);
