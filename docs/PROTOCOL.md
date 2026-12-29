@@ -103,6 +103,40 @@ registers with `POST /v1/join`. The code contains the master key. Clients must
 therefore never accept it from a link or another app unless the user started
 that themselves.
 
+### Pairing with a short code
+
+Instead of the long code, the device in the vault can show nine digits such as `482-913-057`. The first three
+only tell the server which devices belong together. Both use the other six for CPace, a key exchange in which the server, or anyone else, has exactly one guess. The long code goes over
+the server afterwards, encrypted with the key that comes out of it. The user confirms on the device in the vault.
+
+The suite is `CPACE-P256_XMD:SHA-256_SSWU_NU_-SHA256` of
+[draft-irtf-cfrg-cpace](https://datatracker.ietf.org/doc/draft-irtf-cfrg-cpace/), with the device in the vault as the initiator (A)
+and the new one as the responder (B):
+
+- `PRS` is the last six digits as text, `CI` is `"antasync/v1/pair"`, `ADa` and `ADb` are empty.
+- `sid` is 16 random bytes that A chooses for each code. As 32 lowercase hex characters they are the `pairingId`.
+- `Ya` and `Yb` are uncompressed points of 65 bytes, `share` in the requests is their `b64u`. A share that is not on the curve ends
+  the pairing.
+
+The result is the key `ISK`, from which two keys follow with the HKDF above:
+
+    request = b64u(seal(HKDF(ISK, "pair-request"), json, aad = "antasync/v1/pair-request" ‖ 0x00 ‖ pairingId))
+    answer  = b64u(seal(HKDF(ISK, "pair-answer"),  json, aad = "antasync/v1/pair-answer"  ‖ 0x00 ‖ pairingId))
+
+1. A picks the last six digits at random, and starts with `POST /pairings`. The server answers with the `slot`, the first three
+   digits, and A shows all nine. The server must never see the last six.
+2. B asks for the slot with `GET /pair/:slot`, computes the key, and sends `PUT /pair/:pairingId/reply` with its share and, as `box`, the
+   request `{"name": name of the device}`.
+3. A waits for it with `GET /pairings/:pairingId/reply`. If the box does not decrypt, the code was wrong: A ends the pairing with
+   `DELETE`. **It must not look at a second reply to the same code**, because each one is a guess.
+4. A shows the name and asks the user. Only then it creates an invite and sends `PUT /pairings/:pairingId/answer` with the answer
+   `{"k": b64u(master key), "i": invite}`. If the user refuses, it is `DELETE`.
+5. B waits for the answer with `GET /pair/:pairingId/answer`, and continues with `POST /join` as with the long code. If the answer does not
+   decrypt, B stops.
+
+A pairing ends after 10 minutes, or 5 minutes after the reply if that is later. The server takes one reply for each, and gives the slot free with it. It
+keeps one pairing for each vault, and none across a restart. A server that is too old answers `POST /pairings` with 404 and `GET /pair/:slot` with 401.
+
 **Recovery key:** Base32 (RFC 4648, without `=`) of `master key ‖ first 2 bytes of SHA-256(master key)`, in
 groups of 5 characters separated by `-`.
 
@@ -150,7 +184,7 @@ Clients should only make a link if their files match the current versions on the
 
 ## Server API
 
-All paths start with `/v1`. Except for `health`, `join` and `shared`, requests carry the header
+All paths start with `/v1`. Except for `health`, `join`, `shared` and `pair`, requests carry the header
 `Authorization: Bearer <token>`. Bodies are JSON, except for chunks. Clients only use HTTPS (exceptions: the
 local machine, or explicit consent of the user) and do not follow redirects.
 
@@ -162,6 +196,13 @@ The requests for shared folders are described [below](#shared-folders).
 | `POST /vaults`                        | `{vaultId, deviceId, encName}`         | 201 `{deviceId, token}`. The bearer token is the setup token, or the code of an invitation. Such a code works once |
 | `POST /join`                          | `{invite, vaultId, deviceId, encName}` | 201 `{deviceId, token}`                                            |
 | `POST /invites`                       |                                        | 201 `{invite, expiresAt}`                                          |
+| `POST /pairings`                      | `{pairingId, share}`                   | 201 `{slot, expiresAt}`. For a [short code](#pairing-with-a-short-code). Replaces an earlier one of the vault |
+| `GET /pairings/:pairingId/reply?wait=S` |                                      | `{reply: {share, box}}`, or null as long as there is none          |
+| `PUT /pairings/:pairingId/answer`     | `{box}`                                | 204                                                                |
+| `DELETE /pairings/:pairingId`         |                                        | 204. Ends the pairing                                              |
+| `GET /pair/:slot`                     |                                        | `{pairingId, share}`                                               |
+| `PUT /pair/:pairingId/reply`          | `{share, box}`                         | 204. Once for each pairing, 409 `conflict` afterwards              |
+| `GET /pair/:pairingId/answer?wait=S`  |                                        | `{box}`, or null as long as there is none                          |
 | `POST /keys`                          | `{deviceId, encName, access, expiresAt}` | 201 `{deviceId, token}`. Creates a key for a program, see below  |
 | `GET /key`                            |                                        | `{vaultId, deviceId, access, expiresAt}`: what the own token is good for |
 | `GET /devices`                        |                                        | `{devices: [{deviceId, encName, createdAt, lastSeen, browser, access, expiresAt}]}` |
@@ -194,12 +235,12 @@ Errors have the form `{error: "<code>"}`:
 | 403    | `not-allowed`    | The token is a key that is not good for this                     |
 | 404    | `not-found`      |                                                                  |
 | 404    | `unknown-file`   | `PUT /files/:fileId/versioned`: the vault has never had the file |
-| 409    | `conflict`       | `baseRev` is not current, `rev` names the current revision       |
+| 409    | `conflict`       | `baseRev` is not current, `rev` names the current revision. For a short code: there is already another reply, or none yet |
 | 409    | `vault-exists`   |                                                                  |
 | 409    | `device-exists`  | The device id is taken. The invite stays valid                   |
 | 409    | `share-exists`   | There is already a link with this id                             |
 | 409    | `rolled-back`    | The cursor comes from a history that the server no longer has    |
-| 409    | `too-many`       | The vault has 50 keys already                                    |
+| 409    | `too-many`       | The vault has 50 keys already, or 1,000 short codes are in use   |
 | 413    | `too-large`      |                                                                  |
 | 422    | `missing-chunks` | `missing` names chunks that still have to be uploaded            |
 | 429    | `too-many-requests` | Only for keys. `Retry-After` has the seconds to wait          |

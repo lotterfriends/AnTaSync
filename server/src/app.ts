@@ -24,6 +24,7 @@ import { createFolders, followers, isFileRequest } from './folders.ts';
 import { cleanCode } from './invitation.ts';
 import { createKey, createKeyGuard } from './keys.ts';
 import { Mail } from './mail.ts';
+import { createPairings } from './pairings.ts';
 import { handleShares } from './shares.ts';
 import type { Site } from './site.ts';
 import { DeviceExistsError, QuotaError, UserLimitError, type ChangePage, type Device, type Store } from './store.ts';
@@ -81,6 +82,7 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
 
   const admin = adminPassword === undefined ? undefined : createAdmin(store, adminPassword, notify, mail ?? new Mail(store), { log, legal });
   const folders = createFolders(store, mail, publicUrl, notify);
+  const pairings = createPairings(watchVaults, notify);
   const guard = createKeyGuard(requestsPerMinute);
   const account = mail && createAccount(store, mail, notify, watchVaults);
 
@@ -130,6 +132,7 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
     }
 
     if (parts[1] === 'shared' && req.method === 'GET') return handleShared(req, res, parts);
+    if (parts[1] === 'pair') return pairings.forNewDevice(req, res, parts.slice(2), url.searchParams);
 
     if (admin && parts[1] === 'admin') return admin(req, res, parts.slice(2));
     if (account && parts[1] === 'account') return account(req, res, parts.slice(2), url.searchParams);
@@ -204,6 +207,8 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
       if (!invite) throw new HttpError(401, 'unauthorized');
       return sendJson(res, 201, invite);
     }
+
+    if (parts[1] === 'pairings') return pairings.forDevice(req, res, parts.slice(2), vaultId, url.searchParams);
 
     // With the id of the vault, a program can check that it was given the right recovery key.
     if (route === 'GET /v1/key') return sendJson(res, 200, { vaultId, deviceId, access, expiresAt });

@@ -6,13 +6,27 @@ The server, whoever runs it, and anyone who gets hold of its disk or backups sho
 files nor to change them unnoticed.
 
 - The master key (256 bits, random) is created on the first device. It only goes to other devices, through a
-  pairing code, and never to the server. The one place where a user can also enter it is described under “The page for users”. There is no password that could be guessed.
+  pairing code or encrypted after entering a [short code](#pairing-with-a-short-code), and never to the server in a form it can read. The one place where a user can also enter it is described under “The page for users”. There is no password that could be guessed.
 - Contents, file names, folders, times and device names are encrypted with AES-256-GCM.
 - Encrypted metadata is bound to its file and revision, chunks are bound to their content. Clients reject
   swapped, altered or outdated versions.
 - The encrypted name of a device is bound to the id of the device, so that the server cannot swap names.
 - File paths from the server cannot lead out of the synced folder, not even through symbolic links.
 - The server stores access tokens only as SHA-256 hashes.
+
+## Pairing with a short code
+
+- The nine digits are random and do not contain the key. The devices use them for a key exchange (CPace) that nobody can listen in on,
+  and the key of the vault goes over the server encrypted with the result.
+- The server knows the first three digits, by which the devices find each other. **For the other six it has one guess in a million for
+  each code**, also if it is manipulated and passes on messages of its own. It cannot try codes afterwards with what it recorded.
+- A code works for one try and for 10 minutes. After a wrong one, the user has to ask for a new code.
+- The device in the vault shows the name of the new one, and nothing is handed over before the user agrees. Only agree if you just entered
+  the code yourself, and refuse if the new device reports a problem at that moment. Do not tell the code to anyone: whoever has it can
+  pick any name.
+- On the other side, whoever guesses right could give the new device a vault of their own. So only enter a code for
+  a server you trust.
+- Someone who keeps trying numbers can use up codes of others, though not get in. The QR code works regardless.
 
 ## Shared folders
 
@@ -147,7 +161,7 @@ An operator can turn on a page where users sign in with their email address and 
   excluded from backups. Disk and phone should be encrypted.
 - **Devices that were locked out** lose access to the server, together with all open pairing codes, but still know the key. If a device and its key
   fell into the hands of someone who can also get at the server data, create a new vault.
-- **Pairing code and recovery key.** Anyone with the recovery key and the server data can read everything.
+- **Long pairing code (QR code) and recovery key.** Anyone with the recovery key and the server data can read everything.
 - **Connections without TLS.** The files stay encrypted, but the access token can be read on the way. The
   clients warn about this.
 

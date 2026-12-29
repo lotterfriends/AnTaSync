@@ -11,11 +11,12 @@ AnTaSync: end-to-end encrypted file sync
 
   antasync create --server URL --folder FOLDER   Create a new vault (asks for the setup token
                                                  or the code of an invitation)
-  antasync join --folder FOLDER                  Join a vault (asks for the pairing code)
+  antasync join --folder FOLDER                  Join a vault (asks for the pairing code;
+                                                 a short one also needs --server)
   antasync recover --server URL --folder FOLDER  Join a vault with the recovery key
   antasync run                                   Keep syncing until Ctrl+C
   antasync sync                                  Sync once
-  antasync pair                                  Pair another device (shows a QR code)
+  antasync pair                                  Pair another device (shows a QR code and a short code)
   antasync devices                               List the devices
   antasync remove DEVICE-ID                      Lock a device out
   antasync history PATH                          Show the versions of a file
@@ -97,6 +98,15 @@ Future<void> main(List<String> arguments) async {
         'Not all files of the folder are on this device, see "antasync sync". To leave anyway, add --force.',
       SharingProblem.unsupported => 'The server does not support shared folders yet. Please update it.',
     });
+  } on PairingException catch (e) {
+    _fail(switch (e.problem) {
+      PairingProblem.unknownCode =>
+        'The server does not know this code. Check the first three digits and the address of the server, or make a new '
+            'code: each one works once, and for 10 minutes.',
+      PairingProblem.wrongCode => 'The code was wrong. Make a new one and try again.',
+      PairingProblem.ended => 'The other device refused, the code was wrong, or the time is over. Make a new code.',
+      PairingProblem.unsupported => 'The server does not support short codes yet. Use the QR code or the long code.',
+    });
   } on Exception catch (e) {
     final status = statusForError(e, null);
     _fail(status == null ? '$e' : _describe(status));
@@ -127,6 +137,8 @@ Future<void> _run(ArgResults args) async {
       _printQr(code);
       stdout.writeln('$code\n\nValid until ${_time(pairing.expiresAt)}, for one device only.');
       stdout.writeln('The code contains the key to your files. Do not share it.');
+      // A script only wants the code above.
+      if (stdin.hasTerminal && stdout.hasTerminal) await _offerShortCode(vault);
     case 'devices':
       for (final d in await vault.devices()) {
         stdout.writeln('${d.id}  ${d.name}${d.isThis ? ' (this device)' : ''}, last seen ${_time(d.lastSeen)}');
@@ -345,6 +357,31 @@ void _printUsage(StorageUsage usage) {
 String _argument(List<String> rest, int index, String name) =>
     index < rest.length ? rest[index] : throw _UserError('Missing: $name');
 
+/// Lets someone type a few digits instead of the long code. Stays until they did.
+Future<void> _offerShortCode(Vault vault) async {
+  final PairingOffer offer;
+  try {
+    offer = await vault.offerPairing();
+  } on Exception {
+    stderr.writeln('\nThe server offers no short code at the moment. The codes above work without it.');
+    return;
+  }
+  stdout.writeln(
+    '\nOr enter this short code on the other device, with the server ${vault.config.server}:\n\n  ${offer.code}\n\n'
+    'Valid until ${_time(offer.expiresAt)}. Waiting for the other device, end with Ctrl+C. The codes above also work without '
+    'waiting.',
+  );
+  final name = await offer.request();
+  stdout.write('“$name” wants to connect. It gets the key to all your files. Is that your device? [y/N] ');
+  final answer = stdin.readLineSync(encoding: utf8)?.trim().toLowerCase();
+  if (answer != 'y' && answer != 'yes') {
+    await offer.cancel();
+    throw _UserError('Refused.');
+  }
+  await offer.accept();
+  stdout.writeln('“$name” has the key now, and is connecting. See "antasync devices".');
+}
+
 Future<void> _setUp(String command, ArgResults args, ConfigStore store) async {
   if (store.load() != null) throw _UserError('This device is already set up. Sign out with "antasync leave".');
   final folder = args.option('folder') ?? (throw _UserError('Missing: --folder'));
@@ -378,8 +415,22 @@ Future<void> _setUp(String command, ArgResults args, ConfigStore store) async {
         'files on the server are lost.\n\nContinue with "antasync run" and "antasync pair".',
       );
     case 'join':
-      final code = PairingCode.decode(_ask('Pairing code'));
-      checkTls(code.server);
+      final text = _ask('Pairing code');
+      final short = ShortCode.tryParse(text);
+      final PairingCode code;
+      if (short == null) {
+        code = PairingCode.decode(text);
+        checkTls(code.server);
+      } else {
+        final url = checkServerUrl(args.option('server') ?? defaultServer);
+        checkTls(url);
+        store.checkFolder(p.normalize(p.absolute(folder)));
+        code = await PairingRequest(url).send(
+          short,
+          deviceName: name,
+          onWaiting: () => stdout.writeln('Now confirm on the other device that “$name” may connect …'),
+        );
+      }
       await Vault.join(store, code: code, deviceName: name, folder: folder);
       stdout.writeln('Connected to ${code.server}. Continue with "antasync run".');
     case 'recover':

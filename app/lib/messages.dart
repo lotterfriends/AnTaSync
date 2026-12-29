@@ -14,6 +14,16 @@ String describeError(Object error) => switch (error) {
   AuthException() => 'The server refused access.',
   NotApprovedException(:final shortVaultId) =>
     'The operator of the server has to approve you first. Name them your vault: $shortVaultId.',
+  PairingException(:final problem) => switch (problem) {
+    PairingProblem.unknownCode =>
+      'The server does not know this code. Check the first digits and the address of the server, or make a new code on '
+          'the other device. Each one works once, and for 10 minutes.',
+    PairingProblem.wrongCode => 'The code was wrong. Please make a new one and try again.',
+    PairingProblem.ended =>
+      'The code was wrong, the other device refused, or the time is over. Please make a new code there.',
+    PairingProblem.unsupported =>
+      'The server does not support short codes yet. Please scan the QR code, or paste the long code.',
+  },
   NotSyncedException(:final path) => 'Not in sync yet: $path. Please try again when it is.',
   LinkToSharedException() => 'Links do not work with shared folders yet, or with folders that contain one.',
   NotOnServerException() => 'The server does not have this file.',

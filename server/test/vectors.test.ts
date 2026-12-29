@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createDecipheriv, createHash, createHmac, createPrivateKey, createPublicKey, diffieHellman, hkdfSync } from 'node:crypto';
+import { createDecipheriv, createECDH, createHash, createHmac, createPrivateKey, createPublicKey, diffieHellman, hkdfSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
@@ -105,4 +105,60 @@ test('links for downloads', async () => {
   await assert.rejects(vault.openShareInfo(v.chunk.id, v.share.info.sealed));
   assert.equal(parseSecret(new URL(v.share.link).hash.slice(0, -1)), undefined);
   assert.equal(parseSecret(''), undefined);
+});
+
+/** The generator of CPACE-P256_XMD:SHA-256_SSWU_NU_-SHA256, with the formulas of RFC 9380 as they are written there. */
+function generator(code: string, context: string, sid: Buffer): Buffer {
+  const p = 2n ** 256n - 2n ** 224n + 2n ** 192n + 2n ** 96n - 1n;
+  const [a, z] = [-3n, -10n];
+  const b = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn;
+  const mod = (n: bigint): bigint => ((n % p) + p) % p;
+  const power = (n: bigint, e: bigint): bigint => {
+    let result = 1n;
+    for (n = mod(n); e > 0n; e >>= 1n, n = mod(n * n)) if (e & 1n) result = mod(result * n);
+    return result;
+  };
+  const inverse = (n: bigint): bigint => power(n, p - 2n);
+  const number = (data: Buffer): bigint => BigInt(`0x${data.toString('hex')}`);
+  const sha = (...parts: (Buffer | string | number[])[]): Buffer => createHash('sha256').update(Buffer.concat(parts.map((part) => Buffer.from(part as string)))).digest();
+
+  const dsi = 'CPaceP256_XMD:SHA-256_SSWU_NU_';
+  const parts = [dsi, code, Buffer.alloc(64 - code.length - 1 - dsi.length - 1 - 1), context, sid];
+  const message = Buffer.concat(parts.flatMap((part) => [Buffer.from([part.length]), Buffer.from(part as string)]));
+  const tag = Buffer.from(`${dsi}_DST${String.fromCharCode(dsi.length + 4)}`);
+  const b0 = sha(Buffer.alloc(64), message, [0, 48, 0], tag);
+  const b1 = sha(b0, [1], tag);
+  const b2 = sha([...b0].map((byte, i) => byte ^ b1[i]!), [2], tag);
+  const u = mod(number(Buffer.concat([b1, b2]).subarray(0, 48)));
+
+  const g = (x: bigint): bigint => mod(x ** 3n + a * x + b);
+  const x1 = mod(-b * inverse(a) * (1n + inverse(z * z * u ** 4n + z * u * u)));
+  const x = power(g(x1), (p - 1n) / 2n) === 1n ? x1 : mod(z * u * u * x1);
+  const y = power(g(x), (p + 1n) / 4n);
+  const signed = y % 2n === u % 2n ? y : p - y;
+  return Buffer.from(`04${x.toString(16).padStart(64, '0')}${signed.toString(16).padStart(64, '0')}`, 'hex');
+}
+
+test('pairing with a short code', () => {
+  const { code, pairingId, old, new: young, request, answer, ...expected } = v.shortCode;
+  const sid = Buffer.from(pairingId, 'hex');
+  const secretOf = (side: { secret: string }): ReturnType<typeof createECDH> => {
+    const ecdh = createECDH('prime256v1');
+    const { d } = createPrivateKey({ key: bytes(side.secret), format: 'der', type: 'pkcs8' }).export({ format: 'jwk' });
+    ecdh.setPrivateKey(bytes(d!));
+    return ecdh;
+  };
+  const start = generator(code.replaceAll('-', '').slice(3), 'antasync/v1/pair', sid);
+  assert.equal(start.toString('base64url'), expected.generator);
+  for (const [mine, theirs] of [[old, young], [young, old]]) {
+    const secret = secretOf(mine);
+    assert.deepEqual(secret.computeSecret(start), bytes(mine.share).subarray(1, 33));
+    const parts = [Buffer.from('CPaceP256_XMD:SHA-256_SSWU_NU__ISK'), sid, secret.computeSecret(bytes(theirs.share)), bytes(old.share), Buffer.alloc(0), bytes(young.share), Buffer.alloc(0)];
+    const hash = createHash('sha256');
+    for (const part of parts) hash.update(Buffer.from([part.length])).update(part);
+    assert.equal(hash.digest('base64url'), expected.key);
+  }
+  const key = bytes(expected.key);
+  assert.equal(open(derive('pair-request', 32, key), bytes(request.box), `antasync/v1/pair-request\0${pairingId}`).toString(), request.json);
+  assert.equal(open(derive('pair-answer', 32, key), bytes(answer.box), `antasync/v1/pair-answer\0${pairingId}`).toString(), answer.json);
 });

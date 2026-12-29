@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 
 import 'api.dart';
+import 'code_pairing.dart';
 import 'config.dart';
 import 'crypto.dart';
 import 'engine.dart';
@@ -139,6 +140,11 @@ class Vault {
       expiresAt: invite.expiresAt,
     );
   }
+
+  /// Shows a short code instead, with which the other device asks for the same. Throws a [PairingException] if the server is
+  /// too old for that.
+  Future<PairingOffer> offerPairing() =>
+      PairingOffer.start(Api(config.server, config.token), () async => (await createPairingCode()).code);
 
   Future<List<VaultDevice>> devices() async => [
     for (final d in await _api.devices())

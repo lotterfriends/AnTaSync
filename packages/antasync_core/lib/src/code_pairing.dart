@@ -1,0 +1,245 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'api.dart';
+import 'cpace.dart';
+import 'crypto.dart';
+import 'pairing.dart';
+
+/// The server that the apps suggest.
+const defaultServer = 'https://antasync.de';
+
+enum PairingProblem {
+  /// There is no such code (any more).
+  unknownCode,
+
+  /// Something else than the code was entered on the other device.
+  wrongCode,
+
+  /// The other device refused, or it took too long.
+  ended,
+
+  /// The server is too old for short codes.
+  unsupported,
+}
+
+class PairingException implements Exception {
+  PairingException(this.problem);
+  final PairingProblem problem;
+  @override
+  String toString() => 'PairingException: ${problem.name}';
+}
+
+/// The nine digits that a user reads on one device and types on the other. The server only gets to know the first three,
+/// by which the devices find each other.
+class ShortCode {
+  const ShortCode._(this.slot, this.secret);
+
+  /// Everything but the digits is ignored. Null if there are not nine of them.
+  static ShortCode? tryParse(String text) {
+    if (!RegExp(r'^[\d\s-]+$').hasMatch(text)) return null;
+    final digits = text.replaceAll(RegExp(r'\D'), '');
+    return digits.length == 9 ? ShortCode._(digits.substring(0, 3), digits.substring(3)) : null;
+  }
+
+  final String slot, secret;
+
+  @override
+  String toString() => '$slot-${secret.substring(0, 3)}-${secret.substring(3)}';
+}
+
+const _context = 'antasync/v1/pair';
+
+typedef _Keys = ({Uint8List request, Uint8List answer});
+
+Future<_Keys> _keys(CPace mine, String theirs, {required String initiator, required String responder}) async {
+  final key = await mine.key(
+    theirs: decodeBase64Url(theirs),
+    initiator: decodeBase64Url(initiator),
+    responder: decodeBase64Url(responder),
+  );
+  return (
+    request: await deriveBytes(key, utf8.encode('pair-request')),
+    answer: await deriveBytes(key, utf8.encode('pair-answer')),
+  );
+}
+
+String _requestContext(String id) => 'antasync/v1/pair-request\u0000$id';
+String _answerContext(String id) => 'antasync/v1/pair-answer\u0000$id';
+
+/// Waits for something from the other device. Short interruptions of the connection do not matter.
+Future<T> _waitFor<T extends Object>(Future<T?> Function() ask, bool Function() isClosed) async {
+  final offline = Stopwatch();
+  while (true) {
+    if (isClosed()) throw PairingException(PairingProblem.ended);
+    try {
+      final found = await ask();
+      if (found != null) return found;
+      offline
+        ..stop()
+        ..reset();
+    } on OfflineException {
+      if (isClosed() || offline.elapsed > const Duration(minutes: 1)) rethrow;
+      offline.start();
+    } on ApiException catch (e) {
+      throw e.status == 404 ? PairingException(PairingProblem.ended) : e;
+    }
+    await Future<void>.delayed(const Duration(seconds: 1));
+  }
+}
+
+/// A short code that this device shows, to bring another one into the vault.
+class PairingOffer {
+  PairingOffer._(this._api, this._exchange, this._id, this.code, this.expiresAt, this._createCode);
+
+  final Api _api;
+  final CPace _exchange;
+  final String _id;
+  final ShortCode code;
+  final DateTime expiresAt;
+  final Future<PairingCode> Function() _createCode;
+  _Keys? _shared;
+  bool _closed = false;
+
+  /// Takes over [api], which has to be signed in.
+  static Future<PairingOffer> start(Api api, Future<PairingCode> Function() createCode) async {
+    try {
+      final secret = '${Random.secure().nextInt(1000000)}'.padLeft(6, '0');
+      final sid = randomBytes(16);
+      final id = encodeHex(sid);
+      final exchange = await CPace.start(code: secret, context: _context, sid: sid);
+      final (:slot, :expiresAt) = await api.createPairing(id, encodeBase64Url(exchange.share));
+      final code = ShortCode.tryParse('$slot$secret');
+      if (code == null) throw ApiException(200, 'not-antasync');
+      return PairingOffer._(api, exchange, id, code, expiresAt, createCode);
+    } on ApiException catch (e) {
+      api.close();
+      throw e.status == 404 ? PairingException(PairingProblem.unsupported) : e;
+    } on Object {
+      api.close();
+      rethrow;
+    }
+  }
+
+  /// Waits until the code was entered somewhere, and returns the name of that device. It gets nothing before [accept].
+  Future<String> request() async {
+    final reply = await _waitFor(() => _api.pairingReply(_id), () => _closed);
+    try {
+      final keys = await _keys(
+        _exchange,
+        reply.share,
+        initiator: encodeBase64Url(_exchange.share),
+        responder: reply.share,
+      );
+      final json = jsonDecode(await open(keys.request, reply.box, _requestContext(_id))) as Map<String, Object?>;
+      final name = cleanDeviceName(json['name'] as String);
+      _shared = keys;
+      return name;
+    } on Object {
+      // One guess is all that a code allows, so it ends here.
+      await cancel();
+      throw PairingException(PairingProblem.wrongCode);
+    }
+  }
+
+  /// Hands the key of the vault to the device from [request].
+  Future<void> accept() async {
+    final code = await _createCode();
+    final json = jsonEncode({'k': encodeBase64Url(code.masterKey), 'i': code.invite});
+    try {
+      await _api.answerPairing(_id, await seal(_shared!.answer, json, _answerContext(_id)));
+    } on ApiException catch (e) {
+      throw e.status == 404 ? PairingException(PairingProblem.ended) : e;
+    }
+  }
+
+  /// Ends the waiting on this device. After [accept], the other one still gets its answer.
+  void close() {
+    _closed = true;
+    _api.close();
+  }
+
+  /// Makes the code useless, and refuses a device that has already entered it.
+  Future<void> cancel() async {
+    if (_closed) return;
+    try {
+      await _api.endPairing(_id);
+    } on Exception {
+      // It ends on its own soon.
+    } finally {
+      close();
+    }
+  }
+}
+
+/// What someone calls their device, without anything that could confuse a terminal or a dialog.
+String cleanDeviceName(String name) {
+  final clean = name.replaceAll(RegExp(r'[\p{C}\p{Z}]+', unicode: true), ' ').trim();
+  if (clean.isEmpty) return 'Unknown device';
+  return clean.runes.length <= 60 ? clean : '${String.fromCharCodes(clean.runes.take(60))}…';
+}
+
+/// Gets into a vault with a short code that another device shows.
+class PairingRequest {
+  PairingRequest(this.server) : _api = Api(server);
+
+  final Uri server;
+  final Api _api;
+  bool _closed = false;
+
+  /// Returns what a [PairingCode] brings, once the user agrees on the other device. [onWaiting] tells that it is their turn.
+  Future<PairingCode> send(ShortCode code, {required String deviceName, void Function()? onWaiting}) async {
+    try {
+      await _api.checkHealth();
+      final (:id, :share) = await _find(code.slot);
+      final CPace exchange;
+      final _Keys keys;
+      try {
+        exchange = await CPace.start(code: code.secret, context: _context, sid: decodeHex(id));
+        keys = await _keys(exchange, share, initiator: share, responder: encodeBase64Url(exchange.share));
+      } on FormatException {
+        throw ApiException(200, 'not-antasync');
+      }
+      final box = await seal(keys.request, jsonEncode({'name': deviceName}), _requestContext(id));
+      try {
+        await _api.replyToPairing(id, encodeBase64Url(exchange.share), box);
+      } on ApiException catch (e) {
+        throw e.status == 404 || e.status == 409 ? PairingException(PairingProblem.unknownCode) : e;
+      }
+      onWaiting?.call();
+      final answer = await _waitFor(() => _api.pairingAnswer(id), () => _closed);
+      try {
+        final json = jsonDecode(await open(keys.answer, answer, _answerContext(id))) as Map<String, Object?>;
+        final key = decodeBase64Url(json['k'] as String);
+        if (key.length != 32) throw const FormatException('Wrong key length');
+        return PairingCode(server: server, masterKey: key, invite: json['i'] as String);
+      } on Object {
+        throw PairingException(PairingProblem.wrongCode);
+      }
+    } on StateError {
+      // What the client says when [close] was faster than the next request.
+      throw PairingException(PairingProblem.ended);
+    } finally {
+      close();
+    }
+  }
+
+  Future<({String id, String share})> _find(String slot) async {
+    try {
+      return await _api.findPairing(slot);
+    } on AuthException {
+      // An older server wants to know who asks before it says that there is nothing here.
+      throw PairingException(PairingProblem.unsupported);
+    } on ApiException catch (e) {
+      throw e.status == 404 ? PairingException(PairingProblem.unknownCode) : e;
+    }
+  }
+
+  /// Stops waiting.
+  void close() {
+    _closed = true;
+    _api.close();
+  }
+}

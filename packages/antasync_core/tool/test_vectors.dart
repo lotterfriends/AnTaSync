@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:antasync_core/src/cpace.dart';
 import 'package:antasync_core/src/crypto.dart';
 import 'package:antasync_core/src/manifest.dart';
 import 'package:antasync_core/src/pairing.dart';
@@ -72,7 +73,32 @@ Future<void> main() async {
         invite: 'einladung',
       ).encode(),
     },
+    'shortCode': await _shortCode(keys.masterKey),
   };
   final file = File.fromUri(Platform.script.resolve('../../../docs/test-vectors.json'));
   file.writeAsStringSync('${const JsonEncoder.withIndent('  ').convert(vectors)}\n');
+}
+
+/// Pairing with the code 482-913-057. The secrets are PKCS #8.
+Future<Map<String, Object?>> _shortCode(Uint8List masterKey) async {
+  const id = '000102030405060708090a0b0c0d0e0f';
+  final sid = decodeHex(id);
+  final generator = await CPace.generator(utf8.encode('913057'), utf8.encode('antasync/v1/pair'), sid);
+  final secrets = [for (var i = 0; i < 2; i++) (await EcdhPrivateKey.generateKey(EllipticCurve.p256)).privateKey];
+  final [old, young] = [for (final secret in secrets) await CPace.withScalar(secret, generator, sid)];
+  final key = await old.key(theirs: young.share, initiator: old.share, responder: young.share);
+  final request = jsonEncode({'name': 'Phone'});
+  final answer = jsonEncode({'k': encodeBase64Url(masterKey), 'i': 'einladung'});
+  final requestKey = await deriveBytes(key, utf8.encode('pair-request'));
+  final answerKey = await deriveBytes(key, utf8.encode('pair-answer'));
+  return {
+    'code': '482-913-057',
+    'pairingId': id,
+    'generator': encodeBase64Url(generator),
+    'old': {'secret': encodeBase64Url(await secrets[0].exportPkcs8Key()), 'share': encodeBase64Url(old.share)},
+    'new': {'secret': encodeBase64Url(await secrets[1].exportPkcs8Key()), 'share': encodeBase64Url(young.share)},
+    'key': encodeBase64Url(key),
+    'request': {'json': request, 'box': await seal(requestKey, request, 'antasync/v1/pair-request\u0000$id')},
+    'answer': {'json': answer, 'box': await seal(answerKey, answer, 'antasync/v1/pair-answer\u0000$id')},
+  };
 }

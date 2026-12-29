@@ -185,6 +185,42 @@ class Api {
     return (invite: res['invite'] as String, expiresAt: _time(res['expiresAt']));
   }
 
+  // --- Pairing with a short code --------------------------------------------------------------
+
+  static const _pairingWait = 30;
+
+  Future<({String slot, DateTime expiresAt})> createPairing(String id, String share) async {
+    final res = await _json('POST', '/pairings', json: {'pairingId': id, 'share': share});
+    return (slot: res['slot'] as String, expiresAt: _time(res['expiresAt']));
+  }
+
+  /// Waits a while for the new device. Null if it has not replied yet.
+  Future<({String share, String box})?> pairingReply(String id) async {
+    final res = await _json('GET', '/pairings/$id/reply?wait=$_pairingWait', timeout: _pairingTimeout);
+    return switch (res['reply']) {
+      {'share': final String share, 'box': final String box} => (share: share, box: box),
+      _ => null,
+    };
+  }
+
+  Future<void> answerPairing(String id, String box) => _send('PUT', '/pairings/$id/answer', json: {'box': box});
+
+  Future<void> endPairing(String id) => _send('DELETE', '/pairings/$id', timeout: const Duration(seconds: 10));
+
+  Future<({String id, String share})> findPairing(String slot) async {
+    final res = await _json('GET', '/pair/$slot');
+    return (id: res['pairingId'] as String, share: res['share'] as String);
+  }
+
+  Future<void> replyToPairing(String id, String share, String box) =>
+      _send('PUT', '/pair/$id/reply', json: {'share': share, 'box': box});
+
+  /// Waits a while for the user to agree. Null if they have not yet.
+  Future<String?> pairingAnswer(String id) async =>
+      (await _json('GET', '/pair/$id/answer?wait=$_pairingWait', timeout: _pairingTimeout))['box'] as String?;
+
+  static const _pairingTimeout = Duration(seconds: _pairingWait + 15);
+
   Future<List<RemoteDevice>> devices() async {
     final res = await _json('GET', '/devices');
     return [
