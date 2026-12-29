@@ -167,6 +167,12 @@ void main() {
         final response = await onwards.close();
         final body = await response.expand((part) => part).toList();
         if (request.method == 'PUT' && dropped.add(request.uri.path)) {
+          // What a proxy in front of the server says at times.
+          if (request.uri.path.startsWith('/v1/pairings/')) {
+            request.response.statusCode = 502;
+            await request.response.close();
+            return;
+          }
           return (await request.response.detachSocket(writeHeaders: false)).destroy();
         }
         request.response
@@ -211,8 +217,20 @@ void main() {
         deviceName: 'Phone',
         onWaiting: request.close,
       );
-      await expectLater(waiting, throwsA(anyOf(isA<PairingException>(), isA<OfflineException>())));
+      await expectLater(waiting, _fails(PairingProblem.ended));
       await second.cancel();
+    });
+
+    test('the new device can cancel, and then gets no key', () async {
+      final offer = await a.vault.offerPairing();
+      addTearDown(offer.close);
+      final request = PairingRequest(server.url);
+      final waiting = expectLater(request.send(offer.code, deviceName: 'Phone'), _fails(PairingProblem.ended));
+      await offer.request();
+      expect(request.isCodeUsed, isTrue);
+      await request.cancel();
+      await waiting;
+      await expectLater(offer.accept(), _fails(PairingProblem.ended));
     });
 
     test('a new code ends the one before', () async {

@@ -27,6 +27,9 @@ class _PairingPageState extends State<PairingPage> {
   String _name = '';
   Object? _problem;
 
+  /// Whether the device may have got the key before the [_problem].
+  bool _mayHaveKey = false;
+
   /// Counts the offers, so that one that was replaced notices.
   int _turn = 0;
 
@@ -50,6 +53,7 @@ class _PairingPageState extends State<PairingPage> {
       _step = _Step.waiting;
       _offer = null;
       _problem = null;
+      _mayHaveKey = false;
     });
     PairingOffer? offer;
     try {
@@ -87,6 +91,7 @@ class _PairingPageState extends State<PairingPage> {
         _step = _Step.waiting;
         _offer = null;
         _problem = e;
+        _mayHaveKey = offer.mayHaveKey;
       });
     } on Object catch (e) {
       // They can try again. If the other device may have the key already, the page no longer offers to refuse.
@@ -120,7 +125,8 @@ class _PairingPageState extends State<PairingPage> {
           const Icon(Icons.check_circle, size: 64),
           const SizedBox(height: 16),
           Text(
-            '“$_name” has the key now, and is connecting. You find it under “Devices” in a moment.',
+            '“$_name” can fetch the key now. You find it under “Devices” once it is connected. If it is not there soon, '
+            'pair it again.',
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 16),
@@ -139,6 +145,9 @@ class _PairingPageState extends State<PairingPage> {
         spacing: 8,
         children: [
           Text(switch (problem) {
+            _ when _mayHaveKey =>
+              'The code is no longer valid, but “$_name” may have got the key before. Look under “Devices”, and lock it out '
+                  'if you do not want it.',
             PairingException(problem: PairingProblem.wrongCode) =>
               'Someone entered a wrong code, so it is no longer valid.',
             PairingException(problem: PairingProblem.ended) => 'The code is no longer valid.',

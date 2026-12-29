@@ -105,6 +105,7 @@ Future<void> main(List<String> arguments) async {
             'code: each one works once, and for 10 minutes.',
       PairingProblem.wrongCode => 'The code was wrong. Make a new one and try again.',
       PairingProblem.ended => 'The other device refused, the code was wrong, or the time is over. Make a new code.',
+      PairingProblem.interrupted => 'The connection broke. Make a new code on the other device and try again.',
       PairingProblem.unsupported => 'The server does not support short codes yet. Use the QR code or the long code.',
     });
   } on Exception catch (e) {
@@ -398,13 +399,13 @@ Future<void> _offerShortCode(Vault vault) async {
   }
   try {
     await offer.accept();
-  } on OfflineException {
+  } on Exception {
     if (!offer.mayHaveKey) rethrow;
     throw _UserError(
-      'The connection broke. “$name” may have the key already, see "antasync devices". If it does not get in, pair it again.',
+      '“$name” may have got the key or not, see "antasync devices". If it does not get in, pair it again.',
     );
   }
-  stdout.writeln('“$name” has the key now, and is connecting. See "antasync devices".');
+  stdout.writeln('“$name” can fetch the key now. Once it is connected, "antasync devices" lists it.');
 }
 
 Future<void> _setUp(String command, ArgResults args, ConfigStore store) async {

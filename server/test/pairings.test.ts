@@ -86,6 +86,28 @@ test('a pairing takes one reply, and is not found any more afterwards', async ()
   assert.deepEqual((await call('GET', `/pairings/${id}/reply`, token)).json, { reply });
 });
 
+test('the new device can withdraw, but nobody else for it', async () => {
+  const { token } = await newVault();
+  const { id, share } = await start(token);
+  const reply = { share: point(), box: 'eA' };
+  assert.equal((await call('DELETE', `/pair/${id}`, undefined, { share })).status, 404, 'before a reply');
+  await call('PUT', `/pair/${id}/reply`, undefined, reply);
+  assert.equal((await call('DELETE', `/pair/${id}`, undefined, { share })).status, 404);
+  assert.equal((await call('DELETE', `/pair/${id}`, undefined, { share: reply.share })).status, 204);
+  assert.equal((await call('PUT', `/pairings/${id}/answer`, token, { box: 'eA' })).status, 404);
+});
+
+test('the code of a device that was locked out leads nowhere', async () => {
+  const { vaultId, deviceId, token } = await newVault();
+  const { id, slot } = await start(token);
+  const waiting = call('GET', `/pairings/${id}/reply?wait=1`, token);
+  await new Promise((done) => setTimeout(done, 100));
+  await store.removeDevice(vaultId, deviceId);
+  assert.equal((await call('PUT', `/pair/${id}/reply`, undefined, { share: point(), box: 'eA' })).status, 404);
+  assert.equal((await call('GET', `/pair/${slot}`)).status, 404);
+  assert.notEqual((await waiting).status, 200);
+});
+
 test('a refusal ends the waiting of the new device', async () => {
   const { token } = await newVault();
   const { id } = await start(token);
@@ -140,12 +162,12 @@ test('refuses what is not a pairing', async () => {
 
 test('codes end after ten minutes, and there are only so many', async () => {
   let time = 0;
-  const pairings = createPairings(() => ({ changed: Promise.resolve(), stop: () => {} }), () => {}, () => time);
+  const pairings = createPairings(() => ({ changed: Promise.resolve(), stop: () => {} }), () => {}, async () => true, () => time);
   const small = createServer((req, res) => {
     const [, place, ...parts] = req.url!.split('/');
     const vaultId = String(req.headers.authorization).slice(7);
     const query = new URLSearchParams();
-    const done = place === 'pair' ? pairings.forNewDevice(req, res, parts, query) : pairings.forDevice(req, res, parts, vaultId, query);
+    const done = place === 'pair' ? pairings.forNewDevice(req, res, parts, query) : pairings.forDevice(req, res, parts, { vaultId, deviceId: 'x' }, query, async () => {});
     done.catch((error) => res.writeHead(error.status ?? 500).end(JSON.stringify({ error: error.code })));
   });
   await new Promise<void>((done) => small.listen(0, '127.0.0.1', done));

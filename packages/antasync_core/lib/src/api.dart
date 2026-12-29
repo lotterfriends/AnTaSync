@@ -215,6 +215,9 @@ class Api {
   Future<void> replyToPairing(String id, String share, String box) =>
       _send('PUT', '/pair/$id/reply', json: {'share': share, 'box': box});
 
+  Future<void> withdrawFromPairing(String id, String share) =>
+      _send('DELETE', '/pair/$id', json: {'share': share}, timeout: const Duration(seconds: 10));
+
   /// Waits a while for the user to agree. Null if they have not yet.
   Future<String?> pairingAnswer(String id) async =>
       (await _json('GET', '/pair/$id/answer?wait=$_pairingWait', timeout: _pairingTimeout))['box'] as String?;

@@ -21,6 +21,7 @@ String describeError(Object error) => switch (error) {
     PairingProblem.wrongCode => 'The code was wrong. Please make a new one and try again.',
     PairingProblem.ended =>
       'The code was wrong, the other device refused, or the time is over. Please make a new code there.',
+    PairingProblem.interrupted => 'The connection broke. Please make a new code on the other device and try again.',
     PairingProblem.unsupported =>
       'The server does not support short codes yet. Please scan the QR code, or paste the long code.',
   },

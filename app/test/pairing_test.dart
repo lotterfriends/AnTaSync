@@ -122,7 +122,7 @@ void main() {
     await waitFor(find.textContaining('Now confirm on the other device'));
     expect(phone.vault, isNull);
     await tap(find.descendant(of: offering, matching: find.widgetWithText(FilledButton, 'Connect')));
-    await waitFor(find.textContaining('has the key now'));
+    await waitFor(find.textContaining('can fetch the key now'));
     for (var i = 0; i < 300 && phone.vault == null; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await tester.pump(const Duration(milliseconds: 100));

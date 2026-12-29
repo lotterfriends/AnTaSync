@@ -132,11 +132,14 @@ The result is the key `ISK`, from which two keys follow with the HKDF above:
 4. A shows the name and asks the user. Only then it creates an invite and sends `PUT /pairings/:pairingId/answer` with the answer
    `{"k": b64u(master key), "i": invite}`. If the user refuses, it is `DELETE`.
 5. B waits for the answer with `GET /pair/:pairingId/answer`, and continues with `POST /join` as with the long code. If the answer does not
-   decrypt, B stops.
+   decrypt, B stops. If the user cancels, B withdraws with `DELETE /pair/:pairingId`.
+
+Once B has sent its reply, the code is used up, whatever the server answers. B must not send another one for the same code.
 
 A pairing ends after 10 minutes, or 5 minutes after the reply or the answer if that is later. The server takes one reply for each, and
 gives the slot free with it. The same reply or answer can be sent again if the response got lost. A new code replaces one of the vault that
-nobody has replied to. After a restart of the server, all are gone. A server that is too old answers `POST /pairings` with 404 and `GET /pair/:slot` with 401.
+nobody has replied to. When the device
+that shows the code is removed, the code ends. After a restart of the server, all are gone. A server that is too old answers `POST /pairings` with 404 and `GET /pair/:slot` with 401.
 
 **Recovery key:** Base32 (RFC 4648, without `=`) of `master key ‖ first 2 bytes of SHA-256(master key)`, in
 groups of 5 characters separated by `-`.
@@ -203,6 +206,7 @@ The requests for shared folders are described [below](#shared-folders).
 | `DELETE /pairings/:pairingId`         |                                        | 204. Ends the pairing                                              |
 | `GET /pair/:slot`                     |                                        | `{pairingId, share}`                                               |
 | `PUT /pair/:pairingId/reply`          | `{share, box}`                         | 204. Once for each pairing, 409 `conflict` afterwards              |
+| `DELETE /pair/:pairingId`             | `{share}`                              | 204. The new device withdraws, with the share of its reply         |
 | `GET /pair/:pairingId/answer?wait=S`  |                                        | `{box}`, or null as long as there is none                          |
 | `POST /keys`                          | `{deviceId, encName, access, expiresAt}` | 201 `{deviceId, token}`. Creates a key for a program, see below  |
 | `GET /key`                            |                                        | `{vaultId, deviceId, access, expiresAt}`: what the own token is good for |

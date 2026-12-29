@@ -1748,6 +1748,65 @@
     }
    }
   },
+  "/pair/{pairingId}": {
+   "delete": {
+    "operationId": "withdrawFromPairing",
+    "tags": [
+     "Devices"
+    ],
+    "summary": "Withdraw as the new device",
+    "description": "With the share from the own reply.",
+    "x-access": "public",
+    "security": [],
+    "parameters": [
+     {
+      "name": "pairingId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Id of the pairing"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PairingWithdrawal"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`not-found`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/pair/{pairingId}/reply": {
    "put": {
     "operationId": "replyToPairing",
@@ -4823,6 +4882,19 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]+$",
       "description": "Encrypted for the other device"
+     }
+    }
+   },
+   "PairingWithdrawal": {
+    "type": "object",
+    "required": [
+     "share"
+    ],
+    "properties": {
+     "share": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{87}$",
+      "description": "Message of the key exchange, a point on P-256"
      }
     }
    },

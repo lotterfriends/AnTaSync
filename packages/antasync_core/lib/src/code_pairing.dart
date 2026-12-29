@@ -21,6 +21,9 @@ enum PairingProblem {
   /// The other device refused, or it took too long.
   ended,
 
+  /// The connection broke after the code was used, so a new one is needed.
+  interrupted,
+
   /// The server is too old for short codes.
   unsupported,
 }
@@ -84,7 +87,10 @@ Future<T> _waitFor<T extends Object>(Future<T?> Function() ask, bool Function() 
       if (isClosed() || offline.elapsed > const Duration(minutes: 1)) rethrow;
       offline.start();
     } on ApiException catch (e) {
-      throw e.status == 404 ? PairingException(PairingProblem.ended) : e;
+      if (e.status == 404) throw PairingException(PairingProblem.ended);
+      // A proxy in front of the server says so when it is not reachable for a moment.
+      if (e.status < 500 || offline.elapsed > const Duration(minutes: 1)) rethrow;
+      offline.start();
     }
     await Future<void>.delayed(const Duration(seconds: 1));
   }
@@ -215,10 +221,11 @@ class PairingRequest {
       final box = await seal(keys.request, jsonEncode({'name': deviceName}), _requestContext(id));
       try {
         final mine = encodeBase64Url(exchange.share);
+        _sent = (id: id, share: mine);
         await _insist(() => _api.replyToPairing(id, mine, box), () => _closed);
       } on ApiException catch (e) {
         // Another device was faster.
-        throw e.status == 409 ? PairingException(PairingProblem.unknownCode) : e;
+        throw e.status == 409 ? PairingException(PairingProblem.ended) : e;
       }
       onWaiting?.call();
       final answer = await _waitFor(() => _api.pairingAnswer(id), () => _closed);
@@ -230,6 +237,9 @@ class PairingRequest {
       } on Object {
         throw PairingException(PairingProblem.wrongCode);
       }
+    } on OfflineException {
+      if (!isCodeUsed) rethrow;
+      throw PairingException(_closed ? PairingProblem.ended : PairingProblem.interrupted);
     } on StateError {
       // What the client says when [close] was faster than the next request.
       throw PairingException(PairingProblem.ended);
@@ -247,6 +257,29 @@ class PairingRequest {
     } on ApiException catch (e) {
       throw e.status == 404 ? PairingException(PairingProblem.unknownCode) : e;
     }
+  }
+
+  ({String id, String share})? _sent;
+
+  /// Whether the code was used. It must not be entered again: a manipulated server would get another guess each time.
+  bool get isCodeUsed => _sent != null;
+
+  /// Stops waiting, and tells the other device, so that it does not hand over the key any more.
+  Future<void> cancel() async {
+    final sent = _sent;
+    if (sent != null && !_closed) {
+      // The answer must not be taken any more, so the waiting ends first.
+      close();
+      final api = Api(server);
+      try {
+        await api.withdrawFromPairing(sent.id, sent.share);
+      } on Exception {
+        // It ends on its own soon.
+      } finally {
+        api.close();
+      }
+    }
+    close();
   }
 
   /// Stops waiting.

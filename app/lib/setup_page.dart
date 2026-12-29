@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:antasync_core/antasync_core.dart';
@@ -78,7 +79,7 @@ class _SetupPageState extends State<SetupPage> {
   @override
   void dispose() {
     widget.links?.removeListener(_openLink);
-    _request?.close();
+    unawaited(_request?.cancel());
     for (final c in [_code, _pairServer, _server, _token, _recoveryKey, _invite, _name]) {
       c.dispose();
     }
@@ -161,6 +162,8 @@ class _SetupPageState extends State<SetupPage> {
       _received = (entered: entered, code: code);
       return code;
     } on Exception {
+      // It must not be tried twice.
+      if (mounted && request.isCodeUsed) _code.clear();
       // The user has cancelled it.
       if (_request != request) return null;
       rethrow;
@@ -173,7 +176,7 @@ class _SetupPageState extends State<SetupPage> {
   void _cancel() {
     final request = _request;
     _request = null;
-    request?.close();
+    unawaited(request?.cancel());
   }
 
   T _parse<T>(T Function() parse, String message) {

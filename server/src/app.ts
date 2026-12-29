@@ -82,7 +82,9 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
 
   const admin = adminPassword === undefined ? undefined : createAdmin(store, adminPassword, notify, mail ?? new Mail(store), { log, legal });
   const folders = createFolders(store, mail, publicUrl, notify);
-  const pairings = createPairings(watchVaults, notify);
+  const pairings = createPairings(watchVaults, notify, async (vaultId, deviceId) =>
+    (await store.listDevices(vaultId)).some((device) => device.deviceId === deviceId),
+  );
   const guard = createKeyGuard(requestsPerMinute);
   const account = mail && createAccount(store, mail, notify, watchVaults);
 
@@ -208,7 +210,9 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
       return sendJson(res, 201, invite);
     }
 
-    if (parts[1] === 'pairings') return pairings.forDevice(req, res, parts.slice(2), vaultId, url.searchParams);
+    if (parts[1] === 'pairings') {
+      return pairings.forDevice(req, res, parts.slice(2), { vaultId, deviceId }, url.searchParams, async () => checkApproved(await signIn(req)));
+    }
 
     // With the id of the vault, a program can check that it was given the right recovery key.
     if (route === 'GET /v1/key') return sendJson(res, 200, { vaultId, deviceId, access, expiresAt });

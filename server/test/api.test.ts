@@ -139,6 +139,10 @@ test('the server does what the documentation says', async () => {
   await documented(200, 'GET', `/pair/${pairingId}/answer`);
   await documented(204, 'DELETE', `/pairings/${pairingId}`, token);
   await documented(404, 'GET', `/pair/${pairingId}/answer`);
+  await documented(201, 'POST', '/pairings', token, { pairingId, share: point });
+  await documented(204, 'PUT', `/pair/${pairingId}/reply`, undefined, { share: point, box: 'eA' });
+  await documented(204, 'DELETE', `/pair/${pairingId}`, undefined, { share: point });
+  await documented(404, 'DELETE', `/pair/${pairingId}`, undefined, { share: point });
 
   const key = await documented(201, 'POST', '/keys', token, { deviceId: hex(), encName: 'eA', access: 'write', expiresAt: Date.now() + HOUR });
   await documented(400, 'POST', '/keys', token, { deviceId: hex(), encName: 'eA', access: 'all', expiresAt: null });
