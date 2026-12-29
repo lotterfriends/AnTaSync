@@ -246,6 +246,26 @@ test('a key ends when it expires, or is removed', async () => {
   assert.equal((await call('GET', '/key', own.token)).status, 401);
 });
 
+test('the keys of a device go when it is locked out, but not when it leaves', async () => {
+  const { vaultId, token } = await newVault();
+  const join = async (): Promise<{ deviceId: string; token: string }> => {
+    const { invite } = (await call('POST', '/invites', token)).json;
+    return (await call('POST', '/join', undefined, { invite, vaultId, deviceId: hex(), encName: 'eA' })).json;
+  };
+  const [thief, friend] = [await join(), await join()];
+  const [stolen, kept, own] = [await newKey(thief.token, 'write'), await newKey(friend.token, 'read'), await newKey(token, 'read')];
+  const statusOf = async (key: { token: string }): Promise<number> => (await call('GET', '/key', key.token)).status;
+
+  // Removing a key leaves the pairing codes alone.
+  const { invite } = (await call('POST', '/invites', token)).json;
+  assert.equal((await call('DELETE', `/devices/${own.deviceId}`, own.token)).status, 204);
+  assert.equal((await call('POST', '/join', undefined, { invite, vaultId, deviceId: hex(), encName: 'eA' })).status, 201);
+
+  assert.equal((await call('DELETE', `/devices/${thief.deviceId}`, token)).status, 204);
+  assert.equal((await call('DELETE', `/devices/${friend.deviceId}`, friend.token)).status, 204);
+  assert.deepEqual([await statusOf(stolen), await statusOf(kept)], [401, 200]);
+});
+
 test('a vault has only so many keys, and only its devices create them', async () => {
   const { vaultId, deviceId, token } = await newVault();
   const key = { encName: 'eA', access: 'read', expiresAt: null } as const;

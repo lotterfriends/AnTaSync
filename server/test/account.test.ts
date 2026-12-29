@@ -523,6 +523,34 @@ test('a user creates keys for programs, for the own vault only', async () => {
   assert.equal((await call('POST', `/vaults/${user.vaultId}/keys`, body, cookie)).status, 403);
 });
 
+test('keys end when their browser is signed out from elsewhere, or the sign-in is reset', async () => {
+  const user = await newUser();
+  const newKey = async (cookie: string): Promise<string> => {
+    const res = await call('POST', `/vaults/${user.vaultId}/keys`, { deviceId: hex(), encName: 'eA', access: 'write', expiresAt: null }, cookie);
+    return ((await res.json()) as { token: string }).token;
+  };
+  const works = async (token: string): Promise<boolean> => (await store.authenticate(token)) !== undefined;
+  const browserOf = async (cookie: string): Promise<string> => ((await (await call('POST', '/visit', undefined, cookie)).json()) as any).browserId;
+
+  const first = await signIn(user);
+  const early = await newKey(first);
+  // Signing in again in the same browser does not cut the connection to its keys.
+  const second = cookieOf(await call('POST', '/session', await askForCode(user), first));
+  const other = await signIn(user);
+  const late = await newKey(other);
+  assert.equal((await call('DELETE', `/vaults/${user.vaultId}/devices/${await browserOf(second)}`, undefined, other)).status, 204);
+  assert.deepEqual([await works(early), await works(late)], [false, true]);
+
+  assert.equal((await call('DELETE', '/session', undefined, other)).status, 204);
+  assert.equal(await works(late), true, 'signing out does not stop the programs');
+  await store.resetLogin(user.vaultId);
+  assert.deepEqual([await works(late), await works(user.token)], [false, true]);
+
+  const moved = await newKey(await signIn({ ...user, loginKey: id() }));
+  await store.updateVault(user.vaultId, { email: `${hex()}@example.org` });
+  assert.equal(await works(moved), false);
+});
+
 test('a user makes and withdraws links of the own vault only', async () => {
   const [a, b] = [await newUser(), await newUser()];
   const cookie = await signIn(a);

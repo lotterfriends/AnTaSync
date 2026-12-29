@@ -181,16 +181,23 @@ class AnTaSync:
         _, meta = self.current(path)
         if not meta or meta.get("deleted"):
             raise FileNotFoundError(path)
-        size = 0
-        with open(target, "wb") as file:
-            for name in meta["chunks"]:
-                raw_id = unb64u(name)
-                chunk = unseal(mac(self.chunk_key, raw_id), self.request("GET", f"/chunks/{name}"), raw_id)
-                if mac(self.chunk_id, chunk) != raw_id:
-                    raise ValueError("A part of the file is damaged")
-                size += file.write(chunk)
-        if size != meta["size"]:
-            raise ValueError("The file is incomplete")
+        # The target is only replaced once everything is there and was checked.
+        partial = f"{target}.{os.getpid()}.part"
+        try:
+            size = 0
+            with open(partial, "wb") as file:
+                for name in meta["chunks"]:
+                    raw_id = unb64u(name)
+                    chunk = unseal(mac(self.chunk_key, raw_id), self.request("GET", f"/chunks/{name}"), raw_id)
+                    if mac(self.chunk_id, chunk) != raw_id:
+                        raise ValueError("A part of the file is damaged")
+                    size += file.write(chunk)
+            if size != meta["size"]:
+                raise ValueError("The file is incomplete")
+            os.replace(partial, target)
+        finally:
+            if os.path.exists(partial):
+                os.remove(partial)
 
     def upload(self, source, path):
         if {"", ".", ".."} & set(path.split("/")):

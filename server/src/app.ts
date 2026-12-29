@@ -225,7 +225,7 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
 
     if (collection === 'devices' && parts.length === 3 && req.method === 'DELETE') {
       if (!DEVICE_ID.test(id)) throw bad('deviceId');
-      if (!(await store.removeDevice(vaultId, id))) throw new HttpError(404, 'not-found');
+      if (!(await store.removeDevice(vaultId, id, id === deviceId))) throw new HttpError(404, 'not-found');
       res.writeHead(204).end();
       return;
     }

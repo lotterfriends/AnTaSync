@@ -60,6 +60,13 @@ async def test_example(server: Server, tmp_path: Path) -> None:
     meta = keys.open_meta(file_id, version["rev"], version["meta"])
     assert (meta["size"], len(meta["chunks"]), meta["device"]) == (5_000_000, 2, "API")
 
+    # A download that fails leaves alone what was there.
+    next((server.data / "chunks" / keys.vault_id).rglob(meta["chunks"][1])).unlink()
+    code, _ = await run(reader, "get", "Fotos/Grüße.jpg", str(target))
+    assert code == 1
+    assert target.read_bytes() == source.read_bytes()
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["server", "source", "target"]
+
     code, output = await run(reader, "rm", "Fotos/Grüße.jpg")
     assert code == 1
     assert "not-allowed" in output

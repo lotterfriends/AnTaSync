@@ -385,8 +385,8 @@ async function show() {
       const details = t('Last connected {time}', { time: formatTime(device.lastSeen) });
       if (device.deviceId === session.browserId) return tile('language', t('{name} (this browser)', { name }), details);
       const [action, title, text] = device.browser
-        ? [t('Sign out'), t('Sign out {name}?', { name }), t('This browser has to sign in again before it can load or change anything. Files that were downloaded there stay.')]
-        : [t('Lock out'), t('Lock out {name}?', { name }), t('From now on the device cannot load or change anything. It keeps the files and keys it already has.')];
+        ? [t('Sign out'), t('Sign out {name}?', { name }), t('This browser has to sign in again before it can load or change anything. Files that were downloaded there stay. API keys that were created there are removed.')]
+        : [t('Lock out'), t('Lock out {name}?', { name }), t('From now on the device cannot load or change anything. It keeps the files and encryption keys it already has. API keys that it created are removed.')];
       const remove = iconButton('block', action, async () => {
         if (!(await agree(title, text, action))) return;
         attempt(account, async () => {

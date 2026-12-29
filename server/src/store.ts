@@ -279,6 +279,9 @@ function* batches<T>(items: T[]): Generator<T[]> {
 
 const NO_DIR_SYNC = new Set(['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM', 'EACCES', 'EBADF', 'EISDIR']);
 
+/** For `created_by`. */
+const browserKey = (browserId: string): string => `browser:${browserId}`;
+
 const keyFrom = (row: Row): Pick<Device, 'access' | 'expiresAt'> => ({
   access: row['api_access'] === null ? null : (String(row['api_access']) as ApiAccess),
   expiresAt: row['expires_at'] === null ? null : Number(row['expires_at']),
@@ -555,6 +558,7 @@ export class Store {
       if (email !== undefined && email !== String(vault['email'] ?? '')) {
         await tx.run('UPDATE vaults SET email = ?, email_confirmed = NULL WHERE id = ?', email, vaultId);
         await tx.run('DELETE FROM browsers WHERE vault_id = ?', vaultId);
+        await this.#removeBrowserKeys(tx, vaultId);
       }
       if (note !== undefined) await tx.run('UPDATE vaults SET address = ? WHERE id = ?', note, vaultId);
       if (quota !== undefined) await this.#setQuota(tx, vaultId, quota);
@@ -601,14 +605,14 @@ export class Store {
     return this.#db.kind === 'sqlite' ? '' : ' FOR UPDATE';
   }
 
-  async #addDevice(tx: Queries, vaultId: string, deviceId: string, encName: string, key?: NewKey): Promise<Registration> {
+  async #addDevice(tx: Queries, vaultId: string, deviceId: string, encName: string, key?: NewKey & { createdBy: string }): Promise<Registration> {
     if ((await tx.all('SELECT 1 FROM devices WHERE id = ?', deviceId)).length > 0) throw new DeviceExistsError();
     // Tools that look for secrets in the wrong place recognize a key by its beginning.
     const token = key ? `antasync_${newToken()}` : newToken();
     const now = Date.now();
     await tx.run(
-      `INSERT INTO devices (id, vault_id, token_hash, enc_name, created_at, last_seen, api_access, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO devices (id, vault_id, token_hash, enc_name, created_at, last_seen, api_access, expires_at, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       deviceId,
       vaultId,
       digest(token),
@@ -617,6 +621,7 @@ export class Store {
       now,
       key?.access ?? null,
       key?.expiresAt ?? null,
+      key?.createdBy ?? null,
     );
     return { deviceId, token };
   }
@@ -626,16 +631,17 @@ export class Store {
     return this.#db.transaction(async (tx) => {
       // Holding the rows makes the removal of the vault or the device wait, and keeps the number of keys right.
       await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
-      const find = (table: string): Promise<Row[]> =>
-        tx.all(`SELECT id FROM ${table} WHERE vault_id = ? AND id = ?${this.#forUpdate}`, vaultId, creatorId);
-      if ((await find('devices')).length + (await find('browsers')).length === 0) return 'no-device';
+      const exists = async (table: string): Promise<boolean> =>
+        (await tx.all(`SELECT id FROM ${table} WHERE vault_id = ? AND id = ?${this.#forUpdate}`, vaultId, creatorId)).length > 0;
+      const isDevice = await exists('devices');
+      if (!isDevice && !(await exists('browsers'))) return 'no-device';
       const [row] = await tx.all(
         'SELECT COUNT(*) AS n FROM devices WHERE vault_id = ? AND api_access IS NOT NULL AND (expires_at IS NULL OR expires_at > ?)',
         vaultId,
         Date.now(),
       );
       if (Number(row!['n']) >= MAX_KEYS) return 'too-many';
-      return this.#addDevice(tx, vaultId, key.deviceId, key.encName, key);
+      return this.#addDevice(tx, vaultId, key.deviceId, key.encName, { ...key, createdBy: isDevice ? creatorId : browserKey(creatorId) });
     });
   }
 
@@ -681,14 +687,31 @@ export class Store {
     return [...convert(devices, false), ...convert(browsers, true)];
   }
 
-  /** Also withdraws all open invites, because the device could come back with one of them. */
-  removeDevice(vaultId: string, deviceId: string): Promise<boolean> {
+  /** Keys that were created on the page for users. */
+  async #removeBrowserKeys(tx: Queries, vaultId: string): Promise<void> {
+    await tx.run("DELETE FROM devices WHERE vault_id = ? AND created_by LIKE 'browser:%'", vaultId);
+  }
+
+  /**
+   * Removes a device, a browser or a key. Open invites and the keys that the device or browser created go with it, because it
+   * could go on with one of them. When it leaves by itself, which is `isLeaving`, the programs of the user keep their keys.
+   */
+  removeDevice(vaultId: string, deviceId: string, isLeaving = false): Promise<boolean> {
     return this.#db.transaction(async (tx) => {
-      // A browser cannot invite.
-      if ((await tx.run('DELETE FROM browsers WHERE vault_id = ? AND id = ?', vaultId, deviceId)) > 0) return true;
-      const removed = await tx.run('DELETE FROM devices WHERE vault_id = ? AND id = ?', vaultId, deviceId);
-      if (removed > 0) await tx.run('DELETE FROM invites WHERE vault_id = ?', vaultId);
-      return removed > 0;
+      const removeKeys = async (createdBy: string): Promise<void> => {
+        if (!isLeaving) await tx.run('DELETE FROM devices WHERE vault_id = ? AND created_by = ?', vaultId, createdBy);
+      };
+      if ((await tx.run('DELETE FROM browsers WHERE vault_id = ? AND id = ?', vaultId, deviceId)) > 0) {
+        // A browser cannot invite.
+        await removeKeys(browserKey(deviceId));
+        return true;
+      }
+      // A key cannot invite either.
+      if ((await tx.run('DELETE FROM devices WHERE vault_id = ? AND id = ? AND api_access IS NOT NULL', vaultId, deviceId)) > 0) return true;
+      if ((await tx.run('DELETE FROM devices WHERE vault_id = ? AND id = ?', vaultId, deviceId)) === 0) return false;
+      await removeKeys(deviceId);
+      await tx.run('DELETE FROM invites WHERE vault_id = ?', vaultId);
+      return true;
     });
   }
 
@@ -904,13 +927,19 @@ export class Store {
       else if (login['key_hash'] === null) await tx.run('UPDATE logins SET key_hash = ? WHERE vault_id = ?', keyHash, vaultId);
       else if (String(login['key_hash']) !== keyHash) return undefined;
 
-      if (before) await tx.run('DELETE FROM browsers WHERE token_hash = ?', digest(before));
+      const browserId = randomBytes(16).toString('hex');
+      if (before) {
+        const [old] = await tx.all('SELECT id FROM browsers WHERE token_hash = ?', digest(before));
+        await tx.run('DELETE FROM browsers WHERE token_hash = ?', digest(before));
+        // Still the same browser, so its keys go when it is signed out from elsewhere.
+        if (old) await tx.run('UPDATE devices SET created_by = ? WHERE vault_id = ? AND created_by = ?', browserKey(browserId), vaultId, browserKey(String(old['id'])));
+      }
       const token = newToken();
       const now = Date.now();
       await tx.run(
         `INSERT INTO browsers (id, vault_id, token_hash, unlock_key, enc_name, created_at, last_seen, expires_at)
          VALUES (?, ?, ?, ?, '', ?, ?, ?)`,
-        randomBytes(16).toString('hex'),
+        browserId,
         vaultId,
         digest(token),
         isRemembered ? newToken() : null,
@@ -931,6 +960,7 @@ export class Store {
       const [vault] = await tx.all(`SELECT email FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
       if (!vault) return false;
       for (const table of ['browsers', 'user_passkeys']) await tx.run(`DELETE FROM ${table} WHERE vault_id = ?`, vaultId);
+      await this.#removeBrowserKeys(tx, vaultId);
       const changed = await tx.run(
         'UPDATE logins SET key_hash = NULL, otp_secret = NULL, otp_used = 0, round = round + 1 WHERE vault_id = ?',
         vaultId,

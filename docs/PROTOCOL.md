@@ -165,7 +165,7 @@ The requests for shared folders are described [below](#shared-folders).
 | `POST /keys`                          | `{deviceId, encName, access, expiresAt}` | 201 `{deviceId, token}`. Creates a key for a program, see below  |
 | `GET /key`                            |                                        | `{vaultId, deviceId, access, expiresAt}`: what the own token is good for |
 | `GET /devices`                        |                                        | `{devices: [{deviceId, encName, createdAt, lastSeen, browser, access, expiresAt}]}` |
-| `DELETE /devices/:deviceId`           |                                        | 204. Also withdraws all open invites of the vault                  |
+| `DELETE /devices/:deviceId`           |                                        | 204. Also withdraws all open invites of the vault, unless it is a key |
 | `DELETE /vault`                       | `{vaultId}`                            | 204. Erases the whole vault, see below                             |
 | `GET /changes?since=N&epoch=E&wait=S` |                                        | `{changes: [{fileId, rev, seq, meta}], cursor, epoch, more, head}` |
 | `GET /files/:fileId`                  |                                        | `{fileId, rev, seq, meta}`: the current version                    |
@@ -211,7 +211,7 @@ Errors have the form `{error: "<code>"}`:
 
 A key is a token that can do less than that of a device. `access` is `read` or `write`, `expiresAt` a time in milliseconds or null.
 Only devices and the page for users can create keys. `deviceId` and `encName` are chosen as for a device, and the key is listed and
-removed like one. For devices and browsers, `access` and `expiresAt` are null.
+removed like one. When a device is removed by another one, the keys it created go with it. For devices and browsers, `access` and `expiresAt` are null.
 
 - `read` allows `GET` of `/key`, `/usage`, `/folders`, `/changes`, `/files/:fileId`, `/files/:fileId/history` and `/chunks/:id`.
 - `write` also allows `POST /chunks/missing`, `PUT /chunks/:id` and `PUT /files/:fileId`.

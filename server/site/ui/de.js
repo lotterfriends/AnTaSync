@@ -193,12 +193,12 @@ export const german = {
   'Browser {number}, name encrypted': 'Browser {number}, Name verschlüsselt',
   'Device {number}, name encrypted': 'Gerät {number}, Name verschlüsselt',
   'Sign out {name}?': '{name} abmelden?',
-  'This browser has to sign in again before it can load or change anything. Files that were downloaded there stay.':
-    'Dieser Browser muss sich neu anmelden, bevor er wieder etwas laden oder ändern kann. Dort heruntergeladene Dateien bleiben.',
+  'This browser has to sign in again before it can load or change anything. Files that were downloaded there stay. API keys that were created there are removed.':
+    'Dieser Browser muss sich neu anmelden, bevor er wieder etwas laden oder ändern kann. Dort heruntergeladene Dateien bleiben. Dort erstellte API-Schlüssel werden entfernt.',
   'Lock out': 'Aussperren',
   'Lock out {name}?': '{name} aussperren?',
-  'From now on the device cannot load or change anything. It keeps the files and keys it already has.':
-    'Ab jetzt kann das Gerät nichts mehr laden oder ändern. Es behält die Dateien und Schlüssel, die es schon hat.',
+  'From now on the device cannot load or change anything. It keeps the files and encryption keys it already has. API keys that it created are removed.':
+    'Ab jetzt kann das Gerät nichts mehr laden oder ändern. Es behält die Dateien und Verschlüsselungsschlüssel, die es schon hat. Von ihm erstellte API-Schlüssel werden entfernt.',
   'Signed in as': 'Angemeldet als',
   'Storage on the server': 'Speicherplatz auf dem Server',
   '{used} used': '{used} belegt',

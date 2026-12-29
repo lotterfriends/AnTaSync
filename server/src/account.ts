@@ -277,7 +277,7 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
     }
     if (route === 'DELETE /session') {
       const visitor = await signedIn(req);
-      if (visitor) await store.removeDevice(visitor.vault.vaultId, visitor.browser.id);
+      if (visitor) await store.removeDevice(visitor.vault.vaultId, visitor.browser.id, true);
       cookie.write(req, res, '', 0);
       return done();
     }
@@ -296,7 +296,7 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
       return done();
     }
     if (part === 'devices' && parts.length === 4 && req.method === 'DELETE') {
-      if (!(await store.removeDevice(vaultId, id))) throw new HttpError(404, 'not-found');
+      if (!(await store.removeDevice(vaultId, id, id === user.browser.id))) throw new HttpError(404, 'not-found');
       changed(vaultId);
       return done();
     }

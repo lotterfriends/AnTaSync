@@ -141,7 +141,7 @@ python3 example.py rm Documents/old.txt                  # needs a write key</co
   <li><strong>If an API key gets out, remove it.</strong> Without the recovery key nobody can read your files with it, but with a write key they can delete files or fill the storage. Deleted and changed files can be restored for as long as the server keeps older versions, usually 30 days, except files without versioning.</li>
   <li><strong>The recovery key cannot be changed.</strong> If it gets out, create a new vault and move your files there.</li>
   <li>Only use HTTPS, and do not follow redirects, which could carry the key elsewhere.</li>
-  <li>If you lock out a device that you do not trust any more, look through the API keys as well. Those that it created go on working.</li>
+  <li>When you lock out a device, or sign out a browser from elsewhere, the keys that were created there end as well. If you sign out in the browser itself, they go on working.</li>
 </ul>
 </section>
 

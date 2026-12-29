@@ -52,8 +52,9 @@ export async function createSchema(db: Database): Promise<void> {
     FOREIGN KEY (vault_id) REFERENCES vaults (id)
   ) ${table}`);
   // Version 11: a row can also be the key of a program. It is good for `api_access`, and until `expires_at` if that is not NULL.
+  // `created_by` is the id of the device that created it, or `browser:` and that of the browser.
   if (before < 11) {
-    for (const [column, type] of Object.entries({ api_access: id, expires_at: int })) {
+    for (const [column, type] of Object.entries({ api_access: id, expires_at: int, created_by: id })) {
       if (!(await hasColumn(db, 'devices', column))) await db.run(`ALTER TABLE devices ADD COLUMN ${column} ${type}`);
     }
   }
