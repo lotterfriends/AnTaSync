@@ -504,6 +504,25 @@ test('all spellings of an address are the same', async () => {
   assert.equal(normalizeEmail('a@localhost'), 'a@localhost');
 });
 
+test('a user creates keys for programs, for the own vault only', async () => {
+  const user = await newUser();
+  const cookie = await signIn(user);
+  const body = { deviceId: hex(), encName: 'eA', access: 'read', expiresAt: null };
+  assert.equal((await call('POST', `/vaults/${user.vaultId}/keys`, body)).status, 401);
+  assert.equal((await call('POST', `/vaults/${(await newUser()).vaultId}/keys`, body, cookie)).status, 404);
+  const res = await call('POST', `/vaults/${user.vaultId}/keys`, body, cookie);
+  assert.equal(res.status, 201);
+  const { token } = (await res.json()) as { token: string };
+  const own = async (): Promise<any> => (await fetch(`${base}/v1/key`, { headers: { authorization: `Bearer ${token}` } })).json();
+  assert.deepEqual(await own(), { vaultId: user.vaultId, deviceId: body.deviceId, access: 'read', expiresAt: null });
+  // The key does not open the page.
+  assert.equal((await call('GET', `/vaults/${user.vaultId}`, undefined, `antasync-account=${token}`)).status, 401);
+  assert.equal((await call('DELETE', `/vaults/${user.vaultId}/devices/${body.deviceId}`, undefined, cookie)).status, 204);
+  assert.equal((await own()).error, 'unauthorized');
+  await store.updateVault(user.vaultId, { approved: false });
+  assert.equal((await call('POST', `/vaults/${user.vaultId}/keys`, body, cookie)).status, 403);
+});
+
 test('a user makes and withdraws links of the own vault only', async () => {
   const [a, b] = [await newUser(), await newUser()];
   const cookie = await signIn(a);

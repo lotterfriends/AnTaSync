@@ -95,6 +95,18 @@ test('the page for invitations to shared folders is there for users as well', as
   assert.equal((await fetch(`${withoutSite}/folder/`)).status, 404);
 });
 
+test('the documentation needs nothing from the homepage', async () => {
+  const base = await start(loadSite(new LegalPages(legalDir), { homepage: false, admin: false, account: true }));
+  assert.match(await (await fetch(`${base}/docs`)).text(), /<h1>/);
+  const sources = await Promise.all(['', 'style.css', 'script.js'].map(async (name) => (await fetch(`${base}/docs/${name}`)).text()));
+  const paths = sources.flatMap((text) => [...text.matchAll(/(?:(?:href|src)="|url\(|fetch\(')(\/[^")'#]*)/g)].map((match) => match[1]!));
+  assert.ok(paths.includes('/docs/openapi.json') && paths.includes('/docs/example.py'));
+  for (const path of new Set(paths)) assert.equal((await fetch(base + path)).status, 200, path);
+  assert.equal((await fetch(`${base}/docs/openapi.json`)).headers.get('content-type'), 'application/json');
+  const off = await start(loadSite(new LegalPages(legalDir), { homepage: false, admin: true, account: false }));
+  assert.equal((await fetch(`${off}/docs/`)).status, 404);
+});
+
 test('the legal pages of the operator are linked if they exist', async () => {
   assert.doesNotMatch(await (await fetch(withSite)).text(), /imprint|privacy\.html/);
   assert.equal((await fetch(`${withSite}/imprint.html`)).status, 404);

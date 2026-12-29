@@ -19,6 +19,20 @@ export interface Device {
   deviceId: string;
   /** Whether the operator of the server lets the vault in. */
   approved: boolean;
+  /** What the key of a program is good for. Null for a device of the user, which can do everything. */
+  access: ApiAccess | null;
+  expiresAt: number | null;
+}
+
+/** `read` only gets files, `write` also uploads new versions of them. */
+export type ApiAccess = 'read' | 'write';
+
+export interface NewKey {
+  deviceId: string;
+  encName: string;
+  access: ApiAccess;
+  /** Null for a key without an end. */
+  expiresAt: number | null;
 }
 
 /** What the operator of the server knows about a vault, and the person it belongs to. Times and sizes as elsewhere. */
@@ -46,6 +60,10 @@ export interface DeviceInfo {
   lastSeen: number;
   /** Not a device with the app, but a browser on the page for users. */
   browser: boolean;
+  /** Not a device, but the key of a program. */
+  access: ApiAccess | null;
+  /** When such a key ends. */
+  expiresAt: number | null;
 }
 
 export type VaultChanges = Partial<Pick<VaultInfo, 'approved' | 'name' | 'email' | 'note' | 'quota'>>;
@@ -200,6 +218,7 @@ export type JoinResult =
 
 /** So that nobody fills the database with them. */
 const MAX_FOLDERS = 200;
+const MAX_KEYS = 50;
 const MAX_MEMBERS = 200;
 const MAX_FOLDER_INVITES = 100;
 
@@ -259,6 +278,11 @@ function* batches<T>(items: T[]): Generator<T[]> {
 }
 
 const NO_DIR_SYNC = new Set(['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM', 'EACCES', 'EBADF', 'EISDIR']);
+
+const keyFrom = (row: Row): Pick<Device, 'access' | 'expiresAt'> => ({
+  access: row['api_access'] === null ? null : (String(row['api_access']) as ApiAccess),
+  expiresAt: row['expires_at'] === null ? null : Number(row['expires_at']),
+});
 
 /** Makes sure that the entries of a folder survive a power failure, as far as the system and the disk allow it. */
 async function syncDir(path: string): Promise<void> {
@@ -496,7 +520,7 @@ export class Store {
   async describeVaults(ids?: string[]): Promise<VaultInfo[]> {
     const rows = await this.#db.all(
       `SELECT v.id, v.approved, v.name, v.email, v.email_confirmed, v.address, v.quota, v.created_at,
-         (SELECT COUNT(*) FROM devices d WHERE d.vault_id = v.id) AS devices,
+         (SELECT COUNT(*) FROM devices d WHERE d.vault_id = v.id AND d.api_access IS NULL) AS devices,
          (SELECT MAX(d.last_seen) FROM devices d WHERE d.vault_id = v.id) AS last_seen
        FROM vaults v WHERE v.owner_id IS NULL ${ids ? `AND v.id IN (${placeholders(ids.length)})` : ''} ORDER BY v.created_at, v.id`,
       ...(ids ?? []),
@@ -577,44 +601,73 @@ export class Store {
     return this.#db.kind === 'sqlite' ? '' : ' FOR UPDATE';
   }
 
-  async #addDevice(tx: Queries, vaultId: string, deviceId: string, encName: string): Promise<Registration> {
+  async #addDevice(tx: Queries, vaultId: string, deviceId: string, encName: string, key?: NewKey): Promise<Registration> {
     if ((await tx.all('SELECT 1 FROM devices WHERE id = ?', deviceId)).length > 0) throw new DeviceExistsError();
-    const token = newToken();
+    // Tools that look for secrets in the wrong place recognize a key by its beginning.
+    const token = key ? `antasync_${newToken()}` : newToken();
     const now = Date.now();
     await tx.run(
-      'INSERT INTO devices (id, vault_id, token_hash, enc_name, created_at, last_seen) VALUES (?, ?, ?, ?, ?, ?)',
+      `INSERT INTO devices (id, vault_id, token_hash, enc_name, created_at, last_seen, api_access, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       deviceId,
       vaultId,
       digest(token),
       encName,
       now,
       now,
+      key?.access ?? null,
+      key?.expiresAt ?? null,
     );
     return { deviceId, token };
   }
 
+  /** `creatorId` is the device or browser of the user that asks for the key. */
+  createKey(vaultId: string, creatorId: string, key: NewKey): Promise<Registration | 'no-device' | 'too-many'> {
+    return this.#db.transaction(async (tx) => {
+      // Holding the rows makes the removal of the vault or the device wait, and keeps the number of keys right.
+      await tx.all(`SELECT id FROM vaults WHERE id = ?${this.#forUpdate}`, vaultId);
+      const find = (table: string): Promise<Row[]> =>
+        tx.all(`SELECT id FROM ${table} WHERE vault_id = ? AND id = ?${this.#forUpdate}`, vaultId, creatorId);
+      if ((await find('devices')).length + (await find('browsers')).length === 0) return 'no-device';
+      const [row] = await tx.all(
+        'SELECT COUNT(*) AS n FROM devices WHERE vault_id = ? AND api_access IS NOT NULL AND (expires_at IS NULL OR expires_at > ?)',
+        vaultId,
+        Date.now(),
+      );
+      if (Number(row!['n']) >= MAX_KEYS) return 'too-many';
+      return this.#addDevice(tx, vaultId, key.deviceId, key.encName, key);
+    });
+  }
+
   async authenticate(token: string): Promise<Device | undefined> {
     const [row] = await this.#db.all(
-      `SELECT d.id, d.vault_id, d.last_seen, v.approved FROM devices d JOIN vaults v ON v.id = d.vault_id
+      `SELECT d.id, d.vault_id, d.created_at, d.last_seen, d.api_access, d.expires_at, v.approved FROM devices d JOIN vaults v ON v.id = d.vault_id
        WHERE d.token_hash = ?`,
       digest(token),
     );
-    if (!row) return undefined;
-    const deviceId = String(row['id']);
     const now = Date.now();
-    if (now - Number(row['last_seen']) > 60_000) {
+    if (!row || (row['expires_at'] !== null && Number(row['expires_at']) <= now)) return undefined;
+    const deviceId = String(row['id']);
+    // The first time counts at once, because the page for users tells whether a key was ever used.
+    if (now - Number(row['last_seen']) > 60_000 || Number(row['last_seen']) === Number(row['created_at'])) {
       await this.#db.run('UPDATE devices SET last_seen = ? WHERE id = ?', now, deviceId);
     }
-    return { deviceId, vaultId: String(row['vault_id']), approved: Number(row['approved']) === 1 };
+    return { deviceId, vaultId: String(row['vault_id']), approved: Number(row['approved']) === 1, ...keyFrom(row) };
   }
 
-  /** Browsers in which the user is signed in count as devices as well. */
+  /** Browsers in which the user is signed in and the keys of programs count as devices as well. */
   async listDevices(vaultId: string): Promise<DeviceInfo[]> {
-    const devices = await this.#db.all('SELECT id, enc_name, created_at, last_seen FROM devices WHERE vault_id = ? ORDER BY created_at', vaultId);
+    const now = Date.now();
+    const devices = await this.#db.all(
+      `SELECT id, enc_name, created_at, last_seen, api_access, expires_at FROM devices
+       WHERE vault_id = ? AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at`,
+      vaultId,
+      now,
+    );
     const browsers = await this.#db.all(
       'SELECT id, enc_name, created_at, last_seen FROM browsers WHERE vault_id = ? AND expires_at > ? ORDER BY created_at',
       vaultId,
-      Date.now(),
+      now,
     );
     const convert = (rows: Row[], browser: boolean): DeviceInfo[] =>
       rows.map((r) => ({
@@ -623,6 +676,7 @@ export class Store {
         createdAt: Number(r['created_at']),
         lastSeen: Number(r['last_seen']),
         browser,
+        ...(browser ? { access: null, expiresAt: null } : keyFrom(r)),
       }));
     return [...convert(devices, false), ...convert(browsers, true)];
   }
@@ -1890,6 +1944,7 @@ export class Store {
     await this.#db.run('DELETE FROM folder_invites WHERE expires_at <= ?', now);
     await this.#db.run('DELETE FROM email_codes WHERE sent_at <= ?', now - HOUR);
     await this.#db.run('DELETE FROM browsers WHERE expires_at <= ?', now);
+    await this.#db.run('DELETE FROM devices WHERE expires_at <= ?', now);
     await this.#db.run('DELETE FROM invitations WHERE expires_at <= ?', now - KEEP_INVITATIONS_MS);
     await this.#db.run('DELETE FROM shares WHERE expires_at <= ?', now);
     const versions = await this.#db.run('DELETE FROM versions WHERE superseded_at <= ?', now - retentionMs);

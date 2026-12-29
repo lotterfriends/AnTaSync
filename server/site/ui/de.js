@@ -214,6 +214,34 @@ export const german = {
     'Das löscht {size}: deine Dateien, ihre älteren Versionen, deine Geräte und was der Betreiber über dich eingetragen hat. Die Dateien auf deinen Geräten bleiben dort. Das lässt sich nicht rückgängig machen.',
   'Delete everything': 'Alles löschen',
 
+  // --- /account: keys for programs ---
+  'API keys': 'API-Schlüssel',
+  'Let your own programs use your files': 'Eigenen Programmen Zugriff auf deine Dateien geben',
+  'With a key, a program can load your files, or also change them. To decrypt them, it needs your recovery key as well.':
+    'Mit einem Schlüssel kann ein Programm deine Dateien laden oder auch ändern. Zum Entschlüsseln braucht es zusätzlich deinen Wiederherstellungsschlüssel.',
+  'Read the documentation': 'Zur Dokumentation (Englisch)',
+  'Create a key': 'Schlüssel erstellen',
+  'Backup script': 'Backup-Skript',
+  'The program may': 'Das Programm darf',
+  'Only read files': 'Dateien nur lesen',
+  'Read, change and delete files': 'Dateien lesen, ändern und löschen',
+  'The key stops working': 'Der Schlüssel gilt nicht mehr',
+  'After 90 days': 'Nach 90 Tagen',
+  'The key is for all your files, including shared folders. It cannot manage your devices, links or account.':
+    'Der Schlüssel gilt für alle deine Dateien, auch in geteilten Ordnern. Geräte, Links und Konto kann er nicht verwalten.',
+  'Create key': 'Erstellen',
+  'The key is ready': 'Der Schlüssel ist fertig',
+  'Copy it now, it is not shown again. Keep it as safe as a password.':
+    'Kopiere ihn jetzt, er wird nicht noch einmal angezeigt. Bewahre ihn so sicher auf wie ein Passwort.',
+  'Copy key': 'Schlüssel kopieren',
+  'There are too many keys. Remove one that you no longer need.': 'Es gibt zu viele Schlüssel. Entferne einen, den du nicht mehr brauchst.',
+  'Key {number}, name encrypted': 'Schlüssel {number}, Name verschlüsselt',
+  'No end': 'Ohne Ablauf',
+  'Not used yet': 'Noch nicht benutzt',
+  'Remove the key “{name}”?': 'Schlüssel „{name}“ entfernen?',
+  'Programs with this key cannot load or change anything from now on. They keep what they already have.':
+    'Programme mit diesem Schlüssel können ab jetzt nichts mehr laden oder ändern. Was sie schon haben, behalten sie.',
+
   // --- /account: the second step ---
   'Second step': 'Zweiter Schritt',
   'Second step when signing in': 'Zweiter Schritt beim Anmelden',

@@ -1,7 +1,7 @@
 import type { Database } from './database.ts';
 
 /** Raise it with every change of the tables, and add the step from the version before to `createSchema`. */
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 const DIALECTS = {
   sqlite: { id: 'TEXT', hash: 'BLOB', int: 'INTEGER', text: 'TEXT', words: 'TEXT', table: 'STRICT', keyed: 'STRICT, WITHOUT ROWID' },
@@ -51,6 +51,12 @@ export async function createSchema(db: Database): Promise<void> {
     created_at ${int} NOT NULL, last_seen ${int} NOT NULL,
     FOREIGN KEY (vault_id) REFERENCES vaults (id)
   ) ${table}`);
+  // Version 11: a row can also be the key of a program. It is good for `api_access`, and until `expires_at` if that is not NULL.
+  if (before < 11) {
+    for (const [column, type] of Object.entries({ api_access: id, expires_at: int })) {
+      if (!(await hasColumn(db, 'devices', column))) await db.run(`ALTER TABLE devices ADD COLUMN ${column} ${type}`);
+    }
+  }
   await db.run(`CREATE TABLE IF NOT EXISTS invites (
     token_hash ${hash} PRIMARY KEY, vault_id ${id} NOT NULL, expires_at ${int} NOT NULL,
     FOREIGN KEY (vault_id) REFERENCES vaults (id)
