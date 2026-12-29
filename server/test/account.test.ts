@@ -504,6 +504,53 @@ test('all spellings of an address are the same', async () => {
   assert.equal(normalizeEmail('a@localhost'), 'a@localhost');
 });
 
+test('a user creates keys for programs, for the own vault only', async () => {
+  const user = await newUser();
+  const cookie = await signIn(user);
+  const body = { deviceId: hex(), encName: 'eA', access: 'read', expiresAt: null };
+  assert.equal((await call('POST', `/vaults/${user.vaultId}/keys`, body)).status, 401);
+  assert.equal((await call('POST', `/vaults/${(await newUser()).vaultId}/keys`, body, cookie)).status, 404);
+  const res = await call('POST', `/vaults/${user.vaultId}/keys`, body, cookie);
+  assert.equal(res.status, 201);
+  const { token } = (await res.json()) as { token: string };
+  const own = async (): Promise<any> => (await fetch(`${base}/v1/key`, { headers: { authorization: `Bearer ${token}` } })).json();
+  assert.deepEqual(await own(), { vaultId: user.vaultId, deviceId: body.deviceId, access: 'read', expiresAt: null });
+  // The key does not open the page.
+  assert.equal((await call('GET', `/vaults/${user.vaultId}`, undefined, `antasync-account=${token}`)).status, 401);
+  assert.equal((await call('DELETE', `/vaults/${user.vaultId}/devices/${body.deviceId}`, undefined, cookie)).status, 204);
+  assert.equal((await own()).error, 'unauthorized');
+  await store.updateVault(user.vaultId, { approved: false });
+  assert.equal((await call('POST', `/vaults/${user.vaultId}/keys`, body, cookie)).status, 403);
+});
+
+test('keys end when their browser is signed out from elsewhere, or the sign-in is reset', async () => {
+  const user = await newUser();
+  const newKey = async (cookie: string): Promise<string> => {
+    const res = await call('POST', `/vaults/${user.vaultId}/keys`, { deviceId: hex(), encName: 'eA', access: 'write', expiresAt: null }, cookie);
+    return ((await res.json()) as { token: string }).token;
+  };
+  const works = async (token: string): Promise<boolean> => (await store.authenticate(token)) !== undefined;
+  const browserOf = async (cookie: string): Promise<string> => ((await (await call('POST', '/visit', undefined, cookie)).json()) as any).browserId;
+
+  const first = await signIn(user);
+  const early = await newKey(first);
+  // Signing in again in the same browser does not cut the connection to its keys.
+  const second = cookieOf(await call('POST', '/session', await askForCode(user), first));
+  const other = await signIn(user);
+  const late = await newKey(other);
+  assert.equal((await call('DELETE', `/vaults/${user.vaultId}/devices/${await browserOf(second)}`, undefined, other)).status, 204);
+  assert.deepEqual([await works(early), await works(late)], [false, true]);
+
+  assert.equal((await call('DELETE', '/session', undefined, other)).status, 204);
+  assert.equal(await works(late), true, 'signing out does not stop the programs');
+  await store.resetLogin(user.vaultId);
+  assert.deepEqual([await works(late), await works(user.token)], [false, true]);
+
+  const moved = await newKey(await signIn({ ...user, loginKey: id() }));
+  await store.updateVault(user.vaultId, { email: `${hex()}@example.org` });
+  assert.equal(await works(moved), false);
+});
+
 test('a user makes and withdraws links of the own vault only', async () => {
   const [a, b] = [await newUser(), await newUser()];
   const cookie = await signIn(a);

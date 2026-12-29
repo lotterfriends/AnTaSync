@@ -21,6 +21,7 @@ import {
   type Watch,
 } from './http.ts';
 import { followers } from './folders.ts';
+import { createKey } from './keys.ts';
 import type { Mailer } from './mail.ts';
 import { checkOtpSetup, newOtpSetup, OtpChecker } from './otp.ts';
 import { PasskeyRequests } from './passkey-requests.ts';
@@ -276,7 +277,7 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
     }
     if (route === 'DELETE /session') {
       const visitor = await signedIn(req);
-      if (visitor) await store.removeDevice(visitor.vault.vaultId, visitor.browser.id);
+      if (visitor) await store.removeDevice(visitor.vault.vaultId, visitor.browser.id, true);
       cookie.write(req, res, '', 0);
       return done();
     }
@@ -295,7 +296,7 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
       return done();
     }
     if (part === 'devices' && parts.length === 4 && req.method === 'DELETE') {
-      if (!(await store.removeDevice(vaultId, id))) throw new HttpError(404, 'not-found');
+      if (!(await store.removeDevice(vaultId, id, id === user.browser.id))) throw new HttpError(404, 'not-found');
       changed(vaultId);
       return done();
     }
@@ -306,6 +307,7 @@ export function createAccount(store: Store, mailer: Mailer, changed: (vaultId: s
     }
     if (part === 'otp' || part === 'passkeys') return handleSecurity(req, res, parts.slice(2), user);
     if (!vault.approved) throw new HttpError(403, 'not-approved', { vaultId });
+    if (part === 'keys' && parts.length === 3 && req.method === 'POST') return createKey(req, res, store, vaultId, user.browser.id);
     if (part === 'shares') return handleShares(req, res, store, vaultId, parts.slice(3));
     if (part === 'state' && parts.length === 3 && req.method === 'GET') return waitForNews(req, res, query, vaultId);
     if (part !== 'folders') return handleFiles(req, res, parts.slice(2), query, vaultId);

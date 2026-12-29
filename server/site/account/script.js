@@ -29,6 +29,8 @@ const newLink = $('#new-link');
 const security = $('#security');
 const otpDialog = $('#new-otp');
 const passkeyDialog = $('#new-passkey');
+const keyDialog = $('#key-dialog');
+const newKey = $('#new-key');
 /** What the dialog is about to share. */
 let sharing;
 
@@ -111,6 +113,7 @@ const MESSAGES = {
   'not-approved': t('The operator of this server has to approve you first.'),
   'missing-chunks': t('The files were changed in the meantime. Please try again.'),
   'too-large': t('These are too many files for one link.'),
+  'too-many': t('There are too many keys. Remove one that you no longer need.'),
   'quota-exceeded': t('There is no room left for this in your storage.'),
   'storage-full': t('The server is out of storage.'),
 };
@@ -205,14 +208,14 @@ function forget() {
   thumbnails.clear();
   rows.clear();
   stopThumbnails();
-  for (const dialog of [preview, shareDialog, otpDialog, passkeyDialog, menu, question]) dialog.close();
+  for (const dialog of [preview, shareDialog, otpDialog, passkeyDialog, keyDialog, menu, question]) dialog.close();
   unlock.reset();
   ask.elements.key.value = '';
   forgetSecret();
   $('#files h1').textContent = 'AnTaSync';
   $('#up').hidden = true;
   // Nothing that was decrypted stays in the page. The buttons to copy hold the links, with their secrets.
-  for (const node of ['#trail', '#found', '#entries', '#damaged', '#device-list', '#shares', '#share-title', '#made-link h2', '#preview-title', '#menu-head', '#question p', '#question-title']) $(node).replaceChildren();
+  for (const node of ['#trail', '#found', '#entries', '#damaged', '#device-list', '#key-list', '#shares', '#share-title', '#made-link h2', '#preview-title', '#menu-head', '#question p', '#question-title']) $(node).replaceChildren();
 }
 
 /**
@@ -362,7 +365,7 @@ async function load() {
 }
 
 async function show() {
-  if (!vault.approved && !$('#links').hidden) showPage('files');
+  if (!vault.approved && !($('#links').hidden && $('#api').hidden)) showPage('files');
   $('#waiting').hidden = vault.approved;
   unlock.hidden = !vault.approved || keys !== undefined;
   browser.hidden = !vault.approved || keys === undefined;
@@ -370,9 +373,10 @@ async function show() {
   $('#vault-id').textContent = vault.vaultId;
 
   showUsage();
-  const names = await Promise.all(vault.devices.map((d) => keys?.openDeviceName(d.deviceId, d.encName)));
+  const devices = vault.devices.filter(({ access }) => access === null);
+  const names = await Promise.all(devices.map((d) => keys?.openDeviceName(d.deviceId, d.encName)));
   $('#device-list').replaceChildren(
-    ...vault.devices.map((device, i) => {
+    ...devices.map((device, i) => {
       const values = { number: i + 1 };
       const unknown = device.browser
         ? keys ? t('Unknown browser') : t('Browser {number}, name encrypted', values)
@@ -381,8 +385,8 @@ async function show() {
       const details = t('Last connected {time}', { time: formatTime(device.lastSeen) });
       if (device.deviceId === session.browserId) return tile('language', t('{name} (this browser)', { name }), details);
       const [action, title, text] = device.browser
-        ? [t('Sign out'), t('Sign out {name}?', { name }), t('This browser has to sign in again before it can load or change anything. Files that were downloaded there stay.')]
-        : [t('Lock out'), t('Lock out {name}?', { name }), t('From now on the device cannot load or change anything. It keeps the files and keys it already has.')];
+        ? [t('Sign out'), t('Sign out {name}?', { name }), t('This browser has to sign in again before it can load or change anything. Files that were downloaded there stay. API keys that were created there are removed.')]
+        : [t('Lock out'), t('Lock out {name}?', { name }), t('From now on the device cannot load or change anything. It keeps the files and encryption keys it already has. API keys that it created are removed.')];
       const remove = iconButton('block', action, async () => {
         if (!(await agree(title, text, action))) return;
         attempt(account, async () => {
@@ -393,7 +397,8 @@ async function show() {
       return tile(device.browser ? 'language' : 'devices', name, details, remove);
     }),
   );
-  $('#no-devices').hidden = vault.devices.length > 0;
+  $('#no-devices').hidden = devices.length > 0;
+  await showKeys();
   await showLinks();
   showSecurity();
 }
@@ -506,6 +511,82 @@ $('form', passkeyDialog).addEventListener('submit', (event) => {
 });
 
 for (const dialog of [otpDialog, passkeyDialog]) $('[name=cancel]', dialog).addEventListener('click', () => dialog.close());
+
+// --- Keys for programs ---
+
+$('#keys-tile button').addEventListener('click', () => showPage('api', 'settings'));
+$('#leave-api').addEventListener('click', () => showPage('settings'));
+
+async function showKeys() {
+  $('#keys-tile').hidden = !vault.approved;
+  // Without the recovery key, the new one could not get a name.
+  $('#add-key').hidden = keys === undefined;
+  const known = vault.devices.filter(({ access }) => access !== null);
+  const names = await Promise.all(known.map((key) => keys?.openDeviceName(key.deviceId, key.encName)));
+  $('#key-list').replaceChildren(
+    ...known.map(({ deviceId, access, expiresAt, createdAt, lastSeen }, i) => {
+      const name = names[i] ?? (keys ? t('Unknown') : t('Key {number}, name encrypted', { number: i + 1 }));
+      const details = [
+        access === 'read' ? t('Only read files') : t('Read, change and delete files'),
+        expiresAt === null ? t('No end') : t('Until {time}', { time: formatTime(expiresAt) }),
+        lastSeen > createdAt ? t('Last used {time}', { time: formatTime(lastSeen) }) : t('Not used yet'),
+      ].join(' · ');
+      const remove = iconButton('close', t('Remove'), async () => {
+        const text = t('Programs with this key cannot load or change anything from now on. They keep what they already have.');
+        if (!(await agree(t('Remove the key “{name}”?', { name }), text, t('Remove')))) return;
+        attempt($('#api'), async () => {
+          await send('DELETE', `/vaults/${vault.vaultId}/devices/${deviceId}`);
+          await load();
+        });
+      });
+      return tile('code-filled', name, details, remove);
+    }),
+  );
+}
+
+$('#add-key button').addEventListener('click', () => {
+  newKey.reset();
+  $('.error', newKey).textContent = '';
+  newKey.hidden = false;
+  $('#made-key').hidden = true;
+  keyDialog.showModal();
+});
+
+newKey.addEventListener('submit', (event) => {
+  event.preventDefault();
+  attempt(newKey, async () => {
+    const { name, access, days } = newKey.elements;
+    const deviceId = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    const end = Number(days.value);
+    const res = await send('POST', `/vaults/${vault.vaultId}/keys`, {
+      deviceId,
+      encName: await keys.sealDeviceName(deviceId, name.value.trim()),
+      access: access.value,
+      expiresAt: end ? Date.now() + end * 24 * 60 * 60 * 1000 : null,
+    });
+    const { token } = await res.json();
+    // Signed out in the meantime.
+    if (!vault) return;
+    $('#made-key code').textContent = token;
+    newKey.hidden = true;
+    $('#made-key').hidden = false;
+    // The key is there, whatever happens to the rest of the page.
+    attempt(account, load);
+  });
+});
+
+/** The answer with the key comes only once, so the dialog stays open until then. */
+const isMakingKey = () => vault && !newKey.hidden && newKey.elements.cancel.disabled;
+keyDialog.addEventListener('cancel', (event) => {
+  if (isMakingKey()) event.preventDefault();
+});
+newKey.elements.cancel.addEventListener('click', () => keyDialog.close());
+$('[name=close]', keyDialog).addEventListener('click', () => keyDialog.close());
+$('[name=copy]', keyDialog).addEventListener('click', ({ target }) => copy($('#made-key code').textContent, target));
+keyDialog.addEventListener('close', () => {
+  if (isMakingKey()) keyDialog.showModal();
+  else $('#made-key code').textContent = '';
+});
 
 // --- Files ---
 

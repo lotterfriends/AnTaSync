@@ -26,6 +26,7 @@ The server can read neither contents nor file names.
 - You can send others a link to download a file or folder. It can expire, and the server still cannot read the files.
 - Large files travel in chunks of 4 MiB. Only changed chunks are transferred, and interrupted transfers
   continue where they stopped.
+- Your own programs can use an API, with keys that only read or also change files, and that expire.
 - If many files are suddenly missing, for example because a drive is not mounted, AnTaSync asks before it
   deletes them elsewhere.
 
@@ -293,6 +294,18 @@ Assistant. Either way, you need the encryption key of Home Assistant as well, wh
 
 Removing the integration keeps the backups. Do not rename or move them in the app, and do not [share](#sharing-a-folder) their
 folder: Home Assistant then no longer lists them, and does not delete them either. You can still download and upload them by hand.
+
+### Your own programs
+
+Every server has an API, and explains it at `/docs/`, for example at https://antasync.de/docs/. There is also an
+[OpenAPI file](server/site/docs/openapi.json) and a [client in Python](server/site/docs/example.py) to start from.
+
+1. Sign in on the page for users, open “Account”, “API keys”, and create a key. Choose whether the program may only read files or also
+   change them, and when the key ends.
+2. Give the program the key and your recovery key. The files stay end-to-end encrypted, so the program has to decrypt them itself.
+
+Remove a key on the same page, or in the app under “Devices”. A key cannot manage devices, links or shared folders, and cannot delete older versions
+or the vault. If you turn off both the homepage and the page for users, the server does not show the documentation.
 
 ### On a PC
 

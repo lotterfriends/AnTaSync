@@ -22,6 +22,7 @@ import {
 } from './http.ts';
 import { createFolders, followers, isFileRequest } from './folders.ts';
 import { cleanCode } from './invitation.ts';
+import { createKey, createKeyGuard } from './keys.ts';
 import { Mail } from './mail.ts';
 import { handleShares } from './shares.ts';
 import type { Site } from './site.ts';
@@ -50,9 +51,11 @@ export interface AppOptions extends AdminOptions {
   mail?: Mail | undefined;
   /** The address of this server for links in emails, without a slash at the end. By default the one that clients use. */
   publicUrl?: string | undefined;
+  /** For each key of a program. */
+  requestsPerMinute?: number | undefined;
 }
 
-export function createApp(store: Store, setupToken: string, { site, adminPassword, mail, publicUrl, log, legal }: AppOptions = {}): App {
+export function createApp(store: Store, setupToken: string, { site, adminPassword, mail, publicUrl, log, legal, requestsPerMinute }: AppOptions = {}): App {
   const waiters = new Map<string, Set<() => void>>();
 
   const notify = (vaultId: string): void => {
@@ -78,6 +81,7 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
 
   const admin = adminPassword === undefined ? undefined : createAdmin(store, adminPassword, notify, mail ?? new Mail(store), { log, legal });
   const folders = createFolders(store, mail, publicUrl, notify);
+  const guard = createKeyGuard(requestsPerMinute);
   const account = mail && createAccount(store, mail, notify, watchVaults);
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -132,6 +136,7 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
 
     // Everything below needs a registered device, and is limited to that device's vault.
     const device = await signIn(req);
+    await guard(req, res, parts.slice(1), device);
     // Leaving is always possible, alone or with the whole vault.
     if (route !== 'DELETE /v1/vault' && route !== `DELETE /v1/devices/${device.deviceId}`) checkApproved(device);
     return handleDevice(req, res, url, parts, route, device);
@@ -170,7 +175,7 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
     url: URL,
     parts: string[],
     route: string,
-    { vaultId, deviceId }: Device,
+    { vaultId, deviceId, access, expiresAt }: Device,
   ): Promise<void> {
     if (parts[1] === 'folders' || parts[1] === 'folder-invites') {
       const [, , folderId = '', ...rest] = parts;
@@ -199,6 +204,10 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
       if (!invite) throw new HttpError(401, 'unauthorized');
       return sendJson(res, 201, invite);
     }
+
+    // With the id of the vault, a program can check that it was given the right recovery key.
+    if (route === 'GET /v1/key') return sendJson(res, 200, { vaultId, deviceId, access, expiresAt });
+    if (route === 'POST /v1/keys') return createKey(req, res, store, vaultId, deviceId);
 
     if (route === 'GET /v1/usage') return sendJson(res, 200, await store.usage(vaultId));
 
@@ -297,8 +306,9 @@ export function createApp(store: Store, setupToken: string, { site, adminPasswor
         return sendJson(res, 200, current);
       }
       if (parts.length === 3 && sub === 'history' && req.method === 'GET') {
+        const before = url.searchParams.get('before');
         return sendJson(res, 200, {
-          versions: await store.history(vaultId, id),
+          versions: await store.history(vaultId, id, before === null ? undefined : counter(Number(before), 'before')),
           versioned: await store.isVersioned(vaultId, id),
         });
       }

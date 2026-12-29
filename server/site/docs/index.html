@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AnTaSync API</title>
+<meta name="description" content="How your own programs read and change files in AnTaSync, end-to-end encrypted.">
+<meta name="theme-color" content="#00696e">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/docs/style.css">
+<script type="module" src="/docs/script.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header>
+  <a class="brand" href="/docs/"><img src="/icon.svg" alt="" width="36" height="36">AnTaSync API</a>
+  <a href="/docs/openapi.json" download>OpenAPI file</a>
+</header>
+
+<div class="columns">
+<nav aria-label="Contents">
+  <a href="#start">First request</a>
+  <a href="#keys">API keys</a>
+  <a href="#encryption">Encryption</a>
+  <a href="#example">Example in Python</a>
+  <a href="#tasks">Common tasks</a>
+  <a href="#errors">Errors and limits</a>
+  <a href="#safety">Keeping it safe</a>
+  <p>Reference</p>
+  <div id="tags"></div>
+</nav>
+
+<main id="main">
+<h1>Use your files from your own programs</h1>
+<p class="lead">The API reads and changes the files in your vault over HTTPS. They stay end-to-end encrypted, so your program encrypts and decrypts them itself.</p>
+
+<section id="start">
+<h2>First request</h2>
+<ol>
+  <li>Sign in on the <a href="/account/">page for users</a> and open “Account”, “API keys”.</li>
+  <li>Create a key and copy it. It is only shown once.</li>
+  <li>Send it with every request:</li>
+</ol>
+<pre tabindex="0"><code>export ANTASYNC_KEY=antasync_…
+curl -H "Authorization: Bearer $ANTASYNC_KEY" <span class="server">https://sync.example.org</span>/v1/key</code></pre>
+<p>The answer tells what the key is good for:</p>
+<pre tabindex="0"><code>{"vaultId": "c7765230878659c8753e867d71f06d96", "deviceId": "…", 
+ "access": "read", "expiresAt": 1774512000000}</code></pre>
+<p>If the server has no page for users, a program that is <a href="#Devices">a device of its own</a> can create keys with <code>POST /v1/keys</code>.</p>
+</section>
+
+<section id="keys">
+<h2>API keys</h2>
+<table>
+  <thead><tr><th>A key for</th><th>can</th></tr></thead>
+  <tbody>
+    <tr><td><span class="access read">read</span></td><td>list and download files and their older versions, and see the storage in use</td></tr>
+    <tr><td><span class="access write">write</span></td><td>do that, and upload, change and delete files</td></tr>
+  </tbody>
+</table>
+<p>A key is for the whole vault, including the shared folders in it. The server cannot limit it to one folder, because it does not know the paths.</p>
+<p>No key can manage devices, keys, invites, download links or shared folders, delete older versions, or delete the vault. The server answers such requests with <code>not-allowed</code>. In the reference below, they are marked <span class="access device">device</span>.</p>
+<p>Keys end when you choose, and when you remove them on the page for users. The app lists them among the devices, where you can remove them, too. A program that is done can remove its own key with <code>DELETE /v1/devices/{deviceId}</code>.</p>
+</section>
+
+<section id="encryption">
+<h2>Encryption</h2>
+<p>The key only opens the door to the server. What comes out is encrypted, also the names of the files. To read it, a program needs the <strong>recovery key</strong> of the vault as well, which the app shows under “Sync”. Never send the recovery key to the server.</p>
+<ul>
+  <li>All other keys are derived from it with HKDF-SHA256.</li>
+  <li>The id of a file is an HMAC of its path. So a program finds a file by its path, but the server does not learn it.</li>
+  <li>Contents are split into chunks of 4 MiB. Each is encrypted with AES-256-GCM, and so is the metadata with path, size and time.</li>
+</ul>
+<p>The <a href="https://github.com/lotterfriends/AnTaSync/blob/main/docs/PROTOCOL.md">protocol</a> describes every step, and the <a href="https://github.com/lotterfriends/AnTaSync/blob/main/docs/test-vectors.json">test vectors</a> show whether your code gets it right.</p>
+</section>
+
+<section id="example">
+<h2>Example in Python</h2>
+<p><a href="/docs/example.py" download>example.py</a> is a complete client in one file, to use as it is or to build on. It needs Python 3.10 and the package <code>cryptography</code>.</p>
+<pre tabindex="0"><code>pip install cryptography
+export ANTASYNC_SERVER=<span class="server">https://sync.example.org</span>
+export ANTASYNC_KEY=antasync_…
+export ANTASYNC_RECOVERY_KEY=AAAQE-…
+
+python3 example.py ls Documents
+python3 example.py get Documents/letter.txt letter.txt
+python3 example.py put report.pdf Documents/report.pdf   # needs a write key
+python3 example.py rm Documents/old.txt                  # needs a write key</code></pre>
+</section>
+
+<section id="tasks">
+<h2>Common tasks</h2>
+<h3>List files</h3>
+<p>Get <code>/changes?since=0</code> and decrypt <code>meta</code> of each entry. Skip those with <code>deleted</code>. While <code>more</code> is true, go on with <code>since</code> set to <code>cursor</code>, and send <code>epoch</code> along.</p>
+<h3>Follow changes</h3>
+<p>Keep <code>cursor</code> and <code>epoch</code>, and ask again with <code>wait=45</code>. The server answers as soon as something changes, or with an empty list when the time is up.</p>
+<h3>Download a file</h3>
+<ol>
+  <li>Compute the file id from the path and get <code>/files/{fileId}</code>.</li>
+  <li>Decrypt <code>meta</code>, and check that it is for this path.</li>
+  <li>Get each chunk it lists, decrypt it, and check its id.</li>
+</ol>
+<h3>Upload a file</h3>
+<ol>
+  <li>Get <code>/folders</code> and check that the path is not in a shared folder. Those files have keys and addresses of their own, below <code>/folders/{folderId}</code>. If you put one into the vault instead, the apps move the shared folder aside.</li>
+  <li>Split it into chunks and compute their ids.</li>
+  <li>Ask <code>/chunks/missing</code> which ones the server needs, and upload those.</li>
+  <li>Put the new version to <code>/files/{fileId}</code>. <code>baseRev</code> is the revision you know, or 0 for a new file.</li>
+</ol>
+<p>If somebody else changed the file meanwhile, the server answers <code>conflict</code> and changes nothing. Load the new version and decide again. Do not just repeat the request with the new revision, or their change is lost.</p>
+</section>
+
+<section id="errors">
+<h2>Errors and limits</h2>
+<p>Errors come with a status and a code, for example <code>{"error": "conflict", "rev": 8}</code>. Go by the code.</p>
+<table>
+  <thead><tr><th>Status</th><th>Code</th><th>What to do</th></tr></thead>
+  <tbody>
+    <tr><td>400</td><td><code>bad-request</code></td><td>Correct the request. <code>detail</code> names the problem.</td></tr>
+    <tr><td>401</td><td><code>unauthorized</code></td><td>The key is wrong, expired or removed. Create another one.</td></tr>
+    <tr><td>403</td><td><code>not-allowed</code></td><td>The key is not good for this.</td></tr>
+    <tr><td>403</td><td><code>not-approved</code></td><td>The operator has locked the vault, or not let it in yet.</td></tr>
+    <tr><td>403</td><td><code>no-access</code></td><td>The vault does not take part in this shared folder any more.</td></tr>
+    <tr><td>404</td><td><code>not-found</code></td><td>There is no such file, chunk or address.</td></tr>
+    <tr><td>409</td><td><code>conflict</code></td><td>Load the current version. <code>rev</code> is its revision.</td></tr>
+    <tr><td>409</td><td><code>rolled-back</code></td><td>The server was restored from a backup. Start again with <code>since=0</code>.</td></tr>
+    <tr><td>413</td><td><code>too-large</code></td><td>A chunk has at most 4 MiB, plus 28 bytes of encryption.</td></tr>
+    <tr><td>422</td><td><code>missing-chunks</code></td><td>Upload the chunks in <code>missing</code>, then repeat.</td></tr>
+    <tr><td>429</td><td><code>too-many-requests</code></td><td>Wait for the seconds in the header <code>Retry-After</code>.</td></tr>
+    <tr><td>507</td><td><code>quota-exceeded</code></td><td>The storage is full.</td></tr>
+  </tbody>
+</table>
+<p>Each key can send 3,000 requests per minute. A vault can have 50 keys. All times are in milliseconds since 1970 (UTC). Web pages on other addresses cannot call the API, because browsers would then also have to hold the keys.</p>
+</section>
+
+<section id="safety">
+<h2>Keeping it safe</h2>
+<ul>
+  <li><strong>Prefer a read key,</strong> and let it expire. Give each program a key of its own, so that you can remove one without the others.</li>
+  <li>Keep both keys out of the source code and the command line. Use environment variables, or a file that only your user can read.</li>
+  <li><strong>If an API key gets out, remove it.</strong> Without the recovery key nobody can read your files with it, but with a write key they can delete files or fill the storage. Deleted and changed files can be restored for as long as the server keeps older versions, usually 30 days, except files without versioning.</li>
+  <li><strong>The recovery key cannot be changed.</strong> If it gets out, create a new vault and move your files there.</li>
+  <li>Only use HTTPS, and do not follow redirects, which could carry the key elsewhere.</li>
+  <li>When you lock out a device, or sign out a browser from elsewhere, the keys that were created there end as well. If you sign out in the browser itself, the keys go on working.</li>
+</ul>
+</section>
+
+<section id="reference">
+<h2>Reference</h2>
+<p>All paths are below <code><span class="server">https://sync.example.org</span>/v1</code>. Tools such as Postman or code generators read the <a href="/docs/openapi.json" download>OpenAPI file</a>.</p>
+<noscript><p>The list below needs JavaScript. The OpenAPI file has the same content.</p></noscript>
+<p id="problem" role="alert" hidden>The reference could not be loaded. The <a href="/docs/openapi.json">OpenAPI file</a> has the same content.</p>
+<div id="operations"></div>
+</section>
+</main>
+</div>
+</body>
+</html>

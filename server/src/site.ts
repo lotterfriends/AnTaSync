@@ -9,6 +9,9 @@ const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json',
+  // Shown instead of downloaded, like the other text.
+  '.py': 'text/plain; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.txt': 'text/plain; charset=utf-8',
   '.png': 'image/png',
@@ -84,7 +87,9 @@ export function loadSite(legal: LegalPages, show = { homepage: true, admin: fals
         ? show.admin
         : path.startsWith('/account/')
           ? show.account
-          : show.homepage || (path.startsWith('/folder/') && (show.admin || show.account)));
+          : path.startsWith('/docs/')
+            ? show.homepage || show.account
+            : show.homepage || (path.startsWith('/folder/') && (show.admin || show.account)));
     if (shown) contents.set(path, Buffer.from(base64, 'base64'));
   }
 

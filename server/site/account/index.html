@@ -117,6 +117,17 @@
       <p id="no-passkeys" class="body hint">This browser cannot use passkeys here. They need HTTPS and a server with a name.</p>
     </section>
 
+    <section id="api" class="page" hidden>
+      <div class="bar">
+        <button id="leave-api" class="round" type="button" title="Back" aria-label="Back"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#arrow-back"/></svg></button>
+        <h1>API keys</h1>
+      </div>
+      <p class="error body" role="alert"></p>
+      <p class="body">With a key, a program can load your files, or also change them. To decrypt them, it needs your recovery key as well. <a href="/docs/" target="_blank" rel="noopener">Read the documentation</a></p>
+      <ul class="tiles" id="key-list"></ul>
+      <ul class="tiles" id="add-key"><li><button type="button"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#add"/></svg><span>Create a key</span></button></li></ul>
+    </section>
+
     <section id="settings" class="page" hidden>
       <div class="bar"><h1>Account</h1></div>
       <ul class="tiles">
@@ -125,6 +136,7 @@
         <li><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#badge"/></svg><div><p>What the operator noted down about you</p><p class="hint">Name: <span id="name"></span></p><p class="hint">Vault: <code id="vault-id"></code></p></div></li>
         <li id="security-tile"><button type="button"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#lock"/></svg><span>Second step when signing in<span id="security-state" class="hint"></span></span></button></li>
         <li id="links-tile"><button type="button"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#link"/></svg><span>Download links<span class="hint">Copy or withdraw them</span></span></button></li>
+        <li id="keys-tile"><button type="button"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#code-filled"/></svg><span>API keys<span class="hint">Let your own programs use your files</span></span></button></li>
         <li><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#translate"/></svg><label for="language">Language</label><select id="language" class="language"></select></li>
         <li><button id="sign-out" type="button"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#logout"/></svg><span>Sign out</span></button></li>
         <li><button id="delete" type="button"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#delete-forever"/></svg><span>Delete all data on the server<span class="hint">For all devices. The files in your folders stay.</span></span></button></li>
@@ -179,6 +191,36 @@
     <p class="error" role="alert"></p>
     <div class="buttons"><button name="cancel" type="button">Cancel</button><button class="primary">Continue</button></div>
   </form>
+</dialog>
+
+<dialog id="key-dialog" aria-labelledby="new-key-title">
+  <form id="new-key" class="fields">
+    <h2 id="new-key-title">Create a key</h2>
+    <label>Name <input type="text" name="name" maxlength="100" placeholder="Backup script" autocomplete="off" required></label>
+    <label>The program may
+      <select name="access">
+        <option value="read" selected>Only read files</option>
+        <option value="write">Read, change and delete files</option>
+      </select>
+    </label>
+    <label>The key stops working
+      <select name="days">
+        <option value="30">After 30 days</option>
+        <option value="90" selected>After 90 days</option>
+        <option value="365">After 1 year</option>
+        <option value="0">Never</option>
+      </select>
+    </label>
+    <p class="hint">The key is for all your files, including shared folders. It cannot manage your devices, links or account.</p>
+    <p class="error" role="alert"></p>
+    <div class="buttons"><button name="cancel" type="button">Cancel</button><button class="primary">Create key</button></div>
+  </form>
+  <div id="made-key" class="fields" hidden>
+    <h2>The key is ready</h2>
+    <p><code></code></p>
+    <p>Copy it now, it is not shown again. Keep it as safe as a password.</p>
+    <div class="buttons"><button name="close" type="button">Close</button><button name="copy" type="button" class="primary">Copy key</button></div>
+  </div>
 </dialog>
 
 <dialog id="share" aria-labelledby="share-title">

@@ -103,7 +103,7 @@ export async function readJson(req: IncomingMessage, limit = MAX_SMALL_BODY): Pr
 
 export function sendJson(res: ServerResponse, status: number, body: object): void {
   const data = Buffer.from(JSON.stringify(body));
-  res.writeHead(status, { 'content-type': 'application/json', 'content-length': data.length, 'cache-control': 'no-store' });
+  res.writeHead(status, { 'content-type': 'application/json', 'content-length': data.length, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
   res.end(data);
 }
 
@@ -122,7 +122,7 @@ export async function sendChunk(res: ServerResponse, store: Store, vaultId: stri
   if (!ID.test(chunkId)) throw bad('chunkId');
   const chunk = await store.openChunk(vaultId, chunkId);
   if (!chunk) throw new HttpError(404, 'not-found');
-  res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': chunk.size });
+  res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': chunk.size, 'x-content-type-options': 'nosniff' });
   await pipeline(chunk.file.createReadStream(), res);
 }
 

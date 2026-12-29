@@ -1,0 +1,4733 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "AnTaSync API",
+  "version": "1",
+  "license": {
+   "name": "MIT",
+   "identifier": "MIT"
+  },
+  "description": "Contents, names and paths are encrypted by the client. The server cannot read or decrypt them. How to encrypt is described in https://github.com/lotterfriends/AnTaSync/blob/main/docs/PROTOCOL.md. `x-access` tells what a request needs: `read` (any key), `write` (a write key), `device` (no key, only a device of the user) or `public`."
+ },
+ "servers": [
+  {
+   "url": "/v1"
+  }
+ ],
+ "security": [
+  {
+   "key": []
+  }
+ ],
+ "tags": [
+  {
+   "name": "Files",
+   "description": "What most programs need."
+  },
+  {
+   "name": "Server",
+   "description": "The server and its storage."
+  },
+  {
+   "name": "Keys",
+   "description": "Keys for programs."
+  },
+  {
+   "name": "Devices",
+   "description": "For clients that are a device of their own."
+  },
+  {
+   "name": "Download links",
+   "description": "Links that let others download files."
+  },
+  {
+   "name": "Shared folders",
+   "description": "Folders that several vaults can change. Their files work like those of the vault, with keys of their own."
+  }
+ ],
+ "paths": {
+  "/changes": {
+   "get": {
+    "operationId": "listChanges",
+    "tags": [
+     "Files"
+    ],
+    "summary": "List files and follow changes",
+    "description": "Returns the current version of every file that changed after `since`, also of deleted ones, ordered by `seq`. With `since=0` that is every file. There is no list of a single folder, because the server does not know the paths.",
+    "x-access": "read",
+    "parameters": [
+     {
+      "name": "since",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "description": "Only what changed after this number. Start with 0",
+       "minimum": 0,
+       "default": 0
+      }
+     },
+     {
+      "name": "epoch",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "description": "The `epoch` that came with the cursor"
+      }
+     },
+     {
+      "name": "wait",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0,
+       "description": "Seconds to wait for something new if there is nothing, at most 50"
+      }
+     },
+     {
+      "name": "folders",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "description": "The `tag` from the list of shared folders, to hear about changes to it"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChangePage"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "`rolled-back`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/files/{fileId}": {
+   "get": {
+    "operationId": "getFile",
+    "tags": [
+     "Files"
+    ],
+    "summary": "Get the current version of a file",
+    "x-access": "read",
+    "parameters": [
+     {
+      "name": "fileId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "File id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Change"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`not-found`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "operationId": "putFile",
+    "tags": [
+     "Files"
+    ],
+    "summary": "Upload a new version of a file, or delete it",
+    "description": "Upload the chunks first. A file is deleted with a version whose metadata have `deleted: true`, and with no chunks.",
+    "x-access": "write",
+    "parameters": [
+     {
+      "name": "fileId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "File id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewVersion"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Committed"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "`conflict`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "`too-large`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "`missing-chunks`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "507": {
+      "description": "`quota-exceeded`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/files/{fileId}/history": {
+   "get": {
+    "operationId": "getHistory",
+    "tags": [
+     "Files"
+    ],
+    "summary": "List the versions of a file",
+    "x-access": "read",
+    "parameters": [
+     {
+      "name": "fileId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "File id"
+      }
+     },
+     {
+      "name": "before",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "description": "Only versions before this revision, to get more than the newest 100",
+       "minimum": 0
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/History"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "operationId": "deleteFileHistory",
+    "tags": [
+     "Files"
+    ],
+    "summary": "Delete the older versions of a file",
+    "x-access": "device",
+    "parameters": [
+     {
+      "name": "fileId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "File id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`unknown-file`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/chunks/missing": {
+   "post": {
+    "operationId": "findMissingChunks",
+    "tags": [
+     "Files"
+    ],
+    "summary": "Ask which chunks still have to be uploaded",
+    "x-access": "write",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MissingRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Missing"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "`too-large`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/chunks/{chunkId}": {
+   "put": {
+    "operationId": "putChunk",
+    "tags": [
+     "Files"
+    ],
+    "summary": "Upload an encrypted chunk",
+    "description": "Chunks that no version uses are deleted after 24 hours at the earliest.",
+    "x-access": "write",
+    "parameters": [
+     {
+      "name": "chunkId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "Chunk id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/octet-stream": {
+       "schema": {
+        "type": "string",
+        "contentMediaType": "application/octet-stream",
+        "description": "Encrypted chunk, at most 4,194,332 bytes"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "`too-large`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "507": {
+      "description": "`quota-exceeded`, `storage-full`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "operationId": "getChunk",
+    "tags": [
+     "Files"
+    ],
+    "summary": "Download an encrypted chunk",
+    "x-access": "read",
+    "parameters": [
+     {
+      "name": "chunkId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "Chunk id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "contentMediaType": "application/octet-stream",
+         "description": "Encrypted chunk, at most 4,194,332 bytes"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`not-found`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/files/{fileId}/versioned": {
+   "put": {
+    "operationId": "setVersioned",
+    "tags": [
+     "Files"
+    ],
+    "summary": "Keep older versions of a file or not",
+    "description": "Turning it off deletes the older versions at once.",
+    "x-access": "device",
+    "parameters": [
+     {
+      "name": "fileId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "File id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Versioned"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`unknown-file`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/health": {
+   "get": {
+    "operationId": "getHealth",
+    "tags": [
+     "Server"
+    ],
+    "summary": "Check that the server answers",
+    "x-access": "public",
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "name",
+          "protocol"
+         ],
+         "properties": {
+          "name": {
+           "type": "string",
+           "const": "antasync"
+          },
+          "protocol": {
+           "type": "integer",
+           "const": 1
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/usage": {
+   "get": {
+    "operationId": "getUsage",
+    "tags": [
+     "Server"
+    ],
+    "summary": "See how much room is taken up",
+    "x-access": "read",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Usage"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/history": {
+   "delete": {
+    "operationId": "deleteHistory",
+    "tags": [
+     "Server"
+    ],
+    "summary": "Delete all older versions",
+    "description": "For all files, at once and for good.",
+    "x-access": "device",
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/key": {
+   "get": {
+    "operationId": "getKey",
+    "tags": [
+     "Keys"
+    ],
+    "summary": "See what the own key is good for",
+    "x-access": "read",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KeyInfo"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/keys": {
+   "post": {
+    "operationId": "createKey",
+    "tags": [
+     "Keys"
+    ],
+    "summary": "Create a key",
+    "description": "A vault can have 50 keys. They are listed and removed like devices.",
+    "x-access": "device",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewKey"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Registration"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "`device-exists`, `too-many`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/vaults": {
+   "post": {
+    "operationId": "createVault",
+    "tags": [
+     "Devices"
+    ],
+    "summary": "Create a vault with its first device",
+    "x-access": "public",
+    "security": [
+     {
+      "setupToken": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewVault"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Registration"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "`vault-exists`, `device-exists`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "507": {
+      "description": "`user-limit`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/join": {
+   "post": {
+    "operationId": "joinVault",
+    "tags": [
+     "Devices"
+    ],
+    "summary": "Add a device with an invite",
+    "x-access": "public",
+    "security": [],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Join"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Registration"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`invalid-invite`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "`device-exists`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/invites": {
+   "post": {
+    "operationId": "createInvite",
+    "tags": [
+     "Devices"
+    ],
+    "summary": "Create an invite for another device",
+    "description": "Valid for 15 minutes, for one device.",
+    "x-access": "device",
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Invite"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/devices": {
+   "get": {
+    "operationId": "listDevices",
+    "tags": [
+     "Devices"
+    ],
+    "summary": "List devices, browsers and keys",
+    "x-access": "device",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "devices"
+         ],
+         "properties": {
+          "devices": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Device"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/devices/{deviceId}": {
+   "delete": {
+    "operationId": "deleteDevice",
+    "tags": [
+     "Devices"
+    ],
+    "summary": "Remove a device, browser or key",
+    "description": "Its token stops working at once. Removing a device also withdraws all open invites. The keys it created are removed, too. A key can only remove itself.",
+    "x-access": "device",
+    "parameters": [
+     {
+      "name": "deviceId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Device or key"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`not-found`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/vault": {
+   "delete": {
+    "operationId": "deleteVault",
+    "tags": [
+     "Devices"
+    ],
+    "summary": "Erase the whole vault",
+    "description": "Files, versions, devices, keys and links, at once and for good.",
+    "x-access": "device",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/VaultId"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/shares": {
+   "get": {
+    "operationId": "listShares",
+    "tags": [
+     "Download links"
+    ],
+    "summary": "List the links",
+    "x-access": "device",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "shares"
+         ],
+         "properties": {
+          "shares": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Share"
+           },
+           "description": "Newest first"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "operationId": "createShare",
+    "tags": [
+     "Download links"
+    ],
+    "summary": "Create a link",
+    "x-access": "device",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewShare"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Done"
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "`share-exists`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "`too-large`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "`missing-chunks`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "507": {
+      "description": "`quota-exceeded`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/shares/{shareId}": {
+   "delete": {
+    "operationId": "deleteShare",
+    "tags": [
+     "Download links"
+    ],
+    "summary": "Withdraw a link",
+    "x-access": "device",
+    "parameters": [
+     {
+      "name": "shareId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "Id of the link"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`not-found`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/shared": {
+   "get": {
+    "operationId": "getShared",
+    "tags": [
+     "Download links"
+    ],
+    "summary": "See what a link leads to",
+    "x-access": "public",
+    "security": [
+     {
+      "linkToken": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "content"
+         ],
+         "properties": {
+          "content": {
+           "type": "string",
+           "pattern": "^[A-Za-z0-9_-]+$",
+           "description": "The list of files, encrypted for whoever has the link"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`not-found`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/shared/chunks/{chunkId}": {
+   "get": {
+    "operationId": "getSharedChunk",
+    "tags": [
+     "Download links"
+    ],
+    "summary": "Download a chunk of a link",
+    "x-access": "public",
+    "security": [
+     {
+      "linkToken": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "chunkId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "Chunk id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "contentMediaType": "application/octet-stream",
+         "description": "Encrypted chunk, at most 4,194,332 bytes"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`not-found`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/folders": {
+   "get": {
+    "operationId": "listFolders",
+    "tags": [
+     "Shared folders"
+    ],
+    "summary": "List the shared folders",
+    "x-access": "read",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "folders",
+          "tag"
+         ],
+         "properties": {
+          "folders": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Folder"
+           }
+          },
+          "tag": {
+           "type": "string",
+           "description": "Changes with the list"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "operationId": "createFolder",
+    "tags": [
+     "Shared folders"
+    ],
+    "summary": "Create a shared folder",
+    "x-access": "device",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewFolder"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "folderId"
+         ],
+         "properties": {
+          "folderId": {
+           "type": "string",
+           "pattern": "^[0-9a-f]{32}$",
+           "description": "Id of the folder"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "`folder-exists`, `too-many`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/folders/{folderId}/changes": {
+   "get": {
+    "operationId": "listChangesInFolder",
+    "tags": [
+     "Shared folders"
+    ],
+    "summary": "List files and follow changes",
+    "description": "Returns the current version of every file that changed after `since`, also of deleted ones, ordered by `seq`. With `since=0` that is every file. There is no list of a single folder, because the server does not know the paths.",
+    "x-access": "read",
+    "parameters": [
+     {
+      "name": "folderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Shared folder"
+      }
+     },
+     {
+      "name": "since",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "description": "Only what changed after this number. Start with 0",
+       "minimum": 0,
+       "default": 0
+      }
+     },
+     {
+      "name": "epoch",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "description": "The `epoch` that came with the cursor"
+      }
+     },
+     {
+      "name": "wait",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0,
+       "description": "Seconds to wait for something new if there is nothing, at most 50"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChangePage"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`no-access`, `not-approved`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "`rolled-back`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/folders/{folderId}/files/{fileId}": {
+   "get": {
+    "operationId": "getFileInFolder",
+    "tags": [
+     "Shared folders"
+    ],
+    "summary": "Get the current version of a file",
+    "x-access": "read",
+    "parameters": [
+     {
+      "name": "folderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Shared folder"
+      }
+     },
+     {
+      "name": "fileId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "File id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Change"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`no-access`, `not-approved`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`not-found`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "operationId": "putFileInFolder",
+    "tags": [
+     "Shared folders"
+    ],
+    "summary": "Upload a new version of a file, or delete it",
+    "description": "Upload the chunks first. A file is deleted with a version whose metadata have `deleted: true`, and with no chunks.",
+    "x-access": "write",
+    "parameters": [
+     {
+      "name": "folderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Shared folder"
+      }
+     },
+     {
+      "name": "fileId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "File id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewVersion"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Committed"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`no-access`, `not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "`conflict`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "`too-large`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "`missing-chunks`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "507": {
+      "description": "`quota-exceeded`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/folders/{folderId}/files/{fileId}/history": {
+   "get": {
+    "operationId": "getHistoryInFolder",
+    "tags": [
+     "Shared folders"
+    ],
+    "summary": "List the versions of a file",
+    "x-access": "read",
+    "parameters": [
+     {
+      "name": "folderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Shared folder"
+      }
+     },
+     {
+      "name": "fileId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "File id"
+      }
+     },
+     {
+      "name": "before",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "description": "Only versions before this revision, to get more than the newest 100",
+       "minimum": 0
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/History"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`no-access`, `not-approved`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "operationId": "deleteFileHistoryInFolder",
+    "tags": [
+     "Shared folders"
+    ],
+    "summary": "Delete the older versions of a file",
+    "x-access": "device",
+    "parameters": [
+     {
+      "name": "folderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Shared folder"
+      }
+     },
+     {
+      "name": "fileId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "File id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`no-access`, `not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`unknown-file`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/folders/{folderId}/chunks/missing": {
+   "post": {
+    "operationId": "findMissingChunksInFolder",
+    "tags": [
+     "Shared folders"
+    ],
+    "summary": "Ask which chunks still have to be uploaded",
+    "x-access": "write",
+    "parameters": [
+     {
+      "name": "folderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Shared folder"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MissingRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Missing"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`no-access`, `not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "`too-large`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/folders/{folderId}/chunks/{chunkId}": {
+   "put": {
+    "operationId": "putChunkInFolder",
+    "tags": [
+     "Shared folders"
+    ],
+    "summary": "Upload an encrypted chunk",
+    "description": "Chunks that no version uses are deleted after 24 hours at the earliest.",
+    "x-access": "write",
+    "parameters": [
+     {
+      "name": "folderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Shared folder"
+      }
+     },
+     {
+      "name": "chunkId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "Chunk id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/octet-stream": {
+       "schema": {
+        "type": "string",
+        "contentMediaType": "application/octet-stream",
+        "description": "Encrypted chunk, at most 4,194,332 bytes"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`no-access`, `not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "`too-large`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "507": {
+      "description": "`quota-exceeded`, `storage-full`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "operationId": "getChunkInFolder",
+    "tags": [
+     "Shared folders"
+    ],
+    "summary": "Download an encrypted chunk",
+    "x-access": "read",
+    "parameters": [
+     {
+      "name": "folderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Shared folder"
+      }
+     },
+     {
+      "name": "chunkId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "Chunk id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "contentMediaType": "application/octet-stream",
+         "description": "Encrypted chunk, at most 4,194,332 bytes"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`no-access`, `not-approved`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`not-found`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/folders/{folderId}/files/{fileId}/versioned": {
+   "put": {
+    "operationId": "setVersionedInFolder",
+    "tags": [
+     "Shared folders"
+    ],
+    "summary": "Keep older versions of a file or not",
+    "x-access": "device",
+    "parameters": [
+     {
+      "name": "folderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Shared folder"
+      }
+     },
+     {
+      "name": "fileId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "File id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Versioned"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`no-access`, `not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`unknown-file`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/folders/{folderId}": {
+   "put": {
+    "operationId": "updateFolder",
+    "tags": [
+     "Shared folders"
+    ],
+    "summary": "Replace the own entry",
+    "x-access": "device",
+    "parameters": [
+     {
+      "name": "folderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Shared folder"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FolderEntry"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`no-access`, `not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "`conflict`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "operationId": "leaveFolder",
+    "tags": [
+     "Shared folders"
+    ],
+    "summary": "Leave a folder, or end it as its owner",
+    "x-access": "device",
+    "parameters": [
+     {
+      "name": "folderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Shared folder"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`not-found`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/folders/{folderId}/members": {
+   "get": {
+    "operationId": "listMembers",
+    "tags": [
+     "Shared folders"
+    ],
+    "summary": "List members and invitations",
+    "x-access": "device",
+    "parameters": [
+     {
+      "name": "folderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Shared folder"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Members"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`no-access`, `not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/folders/{folderId}/invites": {
+   "post": {
+    "operationId": "inviteToFolder",
+    "tags": [
+     "Shared folders"
+    ],
+    "summary": "Invite by link or email",
+    "x-access": "device",
+    "parameters": [
+     {
+      "name": "folderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Shared folder"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewFolderInvite"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FolderInvite"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`no-access`, `not-owner`, `not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "`too-many`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "`mail-failed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "`mail-off`, `unknown-address`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/folders/{folderId}/invites/{id}": {
+   "delete": {
+    "operationId": "deleteFolderInvite",
+    "tags": [
+     "Shared folders"
+    ],
+    "summary": "Withdraw an invitation",
+    "x-access": "device",
+    "parameters": [
+     {
+      "name": "folderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Shared folder"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Id of the invitation"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`no-access`, `not-owner`, `not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`not-found`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/folders/{folderId}/members/{memberId}": {
+   "put": {
+    "operationId": "admitMember",
+    "tags": [
+     "Shared folders"
+    ],
+    "summary": "Let someone in who accepted an email",
+    "x-access": "device",
+    "parameters": [
+     {
+      "name": "folderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Shared folder"
+      }
+     },
+     {
+      "name": "memberId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Member of the folder"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Admission"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`no-access`, `not-owner`, `not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`not-found`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "operationId": "removeMember",
+    "tags": [
+     "Shared folders"
+    ],
+    "summary": "Remove a member",
+    "x-access": "device",
+    "parameters": [
+     {
+      "name": "folderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Shared folder"
+      }
+     },
+     {
+      "name": "memberId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$",
+       "description": "Member of the folder"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`no-access`, `not-owner`, `not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`not-found`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/folder-invites": {
+   "post": {
+    "operationId": "openFolderInvite",
+    "tags": [
+     "Shared folders"
+    ],
+    "summary": "Look at an invitation",
+    "x-access": "device",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FolderToken"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FolderOffer"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`invalid-invite`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "operationId": "acceptFolderInvite",
+    "tags": [
+     "Shared folders"
+    ],
+    "summary": "Accept an invitation",
+    "x-access": "device",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AcceptFolder"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "folderId"
+         ],
+         "properties": {
+          "folderId": {
+           "type": "string",
+           "pattern": "^[0-9a-f]{32}$",
+           "description": "Id of the folder"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "`bad-request`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "`unauthorized`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not-approved`, `not-allowed`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "`invalid-invite`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "`already-member`, `too-many`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "`too-many-requests`",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "key": {
+    "type": "http",
+    "scheme": "bearer",
+    "description": "An API key, or the token of a device"
+   },
+   "setupToken": {
+    "type": "http",
+    "scheme": "bearer",
+    "description": "The setup token of the server, or the code of an invitation"
+   },
+   "linkToken": {
+    "type": "http",
+    "scheme": "bearer",
+    "description": "The token derived from a download link"
+   }
+  },
+  "schemas": {
+   "Error": {
+    "type": "object",
+    "required": [
+     "error"
+    ],
+    "properties": {
+     "error": {
+      "type": "string",
+      "description": "A code from the list of errors"
+     },
+     "detail": {
+      "type": "string",
+      "description": "With `bad-request`: what is wrong"
+     },
+     "rev": {
+      "type": "integer",
+      "format": "int64",
+      "description": "With `conflict`: the current revision, 0 if there is none"
+     },
+     "missing": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "Chunk id"
+      },
+      "description": "With `missing-chunks`: what still has to be uploaded"
+     },
+     "vaultId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "With `not-approved`: the vault"
+     }
+    }
+   },
+   "Change": {
+    "type": "object",
+    "required": [
+     "fileId",
+     "rev",
+     "seq",
+     "meta"
+    ],
+    "properties": {
+     "fileId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$",
+      "description": "File id, derived from the path"
+     },
+     "rev": {
+      "type": "integer",
+      "format": "int64",
+      "description": "Revision of the file, from 1"
+     },
+     "seq": {
+      "type": "integer",
+      "format": "int64",
+      "description": "Number of the change within the vault"
+     },
+     "meta": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Encrypted metadata: path, size, time and chunks"
+     }
+    }
+   },
+   "ChangePage": {
+    "type": "object",
+    "required": [
+     "changes",
+     "cursor",
+     "epoch",
+     "more",
+     "head"
+    ],
+    "properties": {
+     "changes": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Change"
+      }
+     },
+     "cursor": {
+      "type": "integer",
+      "format": "int64",
+      "description": "Send this as `since` next time"
+     },
+     "epoch": {
+      "type": "string",
+      "description": "Send this along with the cursor"
+     },
+     "more": {
+      "type": "boolean",
+      "description": "Whether to go on at once with `cursor`"
+     },
+     "head": {
+      "type": "integer",
+      "format": "int64",
+      "description": "Number of the latest change"
+     },
+     "folders": {
+      "type": "string",
+      "description": "Only if the request had `folders`: the current tag"
+     }
+    }
+   },
+   "NewVersion": {
+    "type": "object",
+    "required": [
+     "baseRev",
+     "meta",
+     "chunks"
+    ],
+    "properties": {
+     "baseRev": {
+      "type": "integer",
+      "format": "int64",
+      "description": "The revision this change builds on, 0 for a new file",
+      "minimum": 0
+     },
+     "meta": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Metadata, encrypted for revision `baseRev + 1`"
+     },
+     "chunks": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "Chunk id"
+      },
+      "description": "The ids of all chunks of the file, so that the server keeps them"
+     }
+    }
+   },
+   "Committed": {
+    "type": "object",
+    "required": [
+     "rev",
+     "seq"
+    ],
+    "properties": {
+     "rev": {
+      "type": "integer",
+      "format": "int64",
+      "description": "The new revision"
+     },
+     "seq": {
+      "type": "integer",
+      "format": "int64",
+      "description": "Number of the change within the vault"
+     }
+    }
+   },
+   "History": {
+    "type": "object",
+    "required": [
+     "versions",
+     "versioned"
+    ],
+    "properties": {
+     "versions": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "rev",
+        "meta",
+        "createdAt"
+       ],
+       "properties": {
+        "rev": {
+         "type": "integer",
+         "format": "int64",
+         "description": "Revision"
+        },
+        "meta": {
+         "type": "string",
+         "pattern": "^[A-Za-z0-9_-]+$",
+         "description": "Encrypted metadata"
+        },
+        "createdAt": {
+         "type": "integer",
+         "format": "int64",
+         "description": "When it was uploaded, in milliseconds since 1970 (UTC)"
+        }
+       }
+      },
+      "description": "Newest first, at most 100"
+     },
+     "versioned": {
+      "type": "boolean",
+      "description": "Whether older versions of this file are kept"
+     }
+    }
+   },
+   "MissingRequest": {
+    "type": "object",
+    "required": [
+     "ids"
+    ],
+    "properties": {
+     "ids": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "Chunk id"
+      },
+      "maxItems": 10000
+     }
+    }
+   },
+   "Missing": {
+    "type": "object",
+    "required": [
+     "missing",
+     "free"
+    ],
+    "properties": {
+     "missing": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "Chunk id"
+      },
+      "description": "What the server does not have yet"
+     },
+     "free": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "Bytes that still fit, null without a limit"
+     }
+    }
+   },
+   "Usage": {
+    "type": "object",
+    "required": [
+     "used",
+     "old",
+     "limit"
+    ],
+    "properties": {
+     "used": {
+      "type": "integer",
+      "format": "int64",
+      "description": "Bytes in use"
+     },
+     "old": {
+      "type": "integer",
+      "format": "int64",
+      "description": "The part of `used` that older versions take up"
+     },
+     "limit": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "Storage limit in bytes, null without one"
+     }
+    }
+   },
+   "KeyInfo": {
+    "type": "object",
+    "required": [
+     "vaultId",
+     "deviceId",
+     "access",
+     "expiresAt"
+    ],
+    "properties": {
+     "vaultId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "Has to match the one derived from the recovery key"
+     },
+     "deviceId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "Id of the key"
+     },
+     "access": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "What the key is good for, null for a device"
+     },
+     "expiresAt": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "When the key ends, null for never, in milliseconds since 1970 (UTC)"
+     }
+    }
+   },
+   "NewKey": {
+    "type": "object",
+    "required": [
+     "deviceId",
+     "encName",
+     "access",
+     "expiresAt"
+    ],
+    "properties": {
+     "deviceId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "Random id for the key"
+     },
+     "encName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Name of the key, encrypted like that of a device"
+     },
+     "access": {
+      "type": "string",
+      "description": "What the key is good for",
+      "enum": [
+       "read",
+       "write"
+      ]
+     },
+     "expiresAt": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "When the key ends, null for never, in milliseconds since 1970 (UTC)"
+     }
+    }
+   },
+   "Registration": {
+    "type": "object",
+    "required": [
+     "deviceId",
+     "token"
+    ],
+    "properties": {
+     "deviceId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "Id of the device or key"
+     },
+     "token": {
+      "type": "string",
+      "description": "Bearer token. The server only stores a hash, so it is not shown again"
+     }
+    }
+   },
+   "NewVault": {
+    "type": "object",
+    "required": [
+     "vaultId",
+     "deviceId",
+     "encName"
+    ],
+    "properties": {
+     "vaultId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "Derived from the master key"
+     },
+     "deviceId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "Random id for this device"
+     },
+     "encName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Encrypted name of the device"
+     }
+    }
+   },
+   "Join": {
+    "type": "object",
+    "required": [
+     "invite",
+     "vaultId",
+     "deviceId",
+     "encName"
+    ],
+    "properties": {
+     "invite": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "The invite from the pairing code"
+     },
+     "vaultId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "Derived from the master key"
+     },
+     "deviceId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "Random id for this device"
+     },
+     "encName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Encrypted name of the device"
+     }
+    }
+   },
+   "Invite": {
+    "type": "object",
+    "required": [
+     "invite",
+     "expiresAt"
+    ],
+    "properties": {
+     "invite": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Works once"
+     },
+     "expiresAt": {
+      "type": "integer",
+      "format": "int64",
+      "description": "End of the invite, in milliseconds since 1970 (UTC)"
+     }
+    }
+   },
+   "Device": {
+    "type": "object",
+    "required": [
+     "deviceId",
+     "encName",
+     "createdAt",
+     "lastSeen",
+     "browser",
+     "access",
+     "expiresAt"
+    ],
+    "properties": {
+     "deviceId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "Id"
+     },
+     "encName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]*$",
+      "description": "Encrypted name, empty for a browser without one"
+     },
+     "createdAt": {
+      "type": "integer",
+      "format": "int64",
+      "description": "When it was added, in milliseconds since 1970 (UTC)"
+     },
+     "lastSeen": {
+      "type": "integer",
+      "format": "int64",
+      "description": "Last request, to the minute, in milliseconds since 1970 (UTC)"
+     },
+     "browser": {
+      "type": "boolean",
+      "description": "A browser on the page for users"
+     },
+     "access": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Set for API keys: `read` or `write`"
+     },
+     "expiresAt": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "When an API key ends, in milliseconds since 1970 (UTC)"
+     }
+    }
+   },
+   "VaultId": {
+    "type": "object",
+    "required": [
+     "vaultId"
+    ],
+    "properties": {
+     "vaultId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "Has to be the own vault"
+     }
+    }
+   },
+   "Versioned": {
+    "type": "object",
+    "required": [
+     "versioned"
+    ],
+    "properties": {
+     "versioned": {
+      "type": "boolean",
+      "description": "Whether to keep older versions of the file"
+     }
+    }
+   },
+   "Share": {
+    "type": "object",
+    "required": [
+     "shareId",
+     "info",
+     "createdAt",
+     "expiresAt"
+    ],
+    "properties": {
+     "shareId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$",
+      "description": "Id of the link"
+     },
+     "info": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "What the vault noted about it, encrypted"
+     },
+     "createdAt": {
+      "type": "integer",
+      "format": "int64",
+      "description": "When it was made, in milliseconds since 1970 (UTC)"
+     },
+     "expiresAt": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "End of the link, null for never, in milliseconds since 1970 (UTC)"
+     }
+    }
+   },
+   "NewShare": {
+    "type": "object",
+    "required": [
+     "shareId",
+     "info",
+     "content",
+     "chunks",
+     "expiresAt"
+    ],
+    "properties": {
+     "shareId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$",
+      "description": "SHA-256 of the token of the link"
+     },
+     "info": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Encrypted for the vault"
+     },
+     "content": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Encrypted for whoever has the link"
+     },
+     "chunks": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{43}$",
+       "description": "Chunk id"
+      }
+     },
+     "expiresAt": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "End of the link, null for never, in milliseconds since 1970 (UTC)"
+     }
+    }
+   },
+   "Folder": {
+    "type": "object",
+    "required": [
+     "folderId",
+     "memberId",
+     "owner",
+     "active",
+     "sealed",
+     "grant",
+     "publicKey",
+     "waiting"
+    ],
+    "properties": {
+     "folderId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "Id of the shared folder"
+     },
+     "memberId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "Id of the own vault in it"
+     },
+     "owner": {
+      "type": "boolean",
+      "description": "Whether it belongs to the own vault"
+     },
+     "active": {
+      "type": "boolean",
+      "description": "False until the owner has let the vault in"
+     },
+     "sealed": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "The own entry with path and key, encrypted"
+     },
+     "grant": {
+      "type": "string",
+      "description": "The key from the owner, until the entry is replaced, or empty"
+     },
+     "publicKey": {
+      "type": "string",
+      "description": "With `grant`: the public key it is encrypted for, or empty"
+     },
+     "waiting": {
+      "type": "integer",
+      "format": "int64",
+      "description": "How many wait to be let in"
+     }
+    }
+   },
+   "NewFolder": {
+    "type": "object",
+    "required": [
+     "folderId",
+     "memberId",
+     "sealed",
+     "encName"
+    ],
+    "properties": {
+     "folderId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "Derived from the key of the folder"
+     },
+     "memberId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "Random id for the own vault"
+     },
+     "sealed": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "The own entry, encrypted"
+     },
+     "encName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Own name, encrypted for the members"
+     }
+    }
+   },
+   "FolderEntry": {
+    "type": "object",
+    "required": [
+     "before",
+     "sealed",
+     "encName"
+    ],
+    "properties": {
+     "before": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "The entry that is replaced"
+     },
+     "sealed": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "The new entry"
+     },
+     "encName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Own name, encrypted for the members"
+     }
+    }
+   },
+   "Members": {
+    "type": "object",
+    "required": [
+     "members",
+     "invites"
+    ],
+    "properties": {
+     "members": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "memberId",
+        "encName",
+        "owner",
+        "active",
+        "email",
+        "publicKey",
+        "createdAt"
+       ],
+       "properties": {
+        "memberId": {
+         "type": "string",
+         "pattern": "^[0-9a-f]{32}$",
+         "description": "Id"
+        },
+        "encName": {
+         "type": "string",
+         "description": "Encrypted name"
+        },
+        "owner": {
+         "type": "boolean",
+         "description": "Whether the folder belongs to them"
+        },
+        "active": {
+         "type": "boolean",
+         "description": "Whether they are in"
+        },
+        "email": {
+         "type": "string",
+         "description": "Only filled for the owner"
+        },
+        "publicKey": {
+         "type": "string",
+         "description": "Only filled for the owner"
+        },
+        "createdAt": {
+         "type": "integer",
+         "format": "int64",
+         "description": "When they came in, in milliseconds since 1970 (UTC)"
+        }
+       }
+      }
+     },
+     "invites": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/FolderInvite"
+      }
+     }
+    }
+   },
+   "FolderInvite": {
+    "type": "object",
+    "required": [
+     "id",
+     "email",
+     "createdAt",
+     "expiresAt"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "Id of the invitation"
+     },
+     "email": {
+      "type": "string",
+      "description": "Empty for a link"
+     },
+     "createdAt": {
+      "type": "integer",
+      "format": "int64",
+      "description": "When it was made, in milliseconds since 1970 (UTC)"
+     },
+     "expiresAt": {
+      "type": "integer",
+      "format": "int64",
+      "description": "End of the invitation, in milliseconds since 1970 (UTC)"
+     }
+    }
+   },
+   "NewFolderInvite": {
+    "oneOf": [
+     {
+      "type": "object",
+      "required": [
+       "token",
+       "box",
+       "days"
+      ],
+      "properties": {
+       "token": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{43}$",
+        "description": "Access token of the link"
+       },
+       "box": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]+$",
+        "description": "The key of the folder, encrypted for the link"
+       },
+       "days": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 365
+       }
+      },
+      "title": "Link"
+     },
+     {
+      "type": "object",
+      "required": [
+       "email",
+       "server"
+      ],
+      "properties": {
+       "email": {
+        "type": "string",
+        "description": "Who is invited"
+       },
+       "server": {
+        "type": "string",
+        "description": "Address of this server for the link"
+       }
+      },
+      "title": "Email"
+     }
+    ]
+   },
+   "Admission": {
+    "type": "object",
+    "required": [
+     "publicKey",
+     "grant"
+    ],
+    "properties": {
+     "publicKey": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Public key of the member"
+     },
+     "grant": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "The key of the folder, encrypted for the member"
+     }
+    }
+   },
+   "FolderToken": {
+    "type": "object",
+    "required": [
+     "token"
+    ],
+    "properties": {
+     "token": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$",
+      "description": "Token from the invitation"
+     }
+    }
+   },
+   "FolderOffer": {
+    "type": "object",
+    "required": [
+     "folderId",
+     "box"
+    ],
+    "properties": {
+     "folderId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "Id of the folder"
+     },
+     "box": {
+      "type": "string",
+      "description": "The encrypted key, empty for an email"
+     }
+    }
+   },
+   "AcceptFolder": {
+    "oneOf": [
+     {
+      "type": "object",
+      "required": [
+       "token",
+       "memberId",
+       "sealed",
+       "encName"
+      ],
+      "properties": {
+       "token": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{43}$",
+        "description": "Token from the invitation"
+       },
+       "memberId": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{32}$",
+        "description": "Random id"
+       },
+       "sealed": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]+$",
+        "description": "The own entry, encrypted"
+       },
+       "encName": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]+$",
+        "description": "Own name, encrypted for the members"
+       }
+      },
+      "title": "Link"
+     },
+     {
+      "type": "object",
+      "required": [
+       "token",
+       "memberId",
+       "sealed",
+       "publicKey"
+      ],
+      "properties": {
+       "token": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{43}$",
+        "description": "Token from the invitation"
+       },
+       "memberId": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{32}$",
+        "description": "Random id"
+       },
+       "sealed": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]+$",
+        "description": "The own entry, encrypted"
+       },
+       "publicKey": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]+$",
+        "description": "Own public key"
+       }
+      },
+      "title": "Email"
+     }
+    ]
+   }
+  }
+ }
+}

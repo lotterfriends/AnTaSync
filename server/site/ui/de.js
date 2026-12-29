@@ -193,12 +193,12 @@ export const german = {
   'Browser {number}, name encrypted': 'Browser {number}, Name verschlüsselt',
   'Device {number}, name encrypted': 'Gerät {number}, Name verschlüsselt',
   'Sign out {name}?': '{name} abmelden?',
-  'This browser has to sign in again before it can load or change anything. Files that were downloaded there stay.':
-    'Dieser Browser muss sich neu anmelden, bevor er wieder etwas laden oder ändern kann. Dort heruntergeladene Dateien bleiben.',
+  'This browser has to sign in again before it can load or change anything. Files that were downloaded there stay. API keys that were created there are removed.':
+    'Dieser Browser muss sich neu anmelden, bevor er wieder etwas laden oder ändern kann. Dort heruntergeladene Dateien bleiben. Dort erstellte API-Schlüssel werden entfernt.',
   'Lock out': 'Aussperren',
   'Lock out {name}?': '{name} aussperren?',
-  'From now on the device cannot load or change anything. It keeps the files and keys it already has.':
-    'Ab jetzt kann das Gerät nichts mehr laden oder ändern. Es behält die Dateien und Schlüssel, die es schon hat.',
+  'From now on the device cannot load or change anything. It keeps the files and encryption keys it already has. API keys that it created are removed.':
+    'Ab jetzt kann das Gerät nichts mehr laden oder ändern. Es behält die Dateien und Verschlüsselungsschlüssel, die es schon hat. Von ihm erstellte API-Schlüssel werden entfernt.',
   'Signed in as': 'Angemeldet als',
   'Storage on the server': 'Speicherplatz auf dem Server',
   '{used} used': '{used} belegt',
@@ -213,6 +213,34 @@ export const german = {
   'This erases {size}: your files, their older versions, your devices, and what the operator noted down about you. The files on your devices stay there. This cannot be undone.':
     'Das löscht {size}: deine Dateien, ihre älteren Versionen, deine Geräte und was der Betreiber über dich eingetragen hat. Die Dateien auf deinen Geräten bleiben dort. Das lässt sich nicht rückgängig machen.',
   'Delete everything': 'Alles löschen',
+
+  // --- /account: keys for programs ---
+  'API keys': 'API-Schlüssel',
+  'Let your own programs use your files': 'Eigenen Programmen Zugriff auf deine Dateien geben',
+  'With a key, a program can load your files, or also change them. To decrypt them, it needs your recovery key as well.':
+    'Mit einem Schlüssel kann ein Programm deine Dateien laden oder auch ändern. Zum Entschlüsseln braucht es zusätzlich deinen Wiederherstellungsschlüssel.',
+  'Read the documentation': 'Zur Dokumentation (Englisch)',
+  'Create a key': 'Schlüssel erstellen',
+  'Backup script': 'Backup-Skript',
+  'The program may': 'Das Programm darf',
+  'Only read files': 'Dateien nur lesen',
+  'Read, change and delete files': 'Dateien lesen, ändern und löschen',
+  'The key stops working': 'Der Schlüssel gilt nicht mehr',
+  'After 90 days': 'Nach 90 Tagen',
+  'The key is for all your files, including shared folders. It cannot manage your devices, links or account.':
+    'Der Schlüssel gilt für alle deine Dateien, auch in geteilten Ordnern. Geräte, Links und Konto kann er nicht verwalten.',
+  'Create key': 'Erstellen',
+  'The key is ready': 'Der Schlüssel ist fertig',
+  'Copy it now, it is not shown again. Keep it as safe as a password.':
+    'Kopiere ihn jetzt, er wird nicht noch einmal angezeigt. Bewahre ihn so sicher auf wie ein Passwort.',
+  'Copy key': 'Schlüssel kopieren',
+  'There are too many keys. Remove one that you no longer need.': 'Es gibt zu viele Schlüssel. Entferne einen, den du nicht mehr brauchst.',
+  'Key {number}, name encrypted': 'Schlüssel {number}, Name verschlüsselt',
+  'No end': 'Ohne Ablauf',
+  'Not used yet': 'Noch nicht benutzt',
+  'Remove the key “{name}”?': 'Schlüssel „{name}“ entfernen?',
+  'Programs with this key cannot load or change anything from now on. They keep what they already have.':
+    'Programme mit diesem Schlüssel können ab jetzt nichts mehr laden oder ändern. Was sie schon haben, behalten sie.',
 
   // --- /account: the second step ---
   'Second step': 'Zweiter Schritt',

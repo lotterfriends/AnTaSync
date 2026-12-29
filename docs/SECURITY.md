@@ -95,6 +95,23 @@ An operator can turn on a page where users sign in with their email address and 
 - The server sees which encrypted chunks belong to a link, when it ends, and when and from which IP address it is used.
 - Locking out a device does not end the links it made or saw. Withdraw them if you do not trust the device any more.
 
+## Keys for programs
+
+- An API key gives access to the encrypted files and little else: it cannot manage devices, invites, links, shared folders or other keys.
+  What a key may do is a list in the server, and everything that is not on it is refused.
+- To decrypt, the program also needs the recovery key. **It opens everything and cannot be changed,** so only give it to programs
+  and computers you trust. Without it, someone who finds an API key cannot read files.
+- A read key cannot change anything. A write key can also change and delete files, and fill up the storage. It cannot delete older versions,
+  so changes can be undone for the retention time. The exception are files whose older versions are not kept. Someone without the recovery
+  key can only upload damaged versions, which the clients skip when they list the older ones.
+- A key is for the whole vault with its shared folders. The server cannot limit it to a folder, because it does not know the paths.
+- Keys are random (256 bits), and the server only stores their hashes. They end on the day you choose, or when you remove them.
+- When a device is removed, or a browser is signed out from elsewhere, the keys it created end as well. When the operator resets the
+  sign-in or changes the email address, all keys that were created on the page for users end.
+- **Keys go on working when the user signs out in the browser itself,** or the browser was not used for too long. Look through the keys from
+  time to time, and remove those you do not know.
+- Each key can send 3,000 requests per minute, so that a program that runs wild does not slow down the server for others.
+
 ## Backups of Home Assistant
 
 - The integration encrypts backups like any other file. The server sees their sizes and times, but not what they are.

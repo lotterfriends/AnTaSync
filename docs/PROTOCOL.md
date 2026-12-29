@@ -162,13 +162,15 @@ The requests for shared folders are described [below](#shared-folders).
 | `POST /vaults`                        | `{vaultId, deviceId, encName}`         | 201 `{deviceId, token}`. The bearer token is the setup token, or the code of an invitation. Such a code works once |
 | `POST /join`                          | `{invite, vaultId, deviceId, encName}` | 201 `{deviceId, token}`                                            |
 | `POST /invites`                       |                                        | 201 `{invite, expiresAt}`                                          |
-| `GET /devices`                        |                                        | `{devices: [{deviceId, encName, createdAt, lastSeen, browser}]}`   |
-| `DELETE /devices/:deviceId`           |                                        | 204. Also withdraws all open invites of the vault                  |
+| `POST /keys`                          | `{deviceId, encName, access, expiresAt}` | 201 `{deviceId, token}`. Creates a key for a program, see below  |
+| `GET /key`                            |                                        | `{vaultId, deviceId, access, expiresAt}`: what the own token is good for |
+| `GET /devices`                        |                                        | `{devices: [{deviceId, encName, createdAt, lastSeen, browser, access, expiresAt}]}` |
+| `DELETE /devices/:deviceId`           |                                        | 204. Also withdraws all open invites of the vault, unless it is a key |
 | `DELETE /vault`                       | `{vaultId}`                            | 204. Erases the whole vault, see below                             |
 | `GET /changes?since=N&epoch=E&wait=S` |                                        | `{changes: [{fileId, rev, seq, meta}], cursor, epoch, more, head}` |
 | `GET /files/:fileId`                  |                                        | `{fileId, rev, seq, meta}`: the current version                    |
 | `PUT /files/:fileId`                  | `{baseRev, meta, chunks}`              | `{rev, seq}`                                                       |
-| `GET /files/:fileId/history`          |                                        | `{versions: [{rev, meta, createdAt}], versioned}`, newest first    |
+| `GET /files/:fileId/history?before=N` |                                        | `{versions: [{rev, meta, createdAt}], versioned}`, newest first, at most 100. With `before`, those before revision `N` |
 | `PUT /files/:fileId/versioned`        | `{versioned}`                          | 204. Keeps older versions of the file or not, see below            |
 | `DELETE /history`                     |                                        | 204. Deletes all versions but the current ones, see below          |
 | `GET /usage`                          |                                        | `{used, old, limit}` in bytes, see below                           |
@@ -189,6 +191,7 @@ Errors have the form `{error: "<code>"}`:
 | 401    | `unauthorized`   | Unknown token, or the device or the whole vault was removed      |
 | 403    | `invalid-invite` | The invite is unknown, used, expired or belongs to another vault |
 | 403    | `not-approved`   | The operator has not let the vault in, or has locked it. `vaultId` names it. Only `DELETE /vault` and removing the own device work. Try again later |
+| 403    | `not-allowed`    | The token is a key that is not good for this                     |
 | 404    | `not-found`      |                                                                  |
 | 404    | `unknown-file`   | `PUT /files/:fileId/versioned`: the vault has never had the file |
 | 409    | `conflict`       | `baseRev` is not current, `rev` names the current revision       |
@@ -196,11 +199,26 @@ Errors have the form `{error: "<code>"}`:
 | 409    | `device-exists`  | The device id is taken. The invite stays valid                   |
 | 409    | `share-exists`   | There is already a link with this id                             |
 | 409    | `rolled-back`    | The cursor comes from a history that the server no longer has    |
+| 409    | `too-many`       | The vault has 50 keys already                                    |
 | 413    | `too-large`      |                                                                  |
 | 422    | `missing-chunks` | `missing` names chunks that still have to be uploaded            |
+| 429    | `too-many-requests` | Only for keys. `Retry-After` has the seconds to wait          |
 | 507    | `quota-exceeded` | The vault or the whole server has reached its storage limit      |
 | 507    | `user-limit`     | The server takes no more vaults. A code of an invitation stays valid |
 | 507    | `storage-full`   | The disk of the server is full                                   |
+
+### Keys for programs
+
+A key is a token that can do less than that of a device. `access` is `read` or `write`, `expiresAt` a time in milliseconds or null.
+Only devices and the page for users can create keys. `deviceId` and `encName` are chosen as for a device, and the key is listed and
+removed like one. When a device is removed, the keys it created go with it. For devices and browsers, `access` and `expiresAt` are null.
+
+- `read` allows `GET` of `/key`, `/usage`, `/folders`, `/changes`, `/files/:fileId`, `/files/:fileId/history` and `/chunks/:id`.
+- `write` also allows `POST /chunks/missing`, `PUT /chunks/:id` and `PUT /files/:fileId`.
+- Both work for the files of shared folders as well, and can remove themselves with `DELETE /devices/:deviceId`.
+
+Everything else is answered with `not-allowed`. A key can send 3,000 requests per minute. The server describes all requests in
+`/docs/openapi.json`, and at `/docs/` how to start.
 
 ### Deleting a vault
 

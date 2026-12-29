@@ -329,13 +329,22 @@ class Vault {
     final fileId = await at.keys.fileId(at.path);
     final versions = <FileVersion>[];
     final answer = await at.api.history(fileId);
-    for (final v in answer.versions) {
-      try {
-        final manifest = await at.keys.openManifest(fileId, v.rev, v.meta);
-        versions.add((rev: v.rev, manifest: manifest, createdAt: v.createdAt, path: path));
-      } on DecryptionException {
-        // The others can still be restored.
+    var page = answer.versions;
+    while (true) {
+      for (final v in page) {
+        try {
+          final manifest = await at.keys.openManifest(fileId, v.rev, v.meta);
+          versions.add((rev: v.rev, manifest: manifest, createdAt: v.createdAt, path: path));
+        } on DecryptionException {
+          // The others can still be restored.
+        }
       }
+      // Someone with a stolen API key can add any number of damaged versions. The good ones are behind them.
+      if (page.isEmpty || versions.length >= 100) break;
+      final last = page.last.rev;
+      page = (await at.api.history(fileId, before: last)).versions;
+      // An older server sends the same page again.
+      if (page.isNotEmpty && page.first.rev >= last) break;
     }
     return (versions: versions, versioned: answer.versioned);
   });
