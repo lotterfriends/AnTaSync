@@ -153,6 +153,41 @@ void main() {
       await expectLater(enter(offer.code), _fails(PairingProblem.unknownCode));
     });
 
+    test('lost responses do not ruin the pairing', () async {
+      // Passes everything on, but drops the response to the first of each PUT.
+      final proxy = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => proxy.close(force: true));
+      final client = HttpClient(), dropped = <String>{};
+      addTearDown(() => client.close(force: true));
+      proxy.listen((request) async {
+        final onwards = await client.openUrl(request.method, server.url.resolve('${request.uri}'));
+        final auth = request.headers.value('authorization');
+        if (auth != null) onwards.headers.set('authorization', auth);
+        await onwards.addStream(request);
+        final response = await onwards.close();
+        final body = await response.expand((part) => part).toList();
+        if (request.method == 'PUT' && dropped.add(request.uri.path)) {
+          return (await request.response.detachSocket(writeHeaders: false)).destroy();
+        }
+        request.response
+          ..statusCode = response.statusCode
+          ..add(body);
+        await request.response.close();
+      });
+      final url = Uri.parse('http://127.0.0.1:${proxy.port}');
+      final offer = await PairingOffer.start(
+        Api(url, a.vault.config.token),
+        () async => (await a.vault.createPairingCode()).code,
+      );
+      addTearDown(offer.close);
+      final entered = PairingRequest(url).send(offer.code, deviceName: 'Phone');
+      expect(await offer.request(), 'Phone');
+      expect(offer.mayHaveKey, isFalse);
+      await offer.accept();
+      expect((await entered).masterKey, a.vault.keys.masterKey);
+      expect(dropped, hasLength(2));
+    });
+
     test('a wrong code gets nothing, and ends the right one', () async {
       final offer = await a.vault.offerPairing();
       final wrong = '${offer.code.slot}${offer.code.secret == '000000' ? '000001' : '000000'}';

@@ -112,6 +112,20 @@ test('a new code replaces the one before, and other vaults have no say', async (
   assert.equal((await call('GET', `/pair/${other.slot}`)).json.pairingId, other.id);
 });
 
+test('a new code leaves a device alone that has replied to the one before', async () => {
+  const { token } = await newVault();
+  const reply = { share: point(), box: 'eA' };
+  const first = await start(token);
+  await call('PUT', `/pair/${first.id}/reply`, undefined, reply);
+  await call('PUT', `/pairings/${first.id}/answer`, token, { box: 'eA' });
+  for (let i = 1; i < 10; i++) {
+    const { id } = await start(token);
+    assert.equal((await call('PUT', `/pair/${id}/reply`, undefined, reply)).status, 204);
+  }
+  assert.deepEqual((await call('GET', `/pair/${first.id}/answer`)).json, { box: 'eA' });
+  assert.equal((await call('POST', '/pairings', token, { pairingId: hex(), share: point() })).json.error, 'too-many');
+});
+
 test('refuses what is not a pairing', async () => {
   const { token } = await newVault();
   assert.equal((await call('POST', '/pairings', undefined, { pairingId: hex(), share: point() })).status, 401);
@@ -138,8 +152,9 @@ test('codes end after ten minutes, and there are only so many', async () => {
   const at = `http://127.0.0.1:${(small.address() as AddressInfo).port}`;
   const create = (vaultId: string, id = hex()) => call('POST', '/pairings', vaultId, { pairingId: id, share: point() }, at);
   try {
+    const ids = Array.from({ length: 1000 }, hex);
     const slots = new Set<string>();
-    for (let i = 0; i < 1000; i++) slots.add((await create(`v${i}`)).json.slot);
+    for (const [i, id] of ids.entries()) slots.add((await create(`v${i}`, id)).json.slot);
     assert.equal(slots.size, 1000);
     assert.deepEqual(await create('late'), { status: 409, json: { error: 'too-many' } });
 
@@ -150,7 +165,12 @@ test('codes end after ten minutes, and there are only so many', async () => {
     assert.equal((await call('GET', '/pair/001', undefined, undefined, at)).status, 404);
     assert.equal((await call('GET', `/pair/${pairingId}/answer`, undefined, undefined, at)).status, 200, 'the user can still agree');
     assert.equal((await create('late')).status, 201);
-    time += 5 * 60 * 1000;
+    time += 4 * 60 * 1000;
+    const owner = `v${ids.indexOf(pairingId)}`;
+    assert.equal((await call('PUT', `/pairings/${pairingId}/answer`, owner, { box: 'eA' }, at)).status, 204);
+    time += 5 * 60 * 1000 - 1;
+    assert.deepEqual((await call('GET', `/pair/${pairingId}/answer`, undefined, undefined, at)).json, { box: 'eA' });
+    time++;
     assert.equal((await call('GET', `/pair/${pairingId}/answer`, undefined, undefined, at)).status, 404);
   } finally {
     small.closeAllConnections();

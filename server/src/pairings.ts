@@ -3,8 +3,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { bad, BASE64URL, HttpError, readJson, sendJson, text, VAULT_ID, waitSeconds, type Watch } from './http.ts';
 
 const TTL_MS = 10 * 60 * 1000;
-/** What is left for the user to agree on the other device, at least. */
-const ANSWER_TTL_MS = 5 * 60 * 1000;
+/** What is left after each message for the other side, at least. */
+const STEP_TTL_MS = 5 * 60 * 1000;
+/** Pairings of a vault in which a device has replied. */
+const MAX_REPLIED = 10;
 const SLOTS = 1000;
 
 const SLOT = /^[0-9]{3}$/;
@@ -54,6 +56,10 @@ export function createPairings(watch: Watch, notify: (key: string) => void, now:
     return pairing;
   }
 
+  const extend = (pairing: Pairing): void => {
+    pairing.expiresAt = Math.max(pairing.expiresAt, now() + STEP_TTL_MS);
+  };
+
   /** Waits until `look` finds something. It throws as soon as the pairing is over. */
   async function waitFor<T>(res: ServerResponse, id: string, query: URLSearchParams, look: () => T | undefined): Promise<T | undefined> {
     const seconds = waitSeconds(query);
@@ -70,10 +76,15 @@ export function createPairings(watch: Watch, notify: (key: string) => void, now:
 
   function create(id: string, vaultId: string, share: string): Pairing {
     if ((pairings.get(id)?.vaultId ?? vaultId) !== vaultId) throw bad('pairingId');
+    let replied = 0;
     for (const pairing of [...pairings.values()]) {
-      // A new code replaces the one before, so a vault never takes more than one place.
-      if (pairing.expiresAt <= now() || pairing.vaultId === vaultId) remove(pairing);
+      const isOwn = pairing.vaultId === vaultId;
+      // A new code replaces the one before, so a vault never takes more than one slot. A device that has replied to the
+      // other one still gets its answer.
+      if (pairing.expiresAt <= now() || (isOwn && !pairing.reply)) remove(pairing);
+      else if (isOwn) replied++;
     }
+    if (replied >= MAX_REPLIED) throw new HttpError(409, 'too-many');
     const free = Array.from({ length: SLOTS }, (_, i) => String(i).padStart(3, '0')).filter((slot) => !slots.has(slot));
     if (free.length === 0) throw new HttpError(409, 'too-many');
     const pairing = { id, vaultId, slot: free[randomInt(free.length)]!, share, expiresAt: now() + TTL_MS };
@@ -101,6 +112,7 @@ export function createPairings(watch: Watch, notify: (key: string) => void, now:
         const pairing = find(id, vaultId);
         if (!pairing.reply) throw new HttpError(409, 'conflict');
         pairing.answer = box;
+        extend(pairing);
         notify(watchKey(id));
         res.writeHead(204).end();
         return;
@@ -130,7 +142,7 @@ export function createPairings(watch: Watch, notify: (key: string) => void, now:
           if (pairing.reply.share !== reply.share || pairing.reply.box !== reply.box) throw new HttpError(409, 'conflict');
         } else {
           pairing.reply = reply;
-          pairing.expiresAt = Math.max(pairing.expiresAt, now() + ANSWER_TTL_MS);
+          extend(pairing);
           slots.delete(pairing.slot);
           notify(watchKey(id));
         }

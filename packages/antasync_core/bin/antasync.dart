@@ -12,7 +12,7 @@ AnTaSync: end-to-end encrypted file sync
   antasync create --server URL --folder FOLDER   Create a new vault (asks for the setup token
                                                  or the code of an invitation)
   antasync join --folder FOLDER                  Join a vault (asks for the pairing code;
-                                                 a short one also needs --server)
+                                                 a short one also the server)
   antasync recover --server URL --folder FOLDER  Join a vault with the recovery key
   antasync run                                   Keep syncing until Ctrl+C
   antasync sync                                  Sync once
@@ -371,14 +371,39 @@ Future<void> _offerShortCode(Vault vault) async {
     'Valid until ${_time(offer.expiresAt)}. Waiting for the other device, end with Ctrl+C. The codes above also work without '
     'waiting.',
   );
-  final name = await offer.request();
+  // Reads all the time, so that a key that was pressed while waiting does not answer the question.
+  var asked = false;
+  final answered = Completer<String>();
+  stdin
+      .transform(utf8.decoder)
+      .transform(const LineSplitter())
+      .listen(
+        (line) => asked && !answered.isCompleted ? answered.complete(line) : null,
+        onDone: () => answered.isCompleted ? null : answered.complete(''),
+      );
+  final String name;
+  try {
+    name = await offer.request();
+  } on PairingException catch (e) {
+    if (e.problem != PairingProblem.ended) rethrow;
+    stdout.writeln('The short code is no longer valid. To get a new one, run "antasync pair" again.');
+    return;
+  }
+  asked = true;
   stdout.write('“$name” wants to connect. It gets the key to all your files. Is that your device? [y/N] ');
-  final answer = stdin.readLineSync(encoding: utf8)?.trim().toLowerCase();
+  final answer = (await answered.future).trim().toLowerCase();
   if (answer != 'y' && answer != 'yes') {
     await offer.cancel();
     throw _UserError('Refused.');
   }
-  await offer.accept();
+  try {
+    await offer.accept();
+  } on OfflineException {
+    if (!offer.mayHaveKey) rethrow;
+    throw _UserError(
+      'The connection broke. “$name” may have the key already, see "antasync devices". If it does not get in, pair it again.',
+    );
+  }
   stdout.writeln('“$name” has the key now, and is connecting. See "antasync devices".');
 }
 
@@ -422,7 +447,7 @@ Future<void> _setUp(String command, ArgResults args, ConfigStore store) async {
         code = PairingCode.decode(text);
         checkTls(code.server);
       } else {
-        final url = checkServerUrl(args.option('server') ?? defaultServer);
+        final url = checkServerUrl(args.option('server') ?? _askServer());
         checkTls(url);
         store.checkFolder(p.normalize(p.absolute(folder)));
         code = await PairingRequest(url).send(
@@ -446,6 +471,14 @@ Future<void> _setUp(String command, ArgResults args, ConfigStore store) async {
       );
       stdout.writeln('Connected to $url. Continue with "antasync run".');
   }
+}
+
+/// Not silently the default: with another server, the code would be asked for in the wrong place.
+String _askServer() {
+  if (!stdin.hasTerminal) throw _UserError('Missing: --server');
+  stdout.write('Server, as shown below the code [$defaultServer]: ');
+  final text = stdin.readLineSync(encoding: utf8)?.trim() ?? '';
+  return text.isEmpty ? defaultServer : text;
 }
 
 String _ask(String what) {

@@ -90,6 +90,12 @@ Future<T> _waitFor<T extends Object>(Future<T?> Function() ask, bool Function() 
   }
 }
 
+/// Repeats a request whose answer may have got lost. The server must not mind getting it twice.
+Future<void> _insist(Future<void> Function() send, bool Function() isClosed) => _waitFor(() async {
+  await send();
+  return true;
+}, isClosed);
+
 /// A short code that this device shows, to bring another one into the vault.
 class PairingOffer {
   PairingOffer._(this._api, this._exchange, this._id, this.code, this.expiresAt, this._createCode);
@@ -101,6 +107,7 @@ class PairingOffer {
   final DateTime expiresAt;
   final Future<PairingCode> Function() _createCode;
   _Keys? _shared;
+  String? _answer;
   bool _closed = false;
 
   /// Takes over [api], which has to be signed in.
@@ -144,16 +151,19 @@ class PairingOffer {
     }
   }
 
-  /// Hands the key of the vault to the device from [request].
+  /// Hands the key of the vault to the device from [request]. Can be repeated after an [OfflineException].
   Future<void> accept() async {
-    final code = await _createCode();
-    final json = jsonEncode({'k': encodeBase64Url(code.masterKey), 'i': code.invite});
-    try {
-      await _api.answerPairing(_id, await seal(_shared!.answer, json, _answerContext(_id)));
-    } on ApiException catch (e) {
-      throw e.status == 404 ? PairingException(PairingProblem.ended) : e;
+    var answer = _answer;
+    if (answer == null) {
+      final code = await _createCode();
+      final json = jsonEncode({'k': encodeBase64Url(code.masterKey), 'i': code.invite});
+      answer = _answer = await seal(_shared!.answer, json, _answerContext(_id));
     }
+    await _insist(() => _api.answerPairing(_id, answer!), () => _closed);
   }
+
+  /// Whether [accept] has got so far that the other device may have the key, even if it failed. Refusing is too late then.
+  bool get mayHaveKey => _answer != null;
 
   /// Ends the waiting on this device. After [accept], the other one still gets its answer.
   void close() {
@@ -204,9 +214,11 @@ class PairingRequest {
       }
       final box = await seal(keys.request, jsonEncode({'name': deviceName}), _requestContext(id));
       try {
-        await _api.replyToPairing(id, encodeBase64Url(exchange.share), box);
+        final mine = encodeBase64Url(exchange.share);
+        await _insist(() => _api.replyToPairing(id, mine, box), () => _closed);
       } on ApiException catch (e) {
-        throw e.status == 404 || e.status == 409 ? PairingException(PairingProblem.unknownCode) : e;
+        // Another device was faster.
+        throw e.status == 409 ? PairingException(PairingProblem.unknownCode) : e;
       }
       onWaiting?.call();
       final answer = await _waitFor(() => _api.pairingAnswer(id), () => _closed);

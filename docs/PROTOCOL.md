@@ -106,7 +106,7 @@ that themselves.
 ### Pairing with a short code
 
 Instead of the long code, the device in the vault can show nine digits such as `482-913-057`. The first three
-only tell the server which devices belong together. Both use the other six for CPace, a key exchange in which the server, or anyone else, has exactly one guess. The long code goes over
+only tell the server which devices belong together. Both use the other six for CPace, a key exchange in which a wrong guess ends the attempt. The long code goes over
 the server afterwards, encrypted with the key that comes out of it. The user confirms on the device in the vault.
 
 The suite is `CPACE-P256_XMD:SHA-256_SSWU_NU_-SHA256` of
@@ -134,8 +134,9 @@ The result is the key `ISK`, from which two keys follow with the HKDF above:
 5. B waits for the answer with `GET /pair/:pairingId/answer`, and continues with `POST /join` as with the long code. If the answer does not
    decrypt, B stops.
 
-A pairing ends after 10 minutes, or 5 minutes after the reply if that is later. The server takes one reply for each, and gives the slot free with it. It
-keeps one pairing for each vault, and none across a restart. A server that is too old answers `POST /pairings` with 404 and `GET /pair/:slot` with 401.
+A pairing ends after 10 minutes, or 5 minutes after the reply or the answer if that is later. The server takes one reply for each, and
+gives the slot free with it. The same reply or answer can be sent again if the response got lost. A new code replaces one of the vault that
+nobody has replied to. After a restart of the server, all are gone. A server that is too old answers `POST /pairings` with 404 and `GET /pair/:slot` with 401.
 
 **Recovery key:** Base32 (RFC 4648, without `=`) of `master key ‖ first 2 bytes of SHA-256(master key)`, in
 groups of 5 characters separated by `-`.
@@ -196,7 +197,7 @@ The requests for shared folders are described [below](#shared-folders).
 | `POST /vaults`                        | `{vaultId, deviceId, encName}`         | 201 `{deviceId, token}`. The bearer token is the setup token, or the code of an invitation. Such a code works once |
 | `POST /join`                          | `{invite, vaultId, deviceId, encName}` | 201 `{deviceId, token}`                                            |
 | `POST /invites`                       |                                        | 201 `{invite, expiresAt}`                                          |
-| `POST /pairings`                      | `{pairingId, share}`                   | 201 `{slot, expiresAt}`. For a [short code](#pairing-with-a-short-code). Replaces an earlier one of the vault |
+| `POST /pairings`                      | `{pairingId, share}`                   | 201 `{slot, expiresAt}`. For a [short code](#pairing-with-a-short-code). Replaces one of the vault that nobody has replied to |
 | `GET /pairings/:pairingId/reply?wait=S` |                                      | `{reply: {share, box}}`, or null as long as there is none          |
 | `PUT /pairings/:pairingId/answer`     | `{box}`                                | 204                                                                |
 | `DELETE /pairings/:pairingId`         |                                        | 204. Ends the pairing                                              |

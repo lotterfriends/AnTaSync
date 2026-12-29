@@ -18,8 +18,9 @@ files nor to change them unnoticed.
 
 - The nine digits are random and do not contain the key. The devices use them for a key exchange (CPace) that nobody can listen in on,
   and the key of the vault goes over the server encrypted with the result.
-- The server knows the first three digits, by which the devices find each other. **For the other six it has one guess in a million for
-  each code**, also if it is manipulated and passes on messages of its own. It cannot try codes afterwards with what it recorded.
+- The server knows the first three digits, by which the devices find each other. For the other six, anyone who takes part without knowing
+  them has **one guess in a million for each code**. A manipulated server can pose as either device towards the other, so it has two.
+  Nobody can try codes afterwards with what they recorded.
 - A code works for one try and for 10 minutes. After a wrong one, the user has to ask for a new code.
 - The device in the vault shows the name of the new one, and nothing is handed over before the user agrees. Only agree if you just entered
   the code yourself, and refuse if the new device reports a problem at that moment. Do not tell the code to anyone: whoever has it can

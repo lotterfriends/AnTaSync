@@ -1348,7 +1348,7 @@
      "Devices"
     ],
     "summary": "Start pairing with a short code",
-    "description": "Replaces an earlier one of the vault. Ends after 10 minutes. How the code works is described in the protocol, under “Pairing with a short code”.",
+    "description": "Replaces one of the vault that nobody has replied to. Ends after 10 minutes. How the code works is described in the protocol, under “Pairing with a short code”.",
     "x-access": "device",
     "requestBody": {
      "required": true,

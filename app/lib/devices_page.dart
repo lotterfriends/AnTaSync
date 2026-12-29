@@ -40,7 +40,7 @@ class _PairingPageState extends State<PairingPage> {
   void dispose() {
     _turn++;
     // The device that is being let in still has to get its answer.
-    if (_step == _Step.waiting || _step == _Step.asked) unawaited(_offer?.cancel());
+    if (_step == _Step.waiting || (_step == _Step.asked && !_isUncertain)) unawaited(_offer?.cancel());
     super.dispose();
   }
 
@@ -89,7 +89,7 @@ class _PairingPageState extends State<PairingPage> {
         _problem = e;
       });
     } on Object catch (e) {
-      // The connection may have been gone for a moment, so they can try again.
+      // They can try again. If the other device may have the key already, the page no longer offers to refuse.
       if (!mounted) return offer.close();
       setState(() => _step = _Step.asked);
       showMessage(context, describeError(e));
@@ -172,20 +172,29 @@ class _PairingPageState extends State<PairingPage> {
     );
   }
 
+  /// The connection broke while the key was handed over.
+  bool get _isUncertain => _step == _Step.asked && (_offer?.mayHaveKey ?? false);
+
   Widget _question(BuildContext context) => Column(
     spacing: 16,
     children: [
       const Icon(Icons.devices, size: 64),
       Text('Connect “$_name”?', style: Theme.of(context).textTheme.headlineSmall, textAlign: TextAlign.center),
-      const Text(
-        'It gets the key to all your files. Only go on if this is the device on which you just entered the code.',
+      Text(
+        _isUncertain
+            ? 'The connection broke, and the device may have the key already. Try again. If you do not want it any more, '
+                  'look under “Devices” and lock it out there.'
+            : 'It gets the key to all your files. Only go on if this is the device on which you just entered the code.',
         textAlign: TextAlign.center,
       ),
       Wrap(
         spacing: 8,
         children: [
-          TextButton(onPressed: _step == _Step.asked ? _refuse : null, child: const Text('Refuse')),
-          FilledButton(onPressed: _step == _Step.asked ? _accept : null, child: const Text('Connect')),
+          if (!_isUncertain) TextButton(onPressed: _step == _Step.asked ? _refuse : null, child: const Text('Refuse')),
+          FilledButton(
+            onPressed: _step == _Step.asked ? _accept : null,
+            child: Text(_isUncertain ? 'Try again' : 'Connect'),
+          ),
         ],
       ),
     ],
