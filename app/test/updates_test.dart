@@ -186,6 +186,56 @@ void main() {
       expect(requests, 6);
     });
 
+    test('goes on with a download that was interrupted', () async {
+      final ranges = <String?>[];
+      // How much each answer brings before the connection ends.
+      final portions = [100000, 0, 0, 50000, 0, 0, 300000];
+      var ranged = true;
+      final flaky = await ServerSocket.bind('127.0.0.1', 0);
+      addTearDown(flaky.close);
+      flaky.listen((socket) async {
+        final request = await socket.map(utf8.decode).firstWhere((text) => text.contains('\r\n\r\n'));
+        final range = RegExp(r'range: (bytes=(\d+)-)', caseSensitive: false).firstMatch(request);
+        ranges.add(range?[1]);
+        final start = ranged ? int.parse(range?[2] ?? '0') : 0;
+        final portion = portions.removeAt(0);
+        if (portion > 0) {
+          final status = start > 0 ? '206 Partial Content' : '200 OK';
+          socket
+            ..write('HTTP/1.1 $status\r\nContent-Length: ${served.length - start}\r\n\r\n')
+            ..add(served.skip(start).take(portion).toList());
+          await socket.flush();
+        }
+        await socket.close();
+        socket.destroy();
+      });
+      final from = Uri.parse('http://127.0.0.1:${flaky.port}/file');
+      final installer = Installer.of(PackageKind.tar)..retryDelay = Duration.zero;
+      addTearDown(installer.cleanUp);
+      final package = ReleasePackage(
+        kind: PackageKind.tar,
+        version: '1.0.0',
+        size: served.length,
+        sha256: '${sha256.convert(served)}',
+        url: from,
+      );
+      final path = await installer.download(package, (_) {});
+      expect(File(path).readAsBytesSync(), served);
+      expect(ranges, [null, for (var i = 0; i < 3; i++) 'bytes=100000-', for (var i = 0; i < 3; i++) 'bytes=150000-']);
+
+      // A server that always begins at the start.
+      File(path).deleteSync();
+      ranged = false;
+      portions.addAll([100000, 300000]);
+      expect(File(await installer.download(package, (_) {})).readAsBytesSync(), served);
+
+      File(path).deleteSync();
+      portions.addAll([100000, 0, 0, 0]);
+      await expectLater(installer.download(package, (_) {}), throwsA(isA<UpdateException>()));
+      expect(portions, isEmpty);
+      expect(File(path).parent.listSync(), isEmpty);
+    });
+
     test('says what is wrong with GitHub', () async {
       final url = Uri.parse('http://127.0.0.1:${server.port}/file');
       final installer = Installer.of(PackageKind.tar);
@@ -372,6 +422,24 @@ void main() {
       expect(installer.calls.last, 'install');
     });
 
+    testWidgets('are looked for on Android when the user comes back to the app', (tester) async {
+      create(PackageKind.apk);
+      installer.latest = _release('v0.3.0');
+      await updates.start();
+      installer.calls.clear();
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pump();
+      expect(installer.calls, ['fetch']);
+      updates.dispose();
+    });
+
     test('are remembered until they are installed', () async {
       await updates.check();
       create();
@@ -491,7 +559,11 @@ void main() {
           home: Scaffold(body: UpdateTiles(updates: updates)),
         ),
       );
-      expect(find.byType(ListTile), findsNothing);
+      await updates.start();
+      await tester.pump();
+      expect(find.text('Installed version'), findsOneWidget);
+      expect(find.text('0.3.0'), findsOneWidget);
+      expect(find.byType(ListTile), findsOneWidget);
       expect(await updates.check(), isFalse);
     });
   });

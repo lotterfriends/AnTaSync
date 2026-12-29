@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -37,6 +38,12 @@ class Installer {
 
   /// A download that stands still for this long is given up.
   static const _stalled = Duration(seconds: 60);
+
+  /// A download is given up when it fails this often in a row without getting any further.
+  static const _attempts = 3;
+
+  @visibleForTesting
+  Duration retryDelay = const Duration(seconds: 2);
 
   static const _prefix = 'antasync-update-';
 
@@ -108,7 +115,7 @@ class Installer {
   });
 
   /// Downloads [package], unless it is already there, and returns the path of the file. It is exactly the one that the
-  /// release names.
+  /// release names. Goes on where it was if the connection is interrupted.
   Future<String> download(ReleasePackage package, void Function(double progress) onProgress, {Uri? from}) =>
       _explain(() async {
         final target = File(await _target(package));
@@ -119,27 +126,52 @@ class Installer {
         }
         await target.parent.create(recursive: true);
         final part = File('${target.path}.part');
-        final client = HttpClient()..connectionTimeout = _timeout;
         RandomAccessFile? out;
         try {
-          final request = await client.getUrl(from ?? package.url).timeout(_timeout);
-          final response = await request.close().timeout(_timeout);
-          if (response.statusCode != HttpStatus.ok) {
-            throw UpdateException('The download failed (error ${response.statusCode}).');
-          }
           final file = out = await part.open(mode: FileMode.write);
-          final digest = _LastDigest();
-          final hash = sha256.startChunkedConversion(digest);
-          var received = 0, percent = -1;
-          await for (final chunk in response.timeout(_stalled)) {
-            received += chunk.length;
-            if (received > package.size) break;
-            hash.add(chunk);
-            await file.writeFrom(chunk);
-            final next = received * 100 ~/ package.size;
-            if (next == percent) continue;
-            percent = next;
-            onProgress(received / package.size);
+          var digest = _LastDigest();
+          var hash = sha256.startChunkedConversion(digest);
+          var received = 0, percent = -1, failures = 0;
+          while (true) {
+            final before = received;
+            final client = HttpClient()..connectionTimeout = _timeout;
+            try {
+              final request = await client.getUrl(from ?? package.url).timeout(_timeout);
+              if (received > 0) request.headers.set(HttpHeaders.rangeHeader, 'bytes=$received-');
+              final response = await request.close().timeout(_timeout);
+              if (received > 0 && response.statusCode == HttpStatus.ok) {
+                // It comes from the beginning again.
+                digest = _LastDigest();
+                hash = sha256.startChunkedConversion(digest);
+                received = 0;
+                await file.setPosition(0);
+                await file.truncate(0);
+              } else if (response.statusCode != (received > 0 ? HttpStatus.partialContent : HttpStatus.ok)) {
+                throw UpdateException('The download failed (error ${response.statusCode}).');
+              }
+              await for (final chunk in response.timeout(_stalled)) {
+                received += chunk.length;
+                if (received > package.size) break;
+                hash.add(chunk);
+                await file.writeFrom(chunk);
+                final next = received * 100 ~/ package.size;
+                if (next == percent) continue;
+                percent = next;
+                onProgress(received / package.size);
+              }
+              break;
+            } on Exception catch (e) {
+              if (e is! IOException && e is! TimeoutException || e is FileSystemException) rethrow;
+              if (received >= package.size) break;
+              // Android freezes the app soon after the user leaves it, or turns the screen off, and that ends the
+              // connection. A phone also changes between Wi-Fi and mobile data. What is there already can stay.
+              failures = received > before ? 0 : failures + 1;
+              if (failures == _attempts) rethrow;
+            } finally {
+              client.close(force: true);
+            }
+            if (kind == PackageKind.apk) await untilVisible();
+            await Future<void>.delayed(retryDelay);
           }
           hash.close();
           await file.close();
@@ -150,11 +182,21 @@ class Installer {
           await part.rename(target.path);
           return target.path;
         } finally {
-          client.close(force: true);
           await out?.close();
           if (await part.exists()) await part.delete();
         }
       });
+
+  /// Waits until the user is in the app. Android gives it no network in the background, and silently ignores it when it
+  /// wants to open the installer.
+  static Future<void> untilVisible() async {
+    bool hidden(AppLifecycleState? state) => state != null && state != AppLifecycleState.resumed;
+    if (!hidden(WidgetsBinding.instance.lifecycleState)) return;
+    final visible = Completer<void>();
+    final listener = AppLifecycleListener(onResume: visible.complete);
+    await visible.future;
+    listener.dispose();
+  }
 
   /// Puts the downloaded package in the place of the installed one. On Windows, that only happens in [restart].
   Future<void> install(String path) => _explain(() async {

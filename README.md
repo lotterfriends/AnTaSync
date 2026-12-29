@@ -254,7 +254,7 @@ removes the folder from its device. The other devices and the server keep it.
 
 The app looks for a newer version in the [releases](https://github.com/lotterfriends/AnTaSync/releases/latest), about twice a day.
 When there is one, **Sync** shows it with a number. Nothing is installed until you choose “Install” there. You can also look for
-updates yourself, or turn the automatic search off.
+updates yourself, or turn the automatic search off. **Sync** also names the version that is installed.
 
 | Installation     | What happens                                                                                             |
 | ---------------- | -------------------------------------------------------------------------------------------------------- |
@@ -268,7 +268,8 @@ updates yourself, or turn the automatic search off.
 The command `antasync` without the app, and the server, are not updated this way. After an update of the `.deb` or
 `.tar.gz`, restart the command if it runs as a service: `systemctl --user restart antasync`.
 
-Version 0.3.0 and earlier cannot do this yet, so install the next version by hand once.
+Version 0.3.0 and earlier cannot do this yet, so install the next version by hand once. You can tell them by **Sync**, which has
+no “Look for updates” there.
 
 ### Home Assistant
 
