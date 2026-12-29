@@ -64,7 +64,7 @@ class UpdateCard extends StatelessWidget {
   );
 }
 
-/// Looks for a newer version, and sets whether that happens by itself.
+/// Shows the installed version, looks for a newer one, and sets whether that happens by itself.
 class UpdateTiles extends StatelessWidget {
   const UpdateTiles({super.key, required this.updates});
 
@@ -85,10 +85,16 @@ class UpdateTiles extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: updates,
     builder: (context, _) {
-      if (!updates.supported) return const SizedBox.shrink();
+      final installed = ListTile(
+        leading: const Icon(Icons.info_outline),
+        title: const Text('Installed version'),
+        subtitle: Text(updates.current ?? '…'),
+      );
+      if (!updates.supported) return installed;
       final last = updates.lastCheck;
       return Column(
         children: [
+          installed,
           ListTile(
             leading: const Icon(Icons.system_update_alt),
             title: const Text('Look for updates'),
@@ -98,10 +104,9 @@ class UpdateTiles extends StatelessWidget {
                   // The card shows it if there is a newer version.
                   : updates.available == null && updates.error != null
                   ? updates.error!
-                  : [
-                      if (updates.current case final version?) 'Version $version',
-                      if (last != null) 'last looked ${formatTime(last)}',
-                    ].join(', '),
+                  : last == null
+                  ? 'Not looked yet'
+                  : 'Last looked ${formatTime(last)}',
             ),
             onTap: updates.busy ? null : () => _check(context),
           ),

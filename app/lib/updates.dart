@@ -25,6 +25,7 @@ class Updates extends ChangeNotifier {
   final Installer _installer;
   final Future<String> Function() _installedVersion;
   Timer? _timer;
+  AppLifecycleListener? _lifecycle;
   Future<bool>? _checking;
 
   UpdateStep step = UpdateStep.none;
@@ -58,9 +59,10 @@ class Updates extends ChangeNotifier {
   };
 
   Future<void> start() async {
-    final kind = _installer.kind;
-    if (kind == null) return;
     current = await _installedVersion();
+    final kind = _installer.kind;
+    // Such an app only shows its version.
+    if (kind == null) return notifyListeners();
     final saved = _controller.setting('update');
     final found = ReleasePackage.fromJson(saved, kind);
     if (found != null && found.isNewerThan(current!)) {
@@ -76,6 +78,8 @@ class Updates extends ChangeNotifier {
     }
     notifyListeners();
     _timer = Timer(const Duration(seconds: 10), checkIfDue);
+    // Its timers stand still while Android keeps the app frozen in the background.
+    if (kind == PackageKind.apk) _lifecycle = AppLifecycleListener(onResume: checkIfDue);
   }
 
   @visibleForTesting
@@ -143,7 +147,7 @@ class Updates extends ChangeNotifier {
       });
       // Elsewhere, the app only ends after the installation, and until then the user can begin another text.
       final endsNow = kind == PackageKind.apk || kind == PackageKind.windowsSetup;
-      if (kind == PackageKind.apk) await _untilVisible();
+      if (kind == PackageKind.apk) await Installer.untilVisible();
       if (endsNow && !await _controller.mayQuit()) return;
       _show(UpdateStep.installing);
       await _installer.install(path);
@@ -160,16 +164,6 @@ class Updates extends ChangeNotifier {
     }
   }
 
-  /// Android silently ignores an app that wants to open the installer while the user is in another one.
-  static Future<void> _untilVisible() async {
-    bool hidden(AppLifecycleState? state) => state != null && state != AppLifecycleState.resumed;
-    if (!hidden(WidgetsBinding.instance.lifecycleState)) return;
-    final visible = Completer<void>();
-    final listener = AppLifecycleListener(onResume: visible.complete);
-    await visible.future;
-    listener.dispose();
-  }
-
   void _show(UpdateStep next, {String? error}) {
     step = next;
     this.error = error;
@@ -179,6 +173,7 @@ class Updates extends ChangeNotifier {
   @override
   void dispose() {
     _timer?.cancel();
+    _lifecycle?.dispose();
     super.dispose();
   }
 }
